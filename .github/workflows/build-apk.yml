@@ -63,12 +63,44 @@ jobs:
               ? "android/settings.gradle.kts"
               : "android/settings.gradle";
             let settings = fs.readFileSync(settingsPath, "utf8");
+            const isSettingsKts = settingsPath.endsWith(".kts");
+            const googleMavenMirror = isSettingsKts
+              ? "        maven { url = uri(\"https://maven-central.storage-download.googleapis.com/maven2\") }\n"
+              : "        maven { url \"https://maven-central.storage-download.googleapis.com/maven2\" }\n";
+            if (!settings.includes("maven-central.storage-download.googleapis.com")) {
+              settings = settings.replace(/repositories\s*\{/, (m) => `${m}\n${googleMavenMirror}`);
+            }
             if (!settings.includes("com.google.gms.google-services")) {
-              const pluginLine = settingsPath.endsWith(".kts")
+              const pluginLine = isSettingsKts
                 ? "    id(\"com.google.gms.google-services\") version \"4.4.2\" apply false\n"
                 : "    id \"com.google.gms.google-services\" version \"4.4.2\" apply false\n";
               settings = settings.replace(/plugins\s*\{/, (m) => `${m}\n${pluginLine}`);
-              fs.writeFileSync(settingsPath, settings);
+            }
+            fs.writeFileSync(settingsPath, settings);
+
+            // 1b. Patch root build.gradle(.kts) allprojects repositories with mirror too
+            const rootGradlePath = fs.existsSync("android/build.gradle.kts")
+              ? "android/build.gradle.kts"
+              : "android/build.gradle";
+            if (fs.existsSync(rootGradlePath)) {
+              let rootGradle = fs.readFileSync(rootGradlePath, "utf8");
+              const rootMirror = rootGradlePath.endsWith(".kts")
+                ? "        maven { url = uri(\"https://maven-central.storage-download.googleapis.com/maven2\") }\n"
+                : "        maven { url \"https://maven-central.storage-download.googleapis.com/maven2\" }\n";
+              if (!rootGradle.includes("maven-central.storage-download.googleapis.com")) {
+                rootGradle = rootGradle.replace(/allprojects\s*\{\s*repositories\s*\{/, (m) => `${m}\n${rootMirror}`);
+                fs.writeFileSync(rootGradlePath, rootGradle);
+              }
+            }
+
+            // 1c. Set gradle.properties worker limit so Maven servers never 429
+            const gradlePropsPath = "android/gradle.properties";
+            if (fs.existsSync(gradlePropsPath)) {
+              let gp = fs.readFileSync(gradlePropsPath, "utf8");
+              if (!gp.includes("org.gradle.workers.max")) {
+                gp += "\norg.gradle.workers.max=2\n";
+                fs.writeFileSync(gradlePropsPath, gp);
+              }
             }
 
             // 2. Patch app/build.gradle(.kts)
