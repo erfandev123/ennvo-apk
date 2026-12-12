@@ -90,11 +90,11 @@ String formatCompactCount(int count) {
   final safe = count < 0 ? 0 : count;
   if (safe >= 1000000) {
     final v = safe / 1000000.0;
-    return '${v.toStringAsFixed(v >= 10 ? 0 : 1)}M';
+    return '${v >= 10 ? v.floor().toString() : v.toStringAsFixed(1)}M';
   }
   if (safe >= 1000) {
     final v = safe / 1000.0;
-    return '${v.toStringAsFixed(v >= 10 ? 0 : 1)}K';
+    return '${v >= 10 ? v.floor().toString() : v.toStringAsFixed(1)}K';
   }
   return safe.toString();
 }
