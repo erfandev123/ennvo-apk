@@ -1,8 +1,8 @@
+import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
-import '../../services/chat_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/search_service.dart';
@@ -11,7 +11,8 @@ import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
-import '../messages/chat_screen.dart';
+import '../../widgets/feed_post_card.dart';
+import '../reels/reels_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -38,6 +39,7 @@ class _SearchScreenState extends State<SearchScreen> {
   ];
 
   final TextEditingController _queryCtrl = TextEditingController();
+  StreamSubscription<Set<String>>? _followingSub;
   List<EnnvoUser> _users = [];
   List<ReelPost> _posts = [];
   Set<String> _followingIds = {};
@@ -65,32 +67,18 @@ class _SearchScreenState extends State<SearchScreen> {
       _loading = false;
     });
 
-    ReelsService.instance.subscribeFollowingIds(widget.currentUser.uid).listen((ids) {
+    _followingSub = ReelsService.instance
+        .subscribeFollowingIds(widget.currentUser.uid)
+        .listen((ids) {
       if (mounted) setState(() => _followingIds = ids);
     });
   }
 
   @override
   void dispose() {
+    _followingSub?.cancel();
     _queryCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _startChat(EnnvoUser other) async {
-    final conv = await ChatService.instance.getOrCreateDirectConversation(
-      currentUser: widget.currentUser,
-      otherUser: other,
-    );
-    if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
-          currentUser: widget.currentUser,
-          conversation: conv,
-          onOpenProfile: widget.onOpenProfile,
-        ),
-      ),
-    );
   }
 
   void _toggleFollow(EnnvoUser target) {
@@ -111,14 +99,26 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  void _openReelViewer(List<ReelPost> reels, int index) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReelsScreen(
+          currentUser: widget.currentUser,
+          initialReels: reels,
+          initialIndex: index,
+          showBackButton: true,
+          onOpenProfile: widget.onOpenProfile,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? EnnvoColors.darkCanvas : EnnvoColors.lightFeedBg;
-    final surface = isDark ? EnnvoColors.darkSurface : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
+    final canPop = Navigator.of(context).canPop();
 
     final query = _queryCtrl.text;
     final filteredUsers = filterUsersByQuery(_users, query, excludeUid: widget.currentUser.uid);
@@ -137,355 +137,387 @@ class _SearchScreenState extends State<SearchScreen> {
     final onlyFeed = filteredPosts.where((p) => p.type != 'reel').toList();
 
     return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
-        backgroundColor: surface,
-        titleSpacing: 0,
-        title: Padding(
-          padding: const EdgeInsets.only(right: 14),
-          child: TextField(
-            controller: _queryCtrl,
-            onChanged: (_) => setState(() {}),
-            style: TextStyle(fontSize: 14.5, color: fg),
-            decoration: InputDecoration(
-              hintText: 'Search people, nearby, posts, reels...',
-              hintStyle: TextStyle(color: muted, fontSize: 13.5),
-              prefixIcon: Icon(Icons.search_rounded, size: 20, color: muted),
-              suffixIcon: query.isNotEmpty
-                  ? IconButton(
-                      onPressed: () {
-                        _queryCtrl.clear();
-                        setState(() {});
-                      },
-                      icon: Icon(Icons.close_rounded, size: 18, color: muted),
-                    )
-                  : null,
-              filled: true,
-              fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: BorderSide.none,
-              ),
-            ),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0.0, 0.34, 0.8],
+            colors: isDark
+                ? const [Color(0xFF0E2347), Color(0xFF0A101C), EnnvoColors.darkCanvas]
+                : const [Color(0xFFDCEEFF), Color(0xFFF3F8FF), Colors.white],
           ),
         ),
-      ),
-      body: Column(
-        children: [
-          // Tabs + Trending hashtags
-          Container(
-            color: surface,
-            padding: const EdgeInsets.only(top: 4, bottom: 10),
-            child: Column(
-              children: [
-                SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _tabs.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      final tab = _tabs[idx];
-                      final active = _selectedTab == tab;
-                      return GestureDetector(
-                        onTap: () => setState(() => _selectedTab = tab),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: active
-                                ? EnnvoColors.primaryBlue
-                                : (isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9)),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            tab,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: active ? Colors.white : fg,
-                              fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              // Slim Search Bar cleanly on the sky-blue backdrop
+              Padding(
+                padding: EdgeInsets.fromLTRB(canPop ? 4 : 16, 10, 16, 8),
+                child: Row(
+                  children: [
+                    if (canPop)
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.arrow_back_rounded, color: fg, size: 22),
+                      ),
+                    Expanded(
+                      child: SizedBox(
+                        height: 38,
+                        child: TextField(
+                          controller: _queryCtrl,
+                          onChanged: (_) => setState(() {}),
+                          style: TextStyle(fontSize: 13.5, color: fg),
+                          decoration: InputDecoration(
+                            hintText: 'Search friends, nearby, posts, reels...',
+                            hintStyle: TextStyle(color: muted, fontSize: 13),
+                            prefixIcon: Padding(
+                              padding: const EdgeInsets.only(left: 12, right: 8),
+                              child: EnnvoSearchIcon(size: 16, color: muted),
+                            ),
+                            prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                            suffixIcon: query.isNotEmpty
+                                ? IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    onPressed: () {
+                                      _queryCtrl.clear();
+                                      setState(() {});
+                                    },
+                                    icon: Icon(Icons.close_rounded, size: 17, color: muted),
+                                  )
+                                : null,
+                            filled: true,
+                            fillColor: isDark
+                                ? Colors.white.withValues(alpha: 0.1)
+                                : Colors.white.withValues(alpha: 0.84),
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(999),
+                              borderSide: BorderSide(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.white,
+                              ),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(999),
+                              borderSide: BorderSide(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.white,
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(999),
+                              borderSide: BorderSide(
+                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.5),
+                              ),
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 26,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _trendingTags.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      final tag = _trendingTags[idx];
-                      return GestureDetector(
-                        onTap: () {
-                          _queryCtrl.text = tag.replaceFirst('#', '');
-                          setState(() {});
-                        },
-                        child: Text(
-                          tag,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: EnnvoColors.primaryBlue,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          if (_selectedTab == 'Nearby')
-            Container(
-              color: surface,
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-              child: Row(
-                children: [
-                  const Icon(Icons.location_on_outlined, size: 15, color: EnnvoColors.primaryBlue),
-                  const SizedBox(width: 5),
-                  Text(
-                    widget.currentUser.locationCity,
-                    style: TextStyle(fontSize: 12, color: muted, fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 28,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _radii.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 6),
-                        itemBuilder: (_, idx) {
-                          final r = _radii[idx];
-                          final active = _radiusKm == r.km;
-                          return GestureDetector(
-                            onTap: () => setState(() => _radiusKm = r.km),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? EnnvoColors.primaryBlue.withValues(alpha: 0.14)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: active ? EnnvoColors.primaryBlue : divider,
-                                ),
-                              ),
-                              child: Text(
-                                r.label,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: active ? EnnvoColors.primaryBlue : muted,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
 
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue))
-                : ListView(
-                    padding: const EdgeInsets.all(12),
-                    children: [
-                      if (_selectedTab == 'Nearby') ...[
-                        if (nearbyMatches.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 40),
-                            child: Center(
-                              child: Text('No nearby creators in this range', style: TextStyle(color: muted)),
-                            ),
-                          )
-                        else
-                          ...nearbyMatches.map(
-                            (m) => _UserDiscoveryRow(
-                              user: m.user,
-                              subtitle: '${m.user.locationCity} · ${formatDistanceLabel(m.distanceKm)}',
-                              following: _followingIds.contains(m.user.uid),
-                              onTap: () => widget.onOpenProfile(m.user),
-                              onToggleFollow: () => _toggleFollow(m.user),
-                              onMessage: () => _startChat(m.user),
-                            ),
-                          ),
-                      ] else ...[
-                        if ((_selectedTab == 'All' || _selectedTab == 'People') && filteredUsers.isNotEmpty) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                            child: Text(
-                              'Creators & Friends',
-                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+              // Borderless minimal underline tabs (NO background boxes)
+              SizedBox(
+                height: 32,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _tabs.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 22),
+                  itemBuilder: (_, idx) {
+                    final tab = _tabs[idx];
+                    final active = _selectedTab == tab;
+                    return GestureDetector(
+                      onTap: () => setState(() => _selectedTab = tab),
+                      behavior: HitTestBehavior.opaque,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            tab,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: active ? EnnvoColors.primaryBlue : muted,
+                              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                             ),
                           ),
-                          ...filteredUsers.take(_selectedTab == 'People' ? 40 : 6).map(
-                                (u) => _UserDiscoveryRow(
-                                  user: u,
-                                  subtitle: '@${u.username} · ${u.locationCity}',
-                                  following: _followingIds.contains(u.uid),
-                                  onTap: () => widget.onOpenProfile(u),
-                                  onToggleFollow: () => _toggleFollow(u),
-                                  onMessage: () => _startChat(u),
-                                ),
-                              ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 5),
+                          Container(
+                            height: 2,
+                            width: 18,
+                            decoration: BoxDecoration(
+                              color: active ? EnnvoColors.primaryBlue : Colors.transparent,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
                         ],
-                        if ((_selectedTab == 'All' || _selectedTab == 'Reels') && onlyReels.isNotEmpty) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                            child: Text(
-                              'Reels',
-                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
-                            ),
-                          ),
-                          GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              crossAxisSpacing: 8,
-                              mainAxisSpacing: 8,
-                              childAspectRatio: 0.72,
-                            ),
-                            itemCount: onlyReels.length,
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              const SizedBox(height: 4),
+
+              // Clean flat trending tags
+              SizedBox(
+                height: 24,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _trendingTags.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (_, idx) {
+                    final tag = _trendingTags[idx];
+                    return GestureDetector(
+                      onTap: () {
+                        _queryCtrl.text = tag.replaceFirst('#', '');
+                        setState(() {});
+                      },
+                      child: Text(
+                        tag,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: EnnvoColors.primaryBlue,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              if (_selectedTab == 'Nearby')
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined, size: 15, color: EnnvoColors.primaryBlue),
+                      const SizedBox(width: 5),
+                      Text(
+                        widget.currentUser.locationCity,
+                        style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SizedBox(
+                          height: 24,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _radii.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 14),
                             itemBuilder: (_, idx) {
-                              final r = onlyReels[idx];
-                              return ClipRRect(
-                                borderRadius: BorderRadius.circular(18),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (r.thumbnailUrl != null && r.thumbnailUrl!.isNotEmpty)
-                                      CachedNetworkImage(
-                                        imageUrl: r.thumbnailUrl!,
-                                        fit: BoxFit.cover,
-                                        memCacheWidth: 420,
-                                        errorWidget: (_, __, ___) => const ColoredBox(color: Color(0xFF0F172A)),
-                                      )
-                                    else
-                                      const ColoredBox(color: Color(0xFF0F172A)),
-                                    DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [Colors.transparent, Colors.black.withValues(alpha: 0.72)],
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: 10,
-                                      right: 10,
-                                      bottom: 10,
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            r.authorName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
-                                          ),
-                                          Text(
-                                            r.text,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Positioned(
-                                      top: 8,
-                                      right: 8,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.45),
-                                          borderRadius: BorderRadius.circular(999),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.play_arrow_rounded, size: 13, color: Colors.white),
-                                            Text(
-                                              formatCompactCount(r.viewsCount),
-                                              style: const TextStyle(color: Colors.white, fontSize: 10.5),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                              final r = _radii[idx];
+                              final active = _radiusKm == r.km;
+                              return GestureDetector(
+                                onTap: () => setState(() => _radiusKm = r.km),
+                                child: Text(
+                                  r.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: active ? EnnvoColors.primaryBlue : muted,
+                                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                                    decoration: active ? TextDecoration.underline : TextDecoration.none,
+                                    decorationColor: EnnvoColors.primaryBlue,
+                                  ),
                                 ),
                               );
                             },
                           ),
-                          const SizedBox(height: 14),
-                        ],
-                        if ((_selectedTab == 'All' || _selectedTab == 'Posts') && onlyFeed.isNotEmpty) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                            child: Text(
-                              'Posts',
-                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
-                            ),
-                          ),
-                          ...onlyFeed.map(
-                            (p) => Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: surface,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: divider),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  EnnvoAvatar(imageUrl: p.authorAvatar, fallbackName: p.authorName, radius: 18),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          p.authorName,
-                                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: fg),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          p.text,
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(fontSize: 13, color: fg.withValues(alpha: 0.88)),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                        ),
+                      ),
                     ],
                   ),
+                ),
+
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue))
+                    : ListView(
+                        padding: const EdgeInsets.only(top: 6, bottom: 96),
+                        children: [
+                          if (_selectedTab == 'Nearby') ...[
+                            if (nearbyMatches.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 48),
+                                child: Center(
+                                  child: Text('No nearby creators in this range', style: TextStyle(color: muted)),
+                                ),
+                              )
+                            else
+                              ...nearbyMatches.map(
+                                (m) => _UserDiscoveryRow(
+                                  user: m.user,
+                                  subtitle: '${m.user.locationCity} · ${formatDistanceLabel(m.distanceKm)}',
+                                  following: _followingIds.contains(m.user.uid),
+                                  onTap: () => widget.onOpenProfile(m.user),
+                                  onToggleFollow: () => _toggleFollow(m.user),
+                                ),
+                              ),
+                          ] else ...[
+                            if ((_selectedTab == 'All' || _selectedTab == 'People') && filteredUsers.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                                child: Row(
+                                  children: [
+                                    EnnvoMutualFollowingIcon(size: 16, color: muted),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Creators & Friends',
+                                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ...filteredUsers.take(_selectedTab == 'People' ? 40 : 5).map(
+                                    (u) => _UserDiscoveryRow(
+                                      user: u,
+                                      subtitle: '@${u.username} · ${u.locationCity}',
+                                      following: _followingIds.contains(u.uid),
+                                      onTap: () => widget.onOpenProfile(u),
+                                      onToggleFollow: () => _toggleFollow(u),
+                                    ),
+                                  ),
+                              const SizedBox(height: 10),
+                            ],
+
+                            if ((_selectedTab == 'All' || _selectedTab == 'Reels') && onlyReels.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                                child: Text(
+                                  'Reels',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: GridView.builder(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    crossAxisSpacing: 8,
+                                    mainAxisSpacing: 8,
+                                    childAspectRatio: 0.72,
+                                  ),
+                                  itemCount: onlyReels.length,
+                                  itemBuilder: (_, idx) {
+                                    final r = onlyReels[idx];
+                                    return GestureDetector(
+                                      onTap: () => _openReelViewer(onlyReels, idx),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(22),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            if (r.thumbnailUrl != null && r.thumbnailUrl!.isNotEmpty)
+                                              CachedNetworkImage(
+                                                imageUrl: r.thumbnailUrl!,
+                                                fit: BoxFit.cover,
+                                                memCacheWidth: 420,
+                                                errorWidget: (_, __, ___) => const ColoredBox(color: Color(0xFF0F172A)),
+                                              )
+                                            else
+                                              const ColoredBox(color: Color(0xFF0F172A)),
+                                            DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  begin: Alignment.topCenter,
+                                                  end: Alignment.bottomCenter,
+                                                  colors: [Colors.transparent, Colors.black.withValues(alpha: 0.72)],
+                                                ),
+                                              ),
+                                            ),
+                                            Positioned(
+                                              left: 10,
+                                              right: 10,
+                                              bottom: 10,
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    r.authorName,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+                                                  ),
+                                                  Text(
+                                                    r.text,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            Positioned(
+                                              top: 8,
+                                              right: 8,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withValues(alpha: 0.45),
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const EnnvoBrowseIcon(size: 12, color: Colors.white),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      formatCompactCount(r.viewsCount),
+                                                      style: const TextStyle(color: Colors.white, fontSize: 10.5),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            if ((_selectedTab == 'All' || _selectedTab == 'Posts') && onlyFeed.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                child: Text(
+                                  'Posts',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+                                ),
+                              ),
+                              ...onlyFeed.map(
+                                (p) => RepaintBoundary(
+                                  child: FeedPostCard(
+                                    key: ValueKey('search_${p.id}'),
+                                    post: p,
+                                    currentUser: widget.currentUser,
+                                    isFollowingAuthor: _followingIds.contains(p.authorId),
+                                    onOpenProfile: widget.onOpenProfile,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -497,7 +529,6 @@ class _UserDiscoveryRow extends StatelessWidget {
   final bool following;
   final VoidCallback onTap;
   final VoidCallback onToggleFollow;
-  final VoidCallback onMessage;
 
   const _UserDiscoveryRow({
     required this.user,
@@ -505,27 +536,19 @@ class _UserDiscoveryRow extends StatelessWidget {
     required this.following,
     required this.onTap,
     required this.onToggleFollow,
-    required this.onMessage,
   });
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surface = isDark ? EnnvoColors.darkSurface : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
 
-    return GestureDetector(
+    // Completely flat row directly on the Feed gradient (zero box, zero message icon)
+    return InkWell(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: divider),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
         child: Row(
           children: [
             EnnvoAvatar(
@@ -561,17 +584,15 @@ class _UserDiscoveryRow extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
-              onPressed: onMessage,
-              icon: const Icon(Icons.send_rounded, size: 18, color: EnnvoColors.primaryBlue),
-              tooltip: 'Message',
-            ),
+            const SizedBox(width: 8),
             GestureDetector(
               onTap: onToggleFollow,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
                 decoration: BoxDecoration(
-                  color: following ? (isDark ? Colors.white10 : const Color(0xFFF1F5F9)) : EnnvoColors.primaryBlue,
+                  color: following
+                      ? (isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.06))
+                      : EnnvoColors.primaryBlue,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(

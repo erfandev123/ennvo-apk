@@ -8,6 +8,7 @@ import '../../services/feed_service.dart';
 import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_icons.dart';
 
 class ReelShareSheet extends StatefulWidget {
   final ReelPost reel;
@@ -166,7 +167,11 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                 decoration: InputDecoration(
                   hintText: 'Search friends...',
                   hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                  prefixIcon: Icon(Icons.search_rounded, size: 18, color: muted),
+                  prefixIcon: Padding(
+                    padding: const EdgeInsets.only(left: 12, right: 8),
+                    child: EnnvoSearchIcon(size: 17, color: muted, bold: true),
+                  ),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                   filled: true,
                   fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
                   contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -272,7 +277,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                             height: 17,
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
-                        : const Icon(Icons.send_rounded, size: 18),
+                        : const EnnvoSendIcon(size: 18, color: Colors.white),
                     label: Text(
                       _selectedFriendIds.length == 1
                           ? 'Send'
@@ -290,7 +295,11 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                   scrollDirection: Axis.horizontal,
                   children: [
                     _ShareActionCircle(
-                      icon: widget.isSaved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                      iconBuilder: (tint) => EnnvoBookmarkIcon(
+                        size: 21,
+                        color: tint,
+                        filled: widget.isSaved,
+                      ),
                       label: widget.isSaved ? 'Saved' : 'Save',
                       active: widget.isSaved,
                       onTap: () {
@@ -300,7 +309,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.visibility_off_outlined,
+                      iconBuilder: (tint) => EnnvoSvgIcon('closed_eye.svg', size: 21, color: tint),
                       label: 'Not interested',
                       onTap: () {
                         Navigator.of(context).pop();
@@ -309,7 +318,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.repeat_rounded,
+                      iconBuilder: (tint) => Icon(Icons.repeat_rounded, color: tint, size: 22),
                       label: widget.isReposted ? 'Reposted' : 'Repost',
                       active: widget.isReposted,
                       onTap: () {
@@ -319,13 +328,13 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.add_circle_outline_rounded,
+                      iconBuilder: (tint) => Icon(Icons.add_circle_outline_rounded, color: tint, size: 22),
                       label: 'Story',
                       onTap: _addToStory,
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.share_rounded,
+                      iconBuilder: (tint) => EnnvoIonShareIcon(size: 21, color: tint),
                       label: 'Share',
                       onTap: () {
                         Navigator.of(context).pop();
@@ -334,7 +343,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.link_rounded,
+                      iconBuilder: (tint) => EnnvoExportIcon(size: 21, color: tint),
                       label: 'Copy Link',
                       onTap: () async {
                         await Clipboard.setData(ClipboardData(text: _shareUrl));
@@ -348,7 +357,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      icon: Icons.settings_outlined,
+                      iconBuilder: (tint) => EnnvoSettingsIcon(size: 21, color: tint),
                       label: 'Settings',
                       onTap: () {
                         Navigator.of(context).pop();
@@ -358,7 +367,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     if (isOwner && widget.onDelete != null) ...[
                       const SizedBox(width: 14),
                       _ShareActionCircle(
-                        icon: Icons.delete_outline_rounded,
+                        iconBuilder: (tint) => EnnvoDeleteIcon(size: 21, color: tint),
                         label: 'Delete',
                         isDanger: true,
                         onTap: () {
@@ -380,14 +389,14 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
 }
 
 class _ShareActionCircle extends StatelessWidget {
-  final IconData icon;
+  final Widget Function(Color tint) iconBuilder;
   final String label;
   final VoidCallback onTap;
   final bool active;
   final bool isDanger;
 
   const _ShareActionCircle({
-    required this.icon,
+    required this.iconBuilder,
     required this.label,
     required this.onTap,
     this.active = false,
@@ -423,7 +432,8 @@ class _ShareActionCircle extends StatelessWidget {
                 shape: BoxShape.circle,
                 border: active ? Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.4)) : null,
               ),
-              child: Icon(icon, color: tint, size: 22),
+              alignment: Alignment.center,
+              child: iconBuilder(tint),
             ),
             const SizedBox(height: 6),
             Text(

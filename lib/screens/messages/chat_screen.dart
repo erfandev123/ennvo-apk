@@ -31,17 +31,12 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollCtrl = ScrollController();
   final List<ChatMessage> _optimistic = [];
   EnnvoUser? _peerUser;
-  bool _hasText = false;
 
   String get _peerId => widget.conversation.otherParticipantId(widget.currentUser.uid);
 
   @override
   void initState() {
     super.initState();
-    _msgCtrl.addListener(() {
-      final nonEmpty = _msgCtrl.text.trim().isNotEmpty;
-      if (nonEmpty != _hasText) setState(() => _hasText = nonEmpty);
-    });
     ChatService.instance.markConversationRead(widget.conversation.id, widget.currentUser.uid);
     _loadPeer();
   }
@@ -135,7 +130,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               if (isMe && !msg.id.startsWith('local_') && !widget.conversation.id.startsWith('demo-'))
                 ListTile(
-                  leading: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                  leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
                   title: const Text('Unsend message', style: TextStyle(color: EnnvoColors.danger)),
                   onTap: () async {
                     Navigator.of(context).pop();
@@ -424,26 +419,31 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: _hasText
-                        ? _send
-                        : () {
-                            _msgCtrl.text = '💙';
-                            _send();
-                          },
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: const BoxDecoration(
-                        color: EnnvoColors.primaryBlue,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        _hasText ? Icons.send_rounded : Icons.favorite_rounded,
-                        color: Colors.white,
-                        size: 19,
-                      ),
-                    ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _msgCtrl,
+                    builder: (_, val, __) {
+                      final hasText = val.text.trim().isNotEmpty;
+                      return GestureDetector(
+                        onTap: hasText
+                            ? _send
+                            : () {
+                                _msgCtrl.text = '💙';
+                                _send();
+                              },
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: const BoxDecoration(
+                            color: EnnvoColors.primaryBlue,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: hasText
+                              ? const EnnvoSendIcon(size: 18, color: Colors.white)
+                              : const EnnvoHeartIcon(size: 19, color: Colors.white, filled: true),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

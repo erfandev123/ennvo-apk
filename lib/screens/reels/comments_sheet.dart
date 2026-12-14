@@ -5,6 +5,7 @@ import '../../services/reels_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_icons.dart';
 
 class ReelCommentsSheet extends StatefulWidget {
   final ReelPost reel;
@@ -47,22 +48,25 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
   String? _replyParentId;
   String? _replyToName;
   String? _editingCommentId;
-  bool _hasText = false;
+  bool _isComposerFocused = false;
   bool _showStickers = false;
 
   @override
   void initState() {
     super.initState();
-    _commentCtrl.addListener(() {
-      final nonEmpty = _commentCtrl.text.trim().isNotEmpty;
-      if (nonEmpty != _hasText) {
-        setState(() => _hasText = nonEmpty);
-      }
-    });
+    _focusNode.addListener(_handleFocusChange);
+  }
+
+  void _handleFocusChange() {
+    if (!mounted) return;
+    if (_focusNode.hasFocus != _isComposerFocused) {
+      setState(() => _isComposerFocused = _focusNode.hasFocus);
+    }
   }
 
   @override
   void dispose() {
+    _focusNode.removeListener(_handleFocusChange);
     _commentCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -243,7 +247,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
               ),
             if (isOwn || isReelOwner)
               ListTile(
-                leading: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
                 title: const Text('Delete', style: TextStyle(color: EnnvoColors.danger)),
                 onTap: () async {
                   Navigator.of(ctx).pop();
@@ -370,7 +374,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.chat_bubble_outline_rounded, size: 40, color: muted.withValues(alpha: 0.35)),
+                        EnnvoIonChatIcon(size: 38, color: muted.withValues(alpha: 0.35)),
                         const SizedBox(height: 10),
                         Text('No comments yet', style: TextStyle(fontSize: 15, color: fg)),
                         const SizedBox(height: 4),
@@ -511,10 +515,10 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                                   },
                                   child: Padding(
                                     padding: const EdgeInsets.all(4),
-                                    child: Icon(
-                                      isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                    child: EnnvoHeartIcon(
                                       size: 18,
                                       color: isLiked ? EnnvoColors.primaryBlue : muted,
+                                      filled: isLiked,
                                     ),
                                   ),
                                 ),
@@ -594,69 +598,157 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                 border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
               ),
               child: Row(
+                crossAxisAlignment: (_isComposerFocused || _showStickers)
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.center,
                 children: [
-                  EnnvoAvatar(
-                    imageUrl: widget.currentUser.avatar,
-                    fallbackName: widget.currentUser.name,
-                    radius: 21,
+                  Padding(
+                    padding: EdgeInsets.only(bottom: (_isComposerFocused || _showStickers) ? 4 : 0),
+                    child: EnnvoAvatar(
+                      imageUrl: widget.currentUser.avatar,
+                      fallbackName: widget.currentUser.name,
+                      radius: 19,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Container(
-                      height: 44,
                       decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withValues(alpha: 0.07) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
+                        color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF3F6FB),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0),
+                        ),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _commentCtrl,
-                              focusNode: _focusNode,
-                              style: TextStyle(fontSize: 14, color: fg),
-                              textInputAction: TextInputAction.send,
-                              onSubmitted: (_) => _submitComment(),
-                              decoration: InputDecoration(
-                                hintText: 'Add a comment...',
-                                hintStyle: TextStyle(color: muted, fontSize: 14),
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                              ),
+                      padding: (_isComposerFocused || _showStickers)
+                          ? const EdgeInsets.fromLTRB(14, 6, 10, 6)
+                          : const EdgeInsets.fromLTRB(14, 2, 10, 2),
+                      child: (_isComposerFocused || _showStickers)
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TextField(
+                                  controller: _commentCtrl,
+                                  focusNode: _focusNode,
+                                  keyboardType: TextInputType.text,
+                                  minLines: 1,
+                                  maxLines: 3,
+                                  style: TextStyle(fontSize: 14, color: fg, height: 1.35),
+                                  textInputAction: TextInputAction.send,
+                                  onSubmitted: (_) => _submitComment(),
+                                  decoration: InputDecoration(
+                                    hintText: 'Add a comment...',
+                                    hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    GestureDetector(
+                                      onTap: _openPhotoUrlDialog,
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                        child: Icon(Icons.photo_outlined, size: 20, color: muted),
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: () => setState(() => _showStickers = !_showStickers),
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                        child: Icon(
+                                          Icons.emoji_emotions_outlined,
+                                          size: 20,
+                                          color: _showStickers ? EnnvoColors.primaryBlue : muted,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    ValueListenableBuilder<TextEditingValue>(
+                                      valueListenable: _commentCtrl,
+                                      builder: (_, val, __) {
+                                        final hasText = val.text.trim().isNotEmpty;
+                                        return GestureDetector(
+                                          onTap: hasText ? _submitComment : _recordVoiceQuick,
+                                          behavior: HitTestBehavior.opaque,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: hasText
+                                                  ? EnnvoColors.primaryBlue
+                                                  : Colors.transparent,
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: hasText
+                                                ? const EnnvoSendIcon(size: 16, color: Colors.white)
+                                                : EnnvoMicIcon(size: 19, color: muted),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _commentCtrl,
+                                    focusNode: _focusNode,
+                                    keyboardType: TextInputType.text,
+                                    minLines: 1,
+                                    maxLines: 3,
+                                    style: TextStyle(fontSize: 14, color: fg, height: 1.35),
+                                    textInputAction: TextInputAction.send,
+                                    onSubmitted: (_) => _submitComment(),
+                                    decoration: InputDecoration(
+                                      hintText: 'Add a comment...',
+                                      hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                      border: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                    ),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: _openPhotoUrlDialog,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                                    child: Icon(Icons.photo_outlined, size: 19, color: muted),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () => setState(() => _showStickers = !_showStickers),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                                    child: Icon(
+                                      Icons.emoji_emotions_outlined,
+                                      size: 19,
+                                      color: _showStickers ? EnnvoColors.primaryBlue : muted,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _commentCtrl,
+                                  builder: (_, val, __) {
+                                    final hasText = val.text.trim().isNotEmpty;
+                                    return GestureDetector(
+                                      onTap: hasText ? _submitComment : _recordVoiceQuick,
+                                      child: hasText
+                                          ? const EnnvoSendIcon(size: 19, color: EnnvoColors.primaryBlue)
+                                          : EnnvoMicIcon(size: 19, color: muted),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                          ),
-                          GestureDetector(
-                            onTap: _openPhotoUrlDialog,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 5),
-                              child: Icon(Icons.photo_outlined, size: 20, color: muted),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => setState(() => _showStickers = !_showStickers),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 5),
-                              child: Icon(
-                                Icons.emoji_emotions_outlined,
-                                size: 20,
-                                color: _showStickers ? EnnvoColors.primaryBlue : muted,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          GestureDetector(
-                            onTap: _hasText ? _submitComment : _recordVoiceQuick,
-                            child: Icon(
-                              _hasText ? Icons.send_rounded : Icons.mic_none_rounded,
-                              size: 21,
-                              color: _hasText ? EnnvoColors.primaryBlue : muted,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ],

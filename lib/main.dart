@@ -9,6 +9,9 @@ import 'screens/auth/auth_screen.dart';
 import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
 import 'theme/ennvo_theme.dart';
+import 'utils/discovery_logic.dart';
+
+const String _kWelcomeSeenKey = 'ennvo_welcome_seen_v1';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,6 +38,11 @@ Future<void> main() async {
   final isDark = prefs.getBool('ennvo_dark_mode') ?? false;
   final navStyle = prefs.getString('ennvo_nav_style') ?? 'classic';
   final dataSaver = prefs.getBool('ennvo_data_saver') ?? false;
+  final welcomeSeen = prefs.getBool(_kWelcomeSeenKey) ?? false;
+  final showWelcomeSplash = shouldShowWelcomeSplash(welcomeSeen: welcomeSeen);
+  if (showWelcomeSplash) {
+    await prefs.setBool(_kWelcomeSeenKey, true);
+  }
 
   runApp(
     EnnvoAndroidApp(
@@ -42,6 +50,7 @@ Future<void> main() async {
       initialThemeMode: isDark ? ThemeMode.dark : ThemeMode.light,
       initialNavStyle: navStyle,
       initialDataSaver: dataSaver,
+      initialShowSplash: showWelcomeSplash,
     ),
   );
 }
@@ -51,6 +60,7 @@ class EnnvoAndroidApp extends StatefulWidget {
   final ThemeMode initialThemeMode;
   final String initialNavStyle;
   final bool initialDataSaver;
+  final bool initialShowSplash;
 
   const EnnvoAndroidApp({
     super.key,
@@ -58,6 +68,7 @@ class EnnvoAndroidApp extends StatefulWidget {
     this.initialThemeMode = ThemeMode.light,
     this.initialNavStyle = 'classic',
     this.initialDataSaver = false,
+    this.initialShowSplash = false,
   });
 
   @override
@@ -69,7 +80,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
   late ThemeMode _themeMode;
   late String _navStyle;
   late bool _dataSaver;
-  bool _showSplash = true;
+  late bool _showSplash;
 
   @override
   void initState() {
@@ -78,6 +89,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
     _themeMode = widget.initialThemeMode;
     _navStyle = widget.initialNavStyle;
     _dataSaver = widget.initialDataSaver;
+    _showSplash = widget.initialShowSplash;
   }
 
   Future<void> _setThemeMode(ThemeMode mode) async {

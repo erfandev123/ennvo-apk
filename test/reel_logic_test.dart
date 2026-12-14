@@ -247,4 +247,15 @@ void main() {
       isNull,
     );
   });
+
+  test('shouldShowWelcomeSplash only runs on first launch', () {
+    expect(shouldShowWelcomeSplash(welcomeSeen: false), true);
+    expect(shouldShowWelcomeSplash(welcomeSeen: true), false);
+  });
+
+  test('splitCaptionTokens highlights #hashtags separately from regular text', () {
+    final tokens = splitCaptionTokens('Morning vibes #ennvo #music Dhaka');
+    expect(tokens.where((t) => t.isHashtag).map((t) => t.text).toList(), ['#ennvo', '#music']);
+    expect(tokens.map((t) => t.text).join(), 'Morning vibes #ennvo #music Dhaka');
+  });
 }

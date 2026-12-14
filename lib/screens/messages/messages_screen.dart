@@ -6,6 +6,7 @@ import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_icons.dart';
 import 'chat_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
@@ -110,7 +111,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
               decoration: InputDecoration(
                 hintText: 'Search messages or friends...',
                 hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                prefixIcon: Icon(Icons.search_rounded, size: 19, color: muted),
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.only(left: 12, right: 8),
+                  child: EnnvoSearchIcon(size: 18, color: muted, bold: true),
+                ),
+                prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 filled: true,
                 fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
                 isDense: true,
@@ -188,7 +193,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.chat_bubble_outline_rounded, size: 46, color: muted.withValues(alpha: 0.35)),
+                        EnnvoIonChatIcon(size: 42, color: muted.withValues(alpha: 0.35)),
                         const SizedBox(height: 10),
                         Text('No conversations yet', style: TextStyle(fontSize: 15, color: fg)),
                         const SizedBox(height: 4),

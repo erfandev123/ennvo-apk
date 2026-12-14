@@ -111,3 +111,29 @@ String? validateSignUpStep({
       return null;
   }
 }
+
+/// Shows the black "Welcome to Ennvo" intro only on the user's very first open.
+bool shouldShowWelcomeSplash({required bool welcomeSeen}) => !welcomeSeen;
+
+/// Splits reel caption text into normal runs and `#hashtag` runs for crisp styling.
+List<({String text, bool isHashtag})> splitCaptionTokens(String text) {
+  if (text.isEmpty) return const [];
+  final matches = RegExp(r'#[A-Za-z0-9_]+').allMatches(text);
+  if (matches.isEmpty) {
+    return [(text: text, isHashtag: false)];
+  }
+  final out = <({String text, bool isHashtag})>[];
+  var cursor = 0;
+  for (final m in matches) {
+    if (m.start > cursor) {
+      out.add((text: text.substring(cursor, m.start), isHashtag: false));
+    }
+    out.add((text: m.group(0)!, isHashtag: true));
+    cursor = m.end;
+  }
+  if (cursor < text.length) {
+    out.add((text: text.substring(cursor), isHashtag: false));
+  }
+  return out;
+}
+

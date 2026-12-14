@@ -465,6 +465,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
   static const double _pillWidth = 326;
   static const double _pillPad = 5;
   int? _dragHoverSlot;
+  bool _isDragging = false;
 
   // Map 5 horizontal visual slots -> tab index (0, 1, null/create, 2, 3)
   int? _slotToTabIndex(int slot) => switch (slot) {
@@ -487,12 +488,24 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     final innerW = _pillWidth - (_pillPad * 2);
     final slotW = innerW / 5.0;
     final slot = ((localDx - _pillPad) / slotW).floor().clamp(0, 4);
-    if (_dragHoverSlot != slot) {
-      setState(() => _dragHoverSlot = slot);
+    if (!_isDragging || _dragHoverSlot != slot) {
+      setState(() {
+        _isDragging = true;
+        _dragHoverSlot = slot;
+      });
     }
     final mappedTab = _slotToTabIndex(slot);
     if (mappedTab != null && mappedTab != widget.tabIndex) {
       widget.onSelectTab(mappedTab);
+    }
+  }
+
+  void _endDrag() {
+    if (_isDragging || _dragHoverSlot != null) {
+      setState(() {
+        _isDragging = false;
+        _dragHoverSlot = null;
+      });
     }
   }
 
@@ -505,8 +518,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
         ? Colors.white.withValues(alpha: 0.22)
         : Colors.white.withValues(alpha: 0.9);
     final activePill = widget.isDarkNav
-        ? Colors.white.withValues(alpha: 0.22)
-        : EnnvoColors.primaryBlue.withValues(alpha: 0.14);
+        ? Colors.white.withValues(alpha: _isDragging ? 0.30 : 0.22)
+        : EnnvoColors.primaryBlue.withValues(alpha: _isDragging ? 0.20 : 0.14);
 
     Color iconColor(bool active) {
       if (widget.isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.65);
@@ -525,8 +538,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
           child: GestureDetector(
             onHorizontalDragStart: (d) => _handleDragDx(d.localPosition.dx),
             onHorizontalDragUpdate: (d) => _handleDragDx(d.localPosition.dx),
-            onHorizontalDragEnd: (_) => setState(() => _dragHoverSlot = null),
-            onHorizontalDragCancel: () => setState(() => _dragHoverSlot = null),
+            onHorizontalDragEnd: (_) => _endDrag(),
+            onHorizontalDragCancel: _endDrag,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: BackdropFilter(
@@ -548,19 +561,33 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                     ],
                   ),
                   child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      // Smooth iPhone-like sliding liquid glass indicator pill
+                      // Smooth iPhone-like sliding liquid glass indicator orb that scales up on drag
                       AnimatedPositioned(
-                        duration: const Duration(milliseconds: 210),
+                        duration: Duration(milliseconds: _isDragging ? 95 : 200),
                         curve: Curves.easeOutCubic,
                         left: activeSlot * slotWidth,
                         top: 0,
                         bottom: 0,
                         width: slotWidth,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: activePill,
-                            borderRadius: BorderRadius.circular(999),
+                        child: AnimatedScale(
+                          scale: _isDragging ? 1.18 : 1.0,
+                          duration: const Duration(milliseconds: 130),
+                          curve: Curves.easeOutCubic,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: activePill,
+                              borderRadius: BorderRadius.circular(999),
+                              border: _isDragging
+                                  ? Border.all(
+                                      color: widget.isDarkNav
+                                          ? Colors.white.withValues(alpha: 0.36)
+                                          : EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                                      width: 1,
+                                    )
+                                  : null,
+                            ),
                           ),
                         ),
                       ),
@@ -568,6 +595,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                         children: [
                           _glassSlot(
                             onTap: () => widget.onSelectTab(0),
+                            scaleUp: _isDragging && activeSlot == 0,
                             child: EnnvoNavHomeIcon(
                               size: 22,
                               filled: widget.tabIndex == 0,
@@ -576,6 +604,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                           ),
                           _glassSlot(
                             onTap: () => widget.onSelectTab(1),
+                            scaleUp: _isDragging && activeSlot == 1,
                             child: EnnvoNavFeedIcon(
                               size: 22,
                               filled: widget.tabIndex == 1,
@@ -587,27 +616,32 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                               onTap: widget.onCreateTap,
                               behavior: HitTestBehavior.opaque,
                               child: Center(
-                                child: Container(
-                                  width: 34,
-                                  height: 34,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(
-                                      colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
+                                child: AnimatedScale(
+                                  scale: _isDragging && activeSlot == 2 ? 1.14 : 1.0,
+                                  duration: const Duration(milliseconds: 120),
+                                  child: Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: const BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                        colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
+                                      ),
                                     ),
+                                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
                                   ),
-                                  child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
                                 ),
                               ),
                             ),
                           ),
                           _glassSlot(
                             onTap: () => widget.onSelectTab(2),
+                            scaleUp: _isDragging && activeSlot == 3,
                             child: Stack(
                               clipBehavior: Clip.none,
                               children: [
                                 EnnvoNavMessageIcon(
-                                  size: 22,
+                                  size: 21,
                                   filled: widget.tabIndex == 2,
                                   color: iconColor(widget.tabIndex == 2),
                                 ),
@@ -634,6 +668,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                           ),
                           _glassSlot(
                             onTap: () => widget.onSelectTab(3),
+                            scaleUp: _isDragging && activeSlot == 4,
                             child: EnnvoAvatar(
                               imageUrl: widget.user.avatar,
                               fallbackName: widget.user.name,
@@ -655,7 +690,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     );
   }
 
-  Widget _glassSlot({required VoidCallback onTap, required Widget child}) {
+  Widget _glassSlot({required VoidCallback onTap, required Widget child, bool scaleUp = false}) {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
@@ -663,7 +698,12 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
         child: Container(
           height: double.infinity,
           alignment: Alignment.center,
-          child: child,
+          child: AnimatedScale(
+            scale: scaleUp ? 1.16 : 1.0,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOutCubic,
+            child: child,
+          ),
         ),
       ),
     );

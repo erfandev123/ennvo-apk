@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import '../theme/ennvo_theme.dart';
 
 class EnnvoVerifiedBadge extends StatelessWidget {
@@ -9,6 +10,182 @@ class EnnvoVerifiedBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Icon(Icons.verified_rounded, size: size, color: EnnvoColors.primaryBlue);
   }
+}
+
+/// Core asset-backed SVG renderer for the 15 user-provided Ennvo SVGs in `assets/svg/`.
+class EnnvoSvgIcon extends StatelessWidget {
+  final String assetName;
+  final double size;
+  final Color color;
+
+  const EnnvoSvgIcon(
+    this.assetName, {
+    super.key,
+    this.size = 22,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SvgPicture.asset(
+      'assets/svg/$assetName',
+      width: size,
+      height: size,
+      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+    );
+  }
+}
+
+class EnnvoBookmarkIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final bool filled;
+
+  const EnnvoBookmarkIcon({
+    super.key,
+    this.size = 25,
+    required this.color,
+    this.filled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (filled) {
+      return Icon(Icons.bookmark_rounded, size: size + 2, color: color);
+    }
+    return EnnvoSvgIcon('bookmark.svg', size: size, color: color);
+  }
+}
+
+class EnnvoBrowseIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoBrowseIcon({super.key, this.size = 16, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('browse.svg', size: size, color: color);
+}
+
+class EnnvoEyeToggleIcon extends StatelessWidget {
+  final bool obscureText;
+  final double size;
+  final Color color;
+
+  const EnnvoEyeToggleIcon({
+    super.key,
+    required this.obscureText,
+    this.size = 20,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon(
+        obscureText ? 'closed_eye.svg' : 'eye.svg',
+        size: size,
+        color: color,
+      );
+}
+
+class EnnvoDeleteIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoDeleteIcon({super.key, this.size = 20, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('delete.svg', size: size, color: color);
+}
+
+class EnnvoExportIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoExportIcon({super.key, this.size = 21, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('export.svg', size: size, color: color);
+}
+
+class EnnvoHeartIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final bool filled;
+
+  const EnnvoHeartIcon({
+    super.key,
+    this.size = 27,
+    required this.color,
+    this.filled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (filled) {
+      return Icon(Icons.favorite_rounded, size: size + 2, color: color);
+    }
+    return EnnvoSvgIcon('heart.svg', size: size, color: color);
+  }
+}
+
+class EnnvoMicIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoMicIcon({super.key, this.size = 20, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('microphone.svg', size: size, color: color);
+}
+
+class EnnvoMutualFollowingIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoMutualFollowingIcon({super.key, this.size = 20, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('mutual_following.svg', size: size, color: color);
+}
+
+class EnnvoSearchIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final bool bold;
+
+  const EnnvoSearchIcon({
+    super.key,
+    this.size = 20,
+    required this.color,
+    this.bold = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon(
+        bold ? 'search_2.svg' : 'search_1.svg',
+        size: size,
+        color: color,
+      );
+}
+
+class EnnvoSettingsIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoSettingsIcon({super.key, this.size = 21, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('settings.svg', size: size, color: color);
+}
+
+class EnnvoSendIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoSendIcon({super.key, this.size = 21, required this.color});
+
+  @override
+  Widget build(BuildContext context) => EnnvoSvgIcon('send.svg', size: size, color: color);
 }
 
 class EnnvoNavHomeIcon extends StatelessWidget {
@@ -54,7 +231,6 @@ class _NavHomePainter extends CustomPainter {
       ..close();
 
     if (filled) {
-      // Cut out a crisp rounded doorway so active home icon never looks like a solid white block
       final doorCutout = Path()
         ..addRRect(
           RRect.fromRectAndCorners(
@@ -157,48 +333,8 @@ class EnnvoNavMessageIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _NavMessagePainter(color: color, filled: filled),
-    );
+    return EnnvoSvgIcon('send.svg', size: size + (filled ? 1 : 0), color: color);
   }
-}
-
-class _NavMessagePainter extends CustomPainter {
-  final Color color;
-  final bool filled;
-  const _NavMessagePainter({required this.color, required this.filled});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24.0;
-    // Slight +1.8y vertical centering so paper-plane aligns level with Home/Feed/Profile
-    const dy = 1.8;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = (filled ? 2.35 : 2.05) * s
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final plane = Path()
-      ..moveTo(7.4 * s, (6.32 + dy) * s)
-      ..lineTo(15.89 * s, (2.47 + dy) * s)
-      ..cubicTo(19.70 * s, (0.75 + dy) * s, 21.77 * s, (2.83 + dy) * s, 20.06 * s, (6.64 + dy) * s)
-      ..lineTo(16.21 * s, (15.13 + dy) * s)
-      ..cubicTo(14.31 * s, (19.34 + dy) * s, 11.20 * s, (19.34 + dy) * s, 9.30 * s, (15.13 + dy) * s)
-      ..lineTo(8.15 * s, (12.59 + dy) * s)
-      ..lineTo(5.61 * s, (11.44 + dy) * s)
-      ..cubicTo(1.41 * s, (9.54 + dy) * s, 1.41 * s, (6.44 + dy) * s, 5.61 * s, (4.54 + dy) * s)
-      ..lineTo(7.4 * s, (6.32 + dy) * s)
-      ..close();
-
-    canvas.drawPath(plane, paint);
-    canvas.drawLine(Offset(8.33 * s, (12.18 + dy) * s), Offset(12.07 * s, (8.43 + dy) * s), paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _NavMessagePainter old) => old.color != color || old.filled != filled;
 }
 
 class EnnvoIonChatIcon extends StatelessWidget {
@@ -208,87 +344,17 @@ class EnnvoIonChatIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _IonChatPainter(color: color),
-    );
+    return EnnvoSvgIcon('chat_bubble.svg', size: size, color: color);
   }
-}
-
-class _IonChatPainter extends CustomPainter {
-  final Color color;
-  const _IonChatPainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24.0;
-    final outline = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0 * s
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final bubble = Path()
-      ..moveTo(21 * s, 11.5 * s)
-      ..cubicTo(21 * s, 6.80558 * s, 16.9706 * s, 3.0 * s, 12 * s, 3.0 * s)
-      ..cubicTo(7.02944 * s, 3.0 * s, 3.0 * s, 6.80558 * s, 3.0 * s, 11.5 * s)
-      ..cubicTo(3.0 * s, 13.73 * s, 3.92 * s, 15.75 * s, 5.42 * s, 17.25 * s)
-      ..lineTo(4.0 * s, 21.0 * s)
-      ..lineTo(8.35 * s, 19.72 * s)
-      ..cubicTo(9.49 * s, 20.16 * s, 10.72 * s, 20.4 * s, 12.0 * s, 20.4 * s)
-      ..cubicTo(16.9706 * s, 20.4 * s, 21 * s, 16.1944 * s, 21 * s, 11.5 * s)
-      ..close();
-
-    canvas.drawPath(bubble, outline);
-    canvas.drawLine(Offset(8.2 * s, 10.2 * s), Offset(15.8 * s, 10.2 * s), outline);
-    canvas.drawLine(Offset(8.2 * s, 13.6 * s), Offset(13.2 * s, 13.6 * s), outline);
-  }
-
-  @override
-  bool shouldRepaint(covariant _IonChatPainter old) => old.color != color;
 }
 
 class EnnvoIonShareIcon extends StatelessWidget {
   final double size;
   final Color color;
-  const EnnvoIonShareIcon({super.key, this.size = 28, this.color = Colors.white});
+  const EnnvoIonShareIcon({super.key, this.size = 27, this.color = Colors.white});
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _IonSharePainter(color: color),
-    );
+    return EnnvoSvgIcon('share.svg', size: size, color: color);
   }
-}
-
-class _IonSharePainter extends CustomPainter {
-  final Color color;
-  const _IonSharePainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24.0;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0 * s
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final path = Path()
-      ..moveTo(14.5 * s, 3.8 * s)
-      ..lineTo(21.2 * s, 10.5 * s)
-      ..lineTo(14.5 * s, 17.2 * s)
-      ..lineTo(14.5 * s, 13.3 * s)
-      ..cubicTo(9.2 * s, 13.3 * s, 5.2 * s, 15.1 * s, 2.8 * s, 19.6 * s)
-      ..cubicTo(3.8 * s, 12.9 * s, 7.6 * s, 8.2 * s, 14.5 * s, 7.7 * s)
-      ..close();
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _IonSharePainter old) => old.color != color;
 }

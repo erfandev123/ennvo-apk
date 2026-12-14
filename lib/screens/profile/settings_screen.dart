@@ -5,6 +5,7 @@ import '../../services/auth_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_icons.dart';
 
 class SettingsScreen extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -208,7 +209,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             decoration: InputDecoration(
               hintText: 'Search settings...',
               hintStyle: TextStyle(color: muted, fontSize: 13.5),
-              prefixIcon: Icon(Icons.search_rounded, size: 19, color: muted),
+              prefixIcon: Padding(
+                padding: const EdgeInsets.only(left: 12, right: 8),
+                child: EnnvoSearchIcon(size: 18, color: muted, bold: true),
+              ),
+              prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               filled: true,
               fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
               isDense: true,
@@ -300,7 +305,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SectionHeading(title: 'PRIVACY & PERFORMANCE', muted: muted),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.visibility_off_outlined, color: EnnvoColors.primaryBlue, size: 21),
+              secondary: const EnnvoSvgIcon('closed_eye.svg', size: 21, color: EnnvoColors.primaryBlue),
               title: Text('Private Account', style: TextStyle(fontSize: 14.5, color: fg)),
               subtitle: Text('Only approved followers can view your full updates', style: TextStyle(fontSize: 12.5, color: muted)),
               value: _isPrivate,

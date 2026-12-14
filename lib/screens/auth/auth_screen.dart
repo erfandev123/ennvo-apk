@@ -6,6 +6,7 @@ import '../../services/auth_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
+import '../../widgets/ennvo_icons.dart';
 
 enum _AuthScreenMode { signIn, landing, signUp, forgot, googleSetup, congrats }
 
@@ -455,25 +456,17 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 10, 24, 28),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  child: KeyedSubtree(
-                    key: ValueKey('${_mode.name}_$_signUpStep'),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_error != null) _StatusBanner(message: _error!, isError: true),
-                        if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_error != null) _StatusBanner(message: _error!, isError: true),
+                    if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
 
-                        if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
-                        if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
-                        if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
-                      ],
-                    ),
-                  ),
+                    if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
+                    if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
+                    if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
+                  ],
                 ),
               ),
             ),
@@ -487,20 +480,20 @@ class _AuthScreenState extends State<AuthScreen> {
     return [
       _PillAuthField(
         controller: _identifierCtrl,
-        label: 'EMAIL OR USERNAME',
-        hint: 'Jacob@gmail.com',
+        label: 'Email or Username',
+        hint: 'name@gmail.com',
         keyboardType: TextInputType.emailAddress,
       ),
       const SizedBox(height: 16),
       _PillAuthField(
         controller: _passwordCtrl,
-        label: 'PASSWORD',
-        hint: '••••••••',
+        label: 'Password',
+        hint: 'Enter your password',
         obscureText: _obscurePassword,
         suffix: IconButton(
-          icon: Icon(
-            _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-            size: 18,
+          icon: EnnvoEyeToggleIcon(
+            obscureText: _obscurePassword,
+            size: 19,
             color: const Color(0xFF64748B),
           ),
           onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
@@ -590,13 +583,12 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _buildSignUpWizardContent() {
     return [
-      // Facebook-style clean 4-step progress indicator
+      // Facebook-style clean 4-step progress indicator (instant crisp swap, no animation)
       Row(
         children: List.generate(4, (i) {
           final active = i <= _signUpStep;
           return Expanded(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+            child: Container(
               height: 4,
               margin: EdgeInsets.only(right: i < 3 ? 6 : 0),
               decoration: BoxDecoration(
@@ -607,7 +599,7 @@ class _AuthScreenState extends State<AuthScreen> {
           );
         }),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 16),
 
       if (_signUpStep == 0) ...[
         const Text(
@@ -625,7 +617,7 @@ class _AuthScreenState extends State<AuthScreen> {
             Expanded(
               child: _PillAuthField(
                 controller: _firstNameCtrl,
-                label: 'FIRST NAME',
+                label: 'First Name',
                 hint: 'Alex',
                 onChanged: (_) {
                   if (_usernameCtrl.text.isEmpty && _firstNameCtrl.text.trim().length >= 2) {
@@ -638,16 +630,16 @@ class _AuthScreenState extends State<AuthScreen> {
             Expanded(
               child: _PillAuthField(
                 controller: _lastNameCtrl,
-                label: 'LAST NAME',
+                label: 'Last Name',
                 hint: 'Morgan',
               ),
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         _PillAuthField(
           controller: _usernameCtrl,
-          label: 'USERNAME',
+          label: 'Username',
           hint: 'alexmorgan',
           prefixText: '@',
         ),
@@ -670,7 +662,7 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 18),
         _PillAuthField(
           controller: _contactCtrl,
-          label: 'EMAIL OR PHONE NUMBER',
+          label: 'Email or Phone Number',
           hint: 'alex@gmail.com or +8801...',
           keyboardType: TextInputType.emailAddress,
         ),
@@ -706,28 +698,28 @@ class _AuthScreenState extends State<AuthScreen> {
         const SizedBox(height: 18),
         _PillAuthField(
           controller: _passwordCtrl,
-          label: 'PASSWORD',
+          label: 'Password',
           hint: 'Create password',
           obscureText: _obscurePassword,
           suffix: IconButton(
-            icon: Icon(
-              _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-              size: 18,
+            icon: EnnvoEyeToggleIcon(
+              obscureText: _obscurePassword,
+              size: 19,
               color: const Color(0xFF64748B),
             ),
             onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         _PillAuthField(
           controller: _confirmPasswordCtrl,
-          label: 'CONFIRM PASSWORD',
+          label: 'Confirm Password',
           hint: 'Re-enter password',
           obscureText: _obscureConfirm,
           suffix: IconButton(
-            icon: Icon(
-              _obscureConfirm ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-              size: 18,
+            icon: EnnvoEyeToggleIcon(
+              obscureText: _obscureConfirm,
+              size: 19,
               color: const Color(0xFF64748B),
             ),
             onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
@@ -875,10 +867,10 @@ class _AuthScreenState extends State<AuthScreen> {
             );
           }).toList(),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         _PillAuthField(
           controller: _avatarUrlCtrl,
-          label: 'PROFILE PHOTO URL (OPTIONAL)',
+          label: 'Profile Photo URL (Optional)',
           hint: 'https://...',
           onChanged: (_) => setState(() {}),
         ),
@@ -959,8 +951,8 @@ class _AuthScreenState extends State<AuthScreen> {
       const SizedBox(height: 18),
       _PillAuthField(
         controller: _identifierCtrl,
-        label: 'YOUR EMAIL OR USERNAME',
-        hint: 'Jacob@gmail.com',
+        label: 'Your Email or Username',
+        hint: 'name@gmail.com',
         keyboardType: TextInputType.emailAddress,
       ),
       const SizedBox(height: 20),
@@ -1116,7 +1108,7 @@ class _AuthScreenState extends State<AuthScreen> {
               if (_error != null) _StatusBanner(message: _error!, isError: true),
               _PillAuthField(
                 controller: _googleUsernameCtrl,
-                label: 'CHOOSE USERNAME',
+                label: 'Choose Username',
                 hint: 'username',
                 prefixText: '@',
               ),
@@ -1288,24 +1280,58 @@ class _EnnvoLiquidWaveHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final topPad = MediaQuery.of(context).padding.top;
-    return SizedBox(
-      height: 176 + topPad * 0.45,
+    return Container(
+      height: 158 + topPad * 0.5,
       width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF1E40AF)],
+        ),
+        borderRadius: const BorderRadius.only(
+          bottomLeft: Radius.circular(34),
+          bottomRight: Radius.circular(34),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF2563EB).withValues(alpha: 0.24),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: ClipRRect(
-              borderRadius: const BorderRadius.only(
-                bottomLeft: Radius.circular(34),
-                bottomRight: Radius.circular(34),
+          Positioned(
+            right: -46,
+            top: -32,
+            child: Container(
+              width: 170,
+              height: 170,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.10),
               ),
-              child: CustomPaint(painter: _WaveHeaderPainter()),
             ),
           ),
           Positioned(
-            top: topPad + 16,
+            left: -28,
+            bottom: -56,
+            child: Container(
+              width: 135,
+              height: 135,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF7DD3FC).withValues(alpha: 0.14),
+              ),
+            ),
+          ),
+          Positioned(
             left: 24,
             right: 24,
+            bottom: 24,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1315,9 +1341,9 @@ class _EnnvoLiquidWaveHeader extends StatelessWidget {
                     child: Container(
                       width: 36,
                       height: 36,
-                      margin: const EdgeInsets.only(right: 10),
+                      margin: const EdgeInsets.only(right: 12),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
+                        color: Colors.white.withValues(alpha: 0.20),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 19),
@@ -1327,14 +1353,15 @@ class _EnnvoLiquidWaveHeader extends StatelessWidget {
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         subtitle,
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.92),
+                          color: Colors.white.withValues(alpha: 0.88),
                           fontSize: 13.5,
                           fontWeight: FontWeight.w500,
-                          letterSpacing: 0.3,
+                          letterSpacing: 0.2,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -1342,7 +1369,7 @@ class _EnnvoLiquidWaveHeader extends StatelessWidget {
                         title,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 30,
+                          fontSize: 29,
                           fontWeight: FontWeight.w600,
                           letterSpacing: -0.6,
                         ),
@@ -1357,44 +1384,6 @@ class _EnnvoLiquidWaveHeader extends StatelessWidget {
       ),
     );
   }
-}
-
-class _WaveHeaderPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    final basePaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [EnnvoColors.skyAccent, EnnvoColors.royalBlue, EnnvoColors.deepRoyalBlue],
-      ).createShader(Rect.fromLTWH(0, 0, w, h));
-
-    final basePath = Path()
-      ..moveTo(0, 0)
-      ..lineTo(w, 0)
-      ..lineTo(w, h * 0.72)
-      ..cubicTo(w * 0.80, h * 0.98, w * 0.52, h * 0.96, w * 0.32, h * 0.84)
-      ..cubicTo(w * 0.16, h * 0.74, w * 0.06, h * 0.82, 0, h * 0.86)
-      ..close();
-
-    canvas.drawPath(basePath, basePaint);
-
-    // Soft translucent secondary wave layer
-    final wavePaint = Paint()..color = Colors.white.withValues(alpha: 0.12);
-    final wavePath = Path()
-      ..moveTo(0, h * 0.56)
-      ..cubicTo(w * 0.25, h * 0.78, w * 0.58, h * 0.44, w, h * 0.66)
-      ..lineTo(w, h)
-      ..lineTo(0, h)
-      ..close();
-    canvas.drawPath(wavePath, wavePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _PillAuthField extends StatefulWidget {
@@ -1442,63 +1431,43 @@ class _PillAuthFieldState extends State<_PillAuthField> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 14, bottom: 5),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0.85,
-              color: _focused ? EnnvoColors.royalBlue : const Color(0xFF64748B),
-            ),
-          ),
+    return TextField(
+      controller: widget.controller,
+      focusNode: _focus,
+      obscureText: widget.obscureText,
+      keyboardType: widget.keyboardType,
+      onChanged: widget.onChanged,
+      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: _focused ? widget.hint : null,
+        floatingLabelBehavior: FloatingLabelBehavior.auto,
+        labelStyle: const TextStyle(
+          color: Color(0xFF64748B),
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
         ),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: _focused
-                ? [
-                    BoxShadow(
-                      color: EnnvoColors.royalBlue.withValues(alpha: 0.14),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : const [],
-          ),
-          child: TextField(
-            controller: widget.controller,
-            focusNode: _focus,
-            obscureText: widget.obscureText,
-            keyboardType: widget.keyboardType,
-            onChanged: widget.onChanged,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-            decoration: InputDecoration(
-              hintText: widget.hint,
-              hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-              prefixText: widget.prefixText,
-              prefixStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14, fontWeight: FontWeight.w500),
-              suffixIcon: widget.suffix,
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(999),
-                borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.6),
-              ),
-            ),
-          ),
+        floatingLabelStyle: TextStyle(
+          color: _focused ? EnnvoColors.royalBlue : const Color(0xFF475569),
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
         ),
-      ],
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
+        prefixText: widget.prefixText,
+        prefixStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14.5, fontWeight: FontWeight.w500),
+        suffixIcon: widget.suffix,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28),
+          borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.7),
+        ),
+      ),
     );
   }
 }
@@ -1521,22 +1490,18 @@ class _PillLocationBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(left: 14, bottom: 5),
-          child: Text(
-            'LOCATION',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0.85,
-              color: Color(0xFF64748B),
-            ),
-          ),
-        ),
         TextField(
           controller: controller,
-          style: const TextStyle(fontSize: 14, color: Color(0xFF0F172A)),
+          style: const TextStyle(fontSize: 14.5, color: Color(0xFF0F172A)),
           decoration: InputDecoration(
+            labelText: 'Location / City',
+            floatingLabelBehavior: FloatingLabelBehavior.auto,
+            labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
+            floatingLabelStyle: const TextStyle(
+              color: EnnvoColors.royalBlue,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+            ),
             hintText: 'City, Country (e.g. Dhaka, Bangladesh)',
             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
             prefixIcon: const Icon(Icons.location_on_outlined, size: 18, color: EnnvoColors.royalBlue),
@@ -1565,18 +1530,18 @@ class _PillLocationBlock extends StatelessWidget {
             ),
             filled: true,
             fillColor: Colors.white,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(28),
               borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(999),
-              borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.5),
+              borderRadius: BorderRadius.circular(28),
+              borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.7),
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         SizedBox(
           height: 28,
           child: ListView.separated(
