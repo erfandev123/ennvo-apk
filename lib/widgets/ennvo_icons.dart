@@ -65,7 +65,7 @@ class _NavHomePainter extends CustomPainter {
       ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
       ..strokeWidth = (filled ? 2.4 : 2.15) * s
       ..strokeCap = StrokeCap.round
-      ..strokeLinejoin = StrokeLinejoin.round;
+      ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, paint);
   }
 
@@ -107,7 +107,7 @@ class _NavFeedPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = (filled ? 2.35 : 2.15) * s
       ..strokeCap = StrokeCap.round
-      ..strokeLinejoin = StrokeLinejoin.round;
+      ..strokeJoin = StrokeJoin.round;
 
     canvas.drawRRect(
       RRect.fromRectAndRadius(Rect.fromLTWH(3.5 * s, 2.5 * s, 17 * s, 19 * s), Radius.circular(5.2 * s)),
@@ -164,7 +164,7 @@ class _NavMessagePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = (filled ? 2.5 : 2.1) * s
       ..strokeCap = StrokeCap.round
-      ..strokeLinejoin = StrokeLinejoin.round;
+      ..strokeJoin = StrokeJoin.round;
 
     final plane = Path()
       ..moveTo(7.4 * s, 6.32 * s)
@@ -212,7 +212,7 @@ class _IonChatPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0 * s
       ..strokeCap = StrokeCap.round
-      ..strokeLinejoin = StrokeLinejoin.round;
+      ..strokeJoin = StrokeJoin.round;
 
     final bubble = Path()
       ..moveTo(21 * s, 11.5 * s)
@@ -260,7 +260,7 @@ class _IonSharePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0 * s
       ..strokeCap = StrokeCap.round
-      ..strokeLinejoin = StrokeLinejoin.round;
+      ..strokeJoin = StrokeJoin.round;
 
     final path = Path()
       ..moveTo(14.5 * s, 3.8 * s)
