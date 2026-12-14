@@ -1,0 +1,199 @@
+name: Build Ennvo Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Analyze, Test & Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Generate Android Gradle scaffold & configure Firebase
+        run: |
+          rm -rf /tmp/ennvo_android_tpl android
+          flutter create --org com.erfan --project-name ennvo_app --platforms=android /tmp/ennvo_android_tpl
+          cp -r /tmp/ennvo_android_tpl/android ./android
+          rm -rf /tmp/ennvo_android_tpl
+
+          cp android_config/google-services.json android/app/google-services.json
+
+          for dir in android/app/src/main/res/mipmap-*; do
+            if [ -d "$dir" ]; then
+              cp assets/images/ennvo_icon_512.png "$dir/ic_launcher.png"
+            fi
+          done
+
+          node -e '
+            const fs = require("fs");
+
+            // 1. Patch settings.gradle(.kts)
+            const settingsPath = fs.existsSync("android/settings.gradle.kts")
+              ? "android/settings.gradle.kts"
+              : "android/settings.gradle";
+            let settings = fs.readFileSync(settingsPath, "utf8");
+            const isSettingsKts = settingsPath.endsWith(".kts");
+            const googleMavenMirror = isSettingsKts
+              ? "        maven { url = uri(\"https://maven-central.storage-download.googleapis.com/maven2\") }\n"
+              : "        maven { url \"https://maven-central.storage-download.googleapis.com/maven2\" }\n";
+            if (!settings.includes("maven-central.storage-download.googleapis.com")) {
+              settings = settings.replace(/repositories\s*\{/, (m) => `${m}\n${googleMavenMirror}`);
+            }
+            if (!settings.includes("com.google.gms.google-services")) {
+              const pluginLine = isSettingsKts
+                ? "    id(\"com.google.gms.google-services\") version \"4.4.2\" apply false\n"
+                : "    id \"com.google.gms.google-services\" version \"4.4.2\" apply false\n";
+              settings = settings.replace(/plugins\s*\{/, (m) => `${m}\n${pluginLine}`);
+            }
+            fs.writeFileSync(settingsPath, settings);
+
+            // 1b. Patch root build.gradle(.kts) allprojects repositories with mirror too
+            const rootGradlePath = fs.existsSync("android/build.gradle.kts")
+              ? "android/build.gradle.kts"
+              : "android/build.gradle";
+            if (fs.existsSync(rootGradlePath)) {
+              let rootGradle = fs.readFileSync(rootGradlePath, "utf8");
+              const rootMirror = rootGradlePath.endsWith(".kts")
+                ? "        maven { url = uri(\"https://maven-central.storage-download.googleapis.com/maven2\") }\n"
+                : "        maven { url \"https://maven-central.storage-download.googleapis.com/maven2\" }\n";
+              if (!rootGradle.includes("maven-central.storage-download.googleapis.com")) {
+                rootGradle = rootGradle.replace(/allprojects\s*\{\s*repositories\s*\{/, (m) => `${m}\n${rootMirror}`);
+                fs.writeFileSync(rootGradlePath, rootGradle);
+              }
+            }
+
+            // 1c. Set gradle.properties worker limit so Maven servers never 429
+            const gradlePropsPath = "android/gradle.properties";
+            if (fs.existsSync(gradlePropsPath)) {
+              let gp = fs.readFileSync(gradlePropsPath, "utf8");
+              if (!gp.includes("org.gradle.workers.max")) {
+                gp += "\norg.gradle.workers.max=2\n";
+                fs.writeFileSync(gradlePropsPath, gp);
+              }
+            }
+
+            // 2. Patch app/build.gradle(.kts)
+            const appGradlePath = fs.existsSync("android/app/build.gradle.kts")
+              ? "android/app/build.gradle.kts"
+              : "android/app/build.gradle";
+            let appGradle = fs.readFileSync(appGradlePath, "utf8");
+            const isKts = appGradlePath.endsWith(".kts");
+
+            if (!appGradle.includes("com.google.gms.google-services")) {
+              const applyLine = isKts
+                ? "    id(\"com.google.gms.google-services\")\n"
+                : "    id \"com.google.gms.google-services\"\n";
+              appGradle = appGradle.replace(/plugins\s*\{/, (m) => `${m}\n${applyLine}`);
+            }
+
+            appGradle = appGradle.replace(
+              /applicationId\s*=?\s*["'\''][^"'\'']+["'\'']/,
+              isKts ? "applicationId = \"com.erfan.ennvoapp\"" : "applicationId \"com.erfan.ennvoapp\""
+            );
+
+            appGradle = appGradle.replace(
+              /minSdk\s*=?\s*flutter\.minSdkVersion|minSdkVersion\s+flutter\.minSdkVersion|minSdk\s*=?\s*\d+|minSdkVersion\s+\d+/,
+              isKts ? "minSdk = 23" : "minSdkVersion 23"
+            );
+
+            appGradle = appGradle.replace(
+              /targetSdk\s*=?\s*flutter\.targetSdkVersion|targetSdkVersion\s+flutter\.targetSdkVersion/,
+              isKts ? "targetSdk = 35" : "targetSdkVersion 35"
+            );
+
+            if (!appGradle.includes("multiDexEnabled")) {
+              appGradle = appGradle.replace(
+                /defaultConfig\s*\{/,
+                (m) => `${m}\n        ${isKts ? "multiDexEnabled = true" : "multiDexEnabled true"}`
+              );
+            }
+
+            if (!appGradle.includes("checkReleaseBuilds")) {
+              const lintBlock = isKts
+                ? "\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n"
+                : "\n    lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n";
+              appGradle = appGradle.replace(/android\s*\{/, (m) => `${m}${lintBlock}`);
+            }
+            fs.writeFileSync(appGradlePath, appGradle);
+
+            // 3. Patch AndroidManifest.xml
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let manifest = fs.readFileSync(manifestPath, "utf8");
+            manifest = manifest.replace(/android:label="[^"]*"/, "android:label=\"Ennvo\"");
+            const perms = [
+              "<uses-permission android:name=\"android.permission.INTERNET\"/>",
+              "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>",
+              "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>",
+              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>"
+            ].filter((p) => !manifest.includes(p.match(/name="([^"]+)"/)[1]));
+
+            if (perms.length > 0) {
+              manifest = manifest.replace(
+                "<application",
+                `    ${perms.join("\n    ")}\n\n    <application`
+              );
+            }
+            fs.writeFileSync(manifestPath, manifest);
+          '
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run unit tests
+        run: flutter test
+
+      - name: Build release Android APK
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk Ennvo-Android.apk
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ennvo-Android-APK
+          path: Ennvo-Android.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Ennvo Android APK (Latest)
+          body: Automated release APK built via GitHub Actions for Ennvo Android (Auth, Reels, Feed, Stories, Search & Nearby, Messages & Profile).
+          files: Ennvo-Android.apk
+          overwrite_files: true
