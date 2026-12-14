@@ -138,7 +138,7 @@ class FeedService {
         .map((snap) {
       final list = snap.docs
           .map(ReelPost.fromDoc)
-          .where((p) => p.privacy != 'private')
+          .where((p) => p.privacy != 'private' && p.type != 'reel')
           .toList();
       if (list.isEmpty) return fallbackFeedPosts;
       _saveCachedFeedPosts(list);

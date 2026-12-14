@@ -58,3 +58,56 @@ List<ReelPost> filterPostsByQuery(List<ReelPost> posts, String query) {
     return hay.contains(q);
   }).toList();
 }
+
+/// Returns true if a Demo user is allowed read-only access to [section].
+/// Demo users can browse Reels, Feed, Search, and view Comments,
+/// while Profile, Messages, Create, and write interactions require an account.
+bool isDemoSectionAllowed(EnnvoUser user, String section) {
+  if (!user.isDemo) return true;
+  switch (section.toLowerCase()) {
+    case 'reels':
+    case 'feed':
+    case 'search':
+    case 'comments_view':
+    case 'story_view':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// Validates multi-step Facebook-style sign-up inputs cleanly without UI coupling.
+String? validateSignUpStep({
+  required int step,
+  String firstName = '',
+  String lastName = '',
+  String username = '',
+  String contact = '',
+  String password = '',
+  String confirmPassword = '',
+  bool acceptTerms = true,
+}) {
+  switch (step) {
+    case 0:
+      if (firstName.trim().isEmpty) return 'Please enter your first name';
+      if (lastName.trim().isEmpty) return 'Please enter your last name';
+      final cleanUser = username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+      if (cleanUser.length < 3) return 'Username must be at least 3 characters (letters, numbers, _)';
+      return null;
+    case 1:
+      final c = contact.trim();
+      if (c.isEmpty) return 'Please enter your email address or phone number';
+      final isPhone = RegExp(r'^\+?[0-9\s\-]{7,15}$').hasMatch(c);
+      if (!c.contains('@') && !isPhone) {
+        return 'Enter a valid email address or phone number';
+      }
+      return null;
+    case 2:
+      if (password.length < 6) return 'Password must be at least 6 characters';
+      if (password != confirmPassword) return 'Passwords do not match';
+      if (!acceptTerms) return 'Please accept the policy and terms to proceed';
+      return null;
+    default:
+      return null;
+  }
+}

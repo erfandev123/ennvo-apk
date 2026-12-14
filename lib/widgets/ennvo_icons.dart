@@ -40,33 +40,46 @@ class _NavHomePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width / 24.0;
-    final path = Path()
-      ..moveTo(10.87 * s, 2.45 * s)
-      ..cubicTo(11.54 * s, 1.87 * s, 12.46 * s, 1.87 * s, 13.13 * s, 2.45 * s)
-      ..lineTo(20.38 * s, 8.79 * s)
-      ..cubicTo(21.15 * s, 9.47 * s, 21.50 * s, 10.49 * s, 21.30 * s, 11.49 * s)
-      ..lineTo(20.00 * s, 18.00 * s)
-      ..cubicTo(19.69 * s, 19.74 * s, 18.58 * s, 21.0 * s, 16.81 * s, 21.0 * s)
-      ..lineTo(14.50 * s, 21.0 * s)
-      ..cubicTo(13.81 * s, 21.0 * s, 13.25 * s, 20.44 * s, 13.25 * s, 19.75 * s)
-      ..lineTo(13.25 * s, 15.50 * s)
-      ..cubicTo(13.25 * s, 14.81 * s, 12.69 * s, 14.25 * s, 12.00 * s, 14.25 * s)
-      ..cubicTo(11.31 * s, 14.25 * s, 10.75 * s, 14.81 * s, 10.75 * s, 15.50 * s)
-      ..lineTo(10.75 * s, 19.75 * s)
-      ..cubicTo(10.75 * s, 20.44 * s, 10.19 * s, 21.0 * s, 9.50 * s, 21.0 * s)
-      ..lineTo(7.19 * s, 21.0 * s)
-      ..cubicTo(5.42 * s, 21.0 * s, 4.31 * s, 19.74 * s, 4.00 * s, 18.00 * s)
-      ..lineTo(2.70 * s, 11.49 * s)
-      ..cubicTo(2.50 * s, 10.49 * s, 2.85 * s, 9.47 * s, 3.62 * s, 8.79 * s)
+    final outer = Path()
+      ..moveTo(10.87 * s, 2.65 * s)
+      ..cubicTo(11.54 * s, 2.07 * s, 12.46 * s, 2.07 * s, 13.13 * s, 2.65 * s)
+      ..lineTo(20.38 * s, 8.99 * s)
+      ..cubicTo(21.15 * s, 9.67 * s, 21.50 * s, 10.69 * s, 21.30 * s, 11.69 * s)
+      ..lineTo(20.00 * s, 18.20 * s)
+      ..cubicTo(19.69 * s, 19.86 * s, 18.58 * s, 21.1 * s, 16.81 * s, 21.1 * s)
+      ..lineTo(7.19 * s, 21.1 * s)
+      ..cubicTo(5.42 * s, 21.1 * s, 4.31 * s, 19.86 * s, 4.00 * s, 18.20 * s)
+      ..lineTo(2.70 * s, 11.69 * s)
+      ..cubicTo(2.50 * s, 10.69 * s, 2.85 * s, 9.67 * s, 3.62 * s, 8.99 * s)
       ..close();
 
-    final paint = Paint()
-      ..color = color
-      ..style = filled ? PaintingStyle.fill : PaintingStyle.stroke
-      ..strokeWidth = (filled ? 2.4 : 2.15) * s
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, paint);
+    if (filled) {
+      // Cut out a crisp rounded doorway so active home icon never looks like a solid white block
+      final doorCutout = Path()
+        ..addRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromLTWH(9.7 * s, 13.4 * s, 4.6 * s, 7.8 * s),
+            topLeft: Radius.circular(2.3 * s),
+            topRight: Radius.circular(2.3 * s),
+          ),
+        );
+      final combined = Path.combine(PathOperation.difference, outer, doorCutout);
+      canvas.drawPath(
+        combined,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill,
+      );
+    } else {
+      final stroke = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.05 * s
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(outer, stroke);
+      canvas.drawLine(Offset(9.8 * s, 16.4 * s), Offset(14.2 * s, 16.4 * s), stroke);
+    }
   }
 
   @override
@@ -105,18 +118,18 @@ class _NavFeedPainter extends CustomPainter {
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = (filled ? 2.35 : 2.15) * s
+      ..strokeWidth = (filled ? 2.25 : 2.05) * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(3.5 * s, 2.5 * s, 17 * s, 19 * s), Radius.circular(5.2 * s)),
+      RRect.fromRectAndRadius(Rect.fromLTWH(3.5 * s, 2.8 * s, 17 * s, 18.4 * s), Radius.circular(5.2 * s)),
       stroke,
     );
-    canvas.drawLine(Offset(7.5 * s, 6.8 * s), Offset(13.0 * s, 6.8 * s), stroke);
+    canvas.drawLine(Offset(7.5 * s, 7.1 * s), Offset(13.0 * s, 7.1 * s), stroke);
 
     final innerRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(6.5 * s, 10.5 * s, 11 * s, 8 * s),
+      Rect.fromLTWH(6.5 * s, 10.6 * s, 11 * s, 7.6 * s),
       Radius.circular(2.8 * s),
     );
     if (filled) {
@@ -159,27 +172,29 @@ class _NavMessagePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width / 24.0;
+    // Slight +1.8y vertical centering so paper-plane aligns level with Home/Feed/Profile
+    const dy = 1.8;
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = (filled ? 2.5 : 2.1) * s
+      ..strokeWidth = (filled ? 2.35 : 2.05) * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
     final plane = Path()
-      ..moveTo(7.4 * s, 6.32 * s)
-      ..lineTo(15.89 * s, 2.47 * s)
-      ..cubicTo(19.70 * s, 0.75 * s, 21.77 * s, 2.83 * s, 20.06 * s, 6.64 * s)
-      ..lineTo(16.21 * s, 15.13 * s)
-      ..cubicTo(14.31 * s, 19.34 * s, 11.20 * s, 19.34 * s, 9.30 * s, 15.13 * s)
-      ..lineTo(8.15 * s, 12.59 * s)
-      ..lineTo(5.61 * s, 11.44 * s)
-      ..cubicTo(1.41 * s, 9.54 * s, 1.41 * s, 6.44 * s, 5.61 * s, 4.54 * s)
-      ..lineTo(7.4 * s, 6.32 * s)
+      ..moveTo(7.4 * s, (6.32 + dy) * s)
+      ..lineTo(15.89 * s, (2.47 + dy) * s)
+      ..cubicTo(19.70 * s, (0.75 + dy) * s, 21.77 * s, (2.83 + dy) * s, 20.06 * s, (6.64 + dy) * s)
+      ..lineTo(16.21 * s, (15.13 + dy) * s)
+      ..cubicTo(14.31 * s, (19.34 + dy) * s, 11.20 * s, (19.34 + dy) * s, 9.30 * s, (15.13 + dy) * s)
+      ..lineTo(8.15 * s, (12.59 + dy) * s)
+      ..lineTo(5.61 * s, (11.44 + dy) * s)
+      ..cubicTo(1.41 * s, (9.54 + dy) * s, 1.41 * s, (6.44 + dy) * s, 5.61 * s, (4.54 + dy) * s)
+      ..lineTo(7.4 * s, (6.32 + dy) * s)
       ..close();
 
     canvas.drawPath(plane, paint);
-    canvas.drawLine(Offset(8.33 * s, 12.18 * s), Offset(12.07 * s, 8.43 * s), paint);
+    canvas.drawLine(Offset(8.33 * s, (12.18 + dy) * s), Offset(12.07 * s, (8.43 + dy) * s), paint);
   }
 
   @override

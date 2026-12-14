@@ -184,4 +184,67 @@ void main() {
     expect(conv.displayTitle('u1'), 'Maya Lin');
     expect(conv.unreadFor('u1'), 3);
   });
+
+  test('isDemoSectionAllowed restricts Demo users to Reels, Feed, Search, and read-only views', () {
+    const demoUser = EnnvoUser(
+      uid: 'demo-user-alex',
+      name: 'Alex',
+      username: 'alex',
+      email: '',
+      avatar: '',
+      isDemo: true,
+    );
+    const realUser = EnnvoUser(
+      uid: 'real-u1',
+      name: 'Erfan',
+      username: 'erfan',
+      email: 'erfan@ennvo.app',
+      avatar: '',
+    );
+
+    expect(isDemoSectionAllowed(demoUser, 'reels'), true);
+    expect(isDemoSectionAllowed(demoUser, 'feed'), true);
+    expect(isDemoSectionAllowed(demoUser, 'search'), true);
+    expect(isDemoSectionAllowed(demoUser, 'profile'), false);
+    expect(isDemoSectionAllowed(demoUser, 'messages'), false);
+    expect(isDemoSectionAllowed(demoUser, 'create'), false);
+
+    expect(isDemoSectionAllowed(realUser, 'profile'), true);
+    expect(isDemoSectionAllowed(realUser, 'messages'), true);
+    expect(isDemoSectionAllowed(realUser, 'create'), true);
+  });
+
+  test('validateSignUpStep enforces step-by-step name, contact, and matching passwords', () {
+    expect(
+      validateSignUpStep(step: 0, firstName: '', lastName: 'Dev', username: 'erfan'),
+      isNotNull,
+    );
+    expect(
+      validateSignUpStep(step: 0, firstName: 'Erfan', lastName: 'Dev', username: 'erfan_1'),
+      isNull,
+    );
+
+    expect(validateSignUpStep(step: 1, contact: 'not_valid'), isNotNull);
+    expect(validateSignUpStep(step: 1, contact: '+8801711223344'), isNull);
+    expect(validateSignUpStep(step: 1, contact: 'erfan@gmail.com'), isNull);
+
+    expect(
+      validateSignUpStep(
+        step: 2,
+        password: 'secret1',
+        confirmPassword: 'secret2',
+        acceptTerms: true,
+      ),
+      'Passwords do not match',
+    );
+    expect(
+      validateSignUpStep(
+        step: 2,
+        password: 'secret1',
+        confirmPassword: 'secret1',
+        acceptTerms: true,
+      ),
+      isNull,
+    );
+  });
 }

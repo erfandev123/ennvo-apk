@@ -17,15 +17,21 @@ import 'share_sheet.dart';
 class ReelsScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final bool isScreenVisible;
+  final bool hasFloatingGlassNav;
   final VoidCallback? onOpenSearch;
   final ValueChanged<EnnvoUser>? onOpenProfile;
+  final VoidCallback? onOpenSettings;
+  final ValueChanged<String>? onRequireAccount;
 
   const ReelsScreen({
     super.key,
     required this.currentUser,
     this.isScreenVisible = true,
+    this.hasFloatingGlassNav = false,
     this.onOpenSearch,
     this.onOpenProfile,
+    this.onOpenSettings,
+    this.onRequireAccount,
   });
 
   @override
@@ -33,16 +39,6 @@ class ReelsScreen extends StatefulWidget {
 }
 
 class _ReelsScreenState extends State<ReelsScreen> {
-  static const List<String> _categories = [
-    'All',
-    'Trending',
-    'Music',
-    'Comedy',
-    'Gaming',
-    'Tech',
-    'Lifestyle',
-  ];
-
   final PageController _pageController = PageController();
   StreamSubscription<List<ReelPost>>? _reelsSub;
   StreamSubscription<Set<String>>? _followingSub;
@@ -53,10 +49,10 @@ class _ReelsScreenState extends State<ReelsScreen> {
   Set<String> _followingIds = {};
 
   bool _followingTab = false;
-  String _selectedCategory = 'All';
   int _activeIndex = 0;
   bool _isMuted = false;
-  bool _cleanZoom = false;
+  bool _anyCommentsOpen = false;
+  bool _anyHoldBoost = false;
   Timer? _seenTimer;
 
   @override
@@ -105,11 +101,15 @@ class _ReelsScreenState extends State<ReelsScreen> {
         notInterestedIds: _notInterestedIds,
         followingIds: _followingIds,
         followingOnly: _followingTab,
-        category: _selectedCategory,
+        category: 'All',
       );
 
   void _onPageChanged(int index, List<ReelPost> reels) {
-    setState(() => _activeIndex = index);
+    setState(() {
+      _activeIndex = index;
+      _anyCommentsOpen = false;
+      _anyHoldBoost = false;
+    });
     _seenTimer?.cancel();
     if (index >= 0 && index < reels.length) {
       final reel = reels[index];
@@ -124,6 +124,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
   Widget build(BuildContext context) {
     final reels = _filteredReels;
     final topPad = MediaQuery.of(context).padding.top;
+    final hideTopTabs = _anyCommentsOpen || _anyHoldBoost;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -146,7 +147,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
                     Text(
                       _followingTab
                           ? 'Follow creators in For You to build your feed.'
-                          : 'Switch category to explore more videos.',
+                          : 'Pull or check back soon for new videos.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 13.5),
                     ),
@@ -155,9 +156,9 @@ class _ReelsScreenState extends State<ReelsScreen> {
                       onPressed: () {
                         setState(() {
                           _followingTab = false;
-                          _selectedCategory = 'All';
                           _activeIndex = 0;
                         });
+                        if (_pageController.hasClients) _pageController.jumpToPage(0);
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: EnnvoColors.primaryBlue,
@@ -173,6 +174,9 @@ class _ReelsScreenState extends State<ReelsScreen> {
           else
             PageView.builder(
               controller: _pageController,
+              physics: _anyCommentsOpen
+                  ? const NeverScrollableScrollPhysics()
+                  : const PageScrollPhysics(),
               scrollDirection: Axis.vertical,
               allowImplicitScrolling: true,
               itemCount: reels.length,
@@ -193,10 +197,21 @@ class _ReelsScreenState extends State<ReelsScreen> {
                     currentUser: widget.currentUser,
                     isActive: isActive,
                     isMuted: _isMuted,
-                    cleanZoom: _cleanZoom,
+                    hasFloatingGlassNav: widget.hasFloatingGlassNav,
                     onToggleMute: () => setState(() => _isMuted = !_isMuted),
-                    onToggleCleanZoom: () => setState(() => _cleanZoom = !_cleanZoom),
+                    onCommentsVisibilityChanged: (open) {
+                      if (mounted && _anyCommentsOpen != open) {
+                        setState(() => _anyCommentsOpen = open);
+                      }
+                    },
+                    onHoldBoostChanged: (holding) {
+                      if (mounted && _anyHoldBoost != holding) {
+                        setState(() => _anyHoldBoost = holding);
+                      }
+                    },
                     onOpenProfile: widget.onOpenProfile,
+                    onOpenSettings: widget.onOpenSettings,
+                    onRequireAccount: widget.onRequireAccount,
                     onNotInterested: () {
                       ReelsService.instance.markNotInterested(reel.id);
                       setState(() => _notInterestedIds = {..._notInterestedIds, reel.id});
@@ -209,146 +224,69 @@ class _ReelsScreenState extends State<ReelsScreen> {
               },
             ),
 
-          // Top Following / For You tabs + Search button + Category Strip
+          // Top Compact "For You" & "Following" tabs + Search icon on Right (no category strip)
           AnimatedOpacity(
-            opacity: _cleanZoom ? 0 : 1,
-            duration: const Duration(milliseconds: 160),
+            opacity: hideTopTabs ? 0.0 : 1.0,
+            duration: const Duration(milliseconds: 140),
             child: IgnorePointer(
-              ignoring: _cleanZoom,
+              ignoring: hideTopTabs,
               child: Padding(
-                padding: EdgeInsets.only(top: topPad + 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                padding: EdgeInsets.only(top: topPad + 10, left: 16, right: 16),
+                child: Row(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    const SizedBox(width: 36),
+                    Expanded(
                       child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const SizedBox(width: 36),
-                          Expanded(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                _TopReelTab(
-                                  label: 'Following',
-                                  selected: _followingTab,
-                                  onTap: () {
-                                    setState(() {
-                                      _followingTab = true;
-                                      _activeIndex = 0;
-                                    });
-                                    if (_pageController.hasClients) _pageController.jumpToPage(0);
-                                  },
-                                ),
-                                const SizedBox(width: 14),
-                                _TopReelTab(
-                                  label: 'For You',
-                                  selected: !_followingTab,
-                                  onTap: () {
-                                    setState(() {
-                                      _followingTab = false;
-                                      _activeIndex = 0;
-                                    });
-                                    if (_pageController.hasClients) _pageController.jumpToPage(0);
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (widget.onOpenSearch != null)
-                            GestureDetector(
-                              onTap: widget.onOpenSearch,
-                              child: Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.35),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.search_rounded, color: Colors.white, size: 20),
-                              ),
-                            )
-                          else
-                            const SizedBox(width: 36),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 28,
-                      child: ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _categories.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, idx) {
-                          final cat = _categories[idx];
-                          final selected = _selectedCategory == cat;
-                          return GestureDetector(
+                          _TopReelTab(
+                            label: 'Following',
+                            selected: _followingTab,
                             onTap: () {
                               setState(() {
-                                _selectedCategory = cat;
+                                _followingTab = true;
                                 _activeIndex = 0;
                               });
                               if (_pageController.hasClients) _pageController.jumpToPage(0);
                             },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? EnnvoColors.primaryBlue
-                                    : Colors.black.withValues(alpha: 0.36),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: selected
-                                      ? EnnvoColors.skyAccent
-                                      : Colors.white.withValues(alpha: 0.2),
-                                ),
-                              ),
-                              child: Text(
-                                cat,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: Colors.white.withValues(alpha: selected ? 1.0 : 0.85),
-                                  fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                          ),
+                          const SizedBox(width: 8),
+                          _TopReelTab(
+                            label: 'For You',
+                            selected: !_followingTab,
+                            onTap: () {
+                              setState(() {
+                                _followingTab = false;
+                                _activeIndex = 0;
+                              });
+                              if (_pageController.hasClients) _pageController.jumpToPage(0);
+                            },
+                          ),
+                        ],
                       ),
                     ),
+                    if (widget.onOpenSearch != null)
+                      GestureDetector(
+                        onTap: widget.onOpenSearch,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.34),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.search_rounded, color: Colors.white, size: 20),
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 36),
                   ],
                 ),
               ),
             ),
           ),
-
-          // Exit Clean Zoom floating button
-          if (_cleanZoom)
-            Positioned(
-              top: topPad + 12,
-              right: 14,
-              child: GestureDetector(
-                onTap: () => setState(() => _cleanZoom = false),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.fullscreen_exit_rounded, color: Colors.white, size: 16),
-                      SizedBox(width: 4),
-                      Text('Show UI', style: TextStyle(color: Colors.white, fontSize: 12)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -372,10 +310,10 @@ class _TopReelTab extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: AnimatedScale(
-        scale: selected ? 1.06 : 0.90,
-        duration: const Duration(milliseconds: 170),
+        scale: selected ? 1.04 : 0.94,
+        duration: const Duration(milliseconds: 150),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -383,16 +321,16 @@ class _TopReelTab extends StatelessWidget {
                 label,
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: selected ? 1.0 : 0.62),
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
                 ),
               ),
               const SizedBox(height: 3),
               AnimatedContainer(
-                duration: const Duration(milliseconds: 170),
-                width: selected ? 20 : 0,
-                height: 2.5,
+                duration: const Duration(milliseconds: 160),
+                width: selected ? 18 : 0,
+                height: 2.2,
                 decoration: BoxDecoration(
                   color: EnnvoColors.skyAccent,
                   borderRadius: BorderRadius.circular(2),
@@ -406,15 +344,34 @@ class _TopReelTab extends StatelessWidget {
   }
 }
 
+class _HeartBurstParticle {
+  final int id;
+  final Offset origin;
+  final Color color;
+  final double driftX;
+  final double rotation;
+
+  const _HeartBurstParticle({
+    required this.id,
+    required this.origin,
+    required this.color,
+    required this.driftX,
+    required this.rotation,
+  });
+}
+
 class _ReelPlayerCard extends StatefulWidget {
   final ReelPost reel;
   final EnnvoUser currentUser;
   final bool isActive;
   final bool isMuted;
-  final bool cleanZoom;
+  final bool hasFloatingGlassNav;
   final VoidCallback onToggleMute;
-  final VoidCallback onToggleCleanZoom;
+  final ValueChanged<bool> onCommentsVisibilityChanged;
+  final ValueChanged<bool> onHoldBoostChanged;
   final ValueChanged<EnnvoUser>? onOpenProfile;
+  final VoidCallback? onOpenSettings;
+  final ValueChanged<String>? onRequireAccount;
   final VoidCallback onNotInterested;
   final VoidCallback onDeleted;
 
@@ -424,10 +381,13 @@ class _ReelPlayerCard extends StatefulWidget {
     required this.currentUser,
     required this.isActive,
     required this.isMuted,
-    required this.cleanZoom,
+    required this.hasFloatingGlassNav,
     required this.onToggleMute,
-    required this.onToggleCleanZoom,
+    required this.onCommentsVisibilityChanged,
+    required this.onHoldBoostChanged,
     this.onOpenProfile,
+    this.onOpenSettings,
+    this.onRequireAccount,
     required this.onNotInterested,
     required this.onDeleted,
   });
@@ -437,11 +397,23 @@ class _ReelPlayerCard extends StatefulWidget {
 }
 
 class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProviderStateMixin {
+  static const List<Color> _heartColors = [
+    EnnvoColors.primaryBlue,
+    Color(0xFFEF4444), // Red
+    Color(0xFFFACC15), // Yellow
+    Color(0xFF22C55E), // Green
+    Color(0xFF38BDF8), // Sky Blue
+    Color(0xFFF97316), // Amber
+  ];
+
   VideoPlayerController? _controller;
   bool _initialized = false;
   bool _pausedByUser = false;
   bool _captionExpanded = false;
   bool _isSpeedBoost = false;
+  bool _isScrubbing = false;
+  bool _commentsOpen = false;
+  double _scrubRatio = 0.0;
 
   late bool _liked;
   late int _likesCount;
@@ -452,7 +424,13 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   late int _commentsCount;
   bool _following = false;
 
-  Offset? _heartBurstPos;
+  List<ReelInteractionActor> _likeActors = [];
+  List<ReelInteractionActor> _repostActors = [];
+
+  int _lastTapMs = 0;
+  int _heartCounter = 0;
+  final List<_HeartBurstParticle> _heartParticles = [];
+
   late AnimationController _discController;
 
   @override
@@ -473,6 +451,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
 
     _initVideo();
     _loadUserInteractions();
+    _loadSocialBubbles();
   }
 
   Future<void> _initVideo() async {
@@ -509,6 +488,15 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
     });
   }
 
+  Future<void> _loadSocialBubbles() async {
+    final info = await ReelsService.instance.fetchReelInteractions(widget.reel.id);
+    if (!mounted) return;
+    setState(() {
+      _likeActors = info.likes;
+      _repostActors = info.reposts;
+    });
+  }
+
   @override
   void didUpdateWidget(covariant _ReelPlayerCard oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -536,35 +524,94 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
     super.dispose();
   }
 
-  void _togglePlayPause() {
-    final ctrl = _controller;
-    if (ctrl == null || !_initialized) return;
-    setState(() {
-      _pausedByUser = !_pausedByUser;
-      if (_pausedByUser) {
-        ctrl.pause();
-        _discController.stop();
-      } else {
-        ctrl.play();
-        _discController.repeat();
-      }
-    });
+  bool _requireRealAccount(String actionLabel) {
+    if (widget.currentUser.isDemo) {
+      widget.onRequireAccount?.call(actionLabel);
+      return false;
+    }
+    return true;
   }
 
-  void _handleDoubleTap(TapDownDetails details) {
-    setState(() => _heartBurstPos = details.localPosition);
-    Future.delayed(const Duration(milliseconds: 650), () {
-      if (mounted) setState(() => _heartBurstPos = null);
+  void _setPaused(bool pause) {
+    final ctrl = _controller;
+    if (ctrl == null || !_initialized) return;
+    setState(() => _pausedByUser = pause);
+    if (pause) {
+      ctrl.pause();
+      _discController.stop();
+    } else {
+      ctrl.play();
+      _discController.repeat();
+    }
+  }
+
+  /// Zero-latency tap handler:
+  /// - 1st tap toggles play/pause IMMEDIATELY (0ms delay!)
+  /// - Rapid follow-up taps (< 280ms) keep playing & fire multi-colored heart bursts!
+  void _handleInstantTapUp(TapUpDetails details) {
+    if (_commentsOpen) {
+      _closeComments();
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final isRapidTap = (now - _lastTapMs) <= 280;
+    _lastTapMs = now;
+
+    if (isRapidTap) {
+      if (_pausedByUser) _setPaused(false);
+      _spawnMultiColorHeart(details.localPosition);
+      if (!_liked && !widget.currentUser.isDemo) _toggleLike();
+    } else {
+      _setPaused(!_pausedByUser);
+    }
+  }
+
+  void _spawnMultiColorHeart(Offset pos) {
+    final idx = _heartCounter++;
+    final color = _heartColors[idx % _heartColors.length];
+    final drift = ((idx % 5) - 2) * 14.0;
+    final rot = ((idx % 3) - 1) * 0.16;
+    final p = _HeartBurstParticle(
+      id: idx,
+      origin: pos,
+      color: color,
+      driftX: drift,
+      rotation: rot,
+    );
+
+    setState(() {
+      _heartParticles.add(p);
+      if (_heartParticles.length > 10) {
+        _heartParticles.removeAt(0);
+      }
     });
-    if (!_liked) _toggleLike();
+
+    Future.delayed(const Duration(milliseconds: 700), () {
+      if (!mounted) return;
+      setState(() => _heartParticles.removeWhere((item) => item.id == p.id));
+    });
   }
 
   void _toggleLike() {
+    if (!_requireRealAccount('like reels')) return;
     final wasLiked = _liked;
     final next = applyOptimisticToggle(currentActive: wasLiked, currentCount: _likesCount);
     setState(() {
       _liked = next.active;
       _likesCount = next.count;
+      if (next.active) {
+        _likeActors = [
+          ReelInteractionActor(
+            uid: widget.currentUser.uid,
+            name: widget.currentUser.name,
+            avatar: widget.currentUser.avatar,
+            type: 'like',
+          ),
+          ..._likeActors.where((a) => a.uid != widget.currentUser.uid),
+        ];
+      } else {
+        _likeActors = _likeActors.where((a) => a.uid != widget.currentUser.uid).toList();
+      }
     });
     ReelsService.instance.toggleLike(
       postId: widget.reel.id,
@@ -574,6 +621,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   }
 
   void _toggleSave() {
+    if (!_requireRealAccount('save reels')) return;
     final wasSaved = _saved;
     final next = applyOptimisticToggle(currentActive: wasSaved, currentCount: _savesCount);
     setState(() {
@@ -588,11 +636,25 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   }
 
   void _toggleRepost() {
+    if (!_requireRealAccount('repost reels')) return;
     final wasReposted = _reposted;
     final next = applyOptimisticToggle(currentActive: wasReposted, currentCount: _repostsCount);
     setState(() {
       _reposted = next.active;
       _repostsCount = next.count;
+      if (next.active) {
+        _repostActors = [
+          ReelInteractionActor(
+            uid: widget.currentUser.uid,
+            name: widget.currentUser.name,
+            avatar: widget.currentUser.avatar,
+            type: 'repost',
+          ),
+          ..._repostActors.where((a) => a.uid != widget.currentUser.uid),
+        ];
+      } else {
+        _repostActors = _repostActors.where((a) => a.uid != widget.currentUser.uid).toList();
+      }
     });
     ReelsService.instance.toggleRepost(
       postId: widget.reel.id,
@@ -602,6 +664,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   }
 
   void _toggleFollow() {
+    if (!_requireRealAccount('follow creators')) return;
     final prev = _following;
     setState(() => _following = !prev);
     ReelsService.instance.toggleFollow(
@@ -628,20 +691,17 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   }
 
   void _openComments() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => ReelCommentsSheet(
-        reel: widget.reel.copyWith(commentsCount: _commentsCount),
-        currentUser: widget.currentUser,
-        onCommentAdded: () => setState(() => _commentsCount += 1),
-        onOpenProfile: widget.onOpenProfile,
-      ),
-    );
+    setState(() => _commentsOpen = true);
+    widget.onCommentsVisibilityChanged(true);
+  }
+
+  void _closeComments() {
+    setState(() => _commentsOpen = false);
+    widget.onCommentsVisibilityChanged(false);
   }
 
   void _openShare() {
+    if (!_requireRealAccount('share or send reels to friends')) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -654,6 +714,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
         onToggleRepost: _toggleRepost,
         onToggleSave: _toggleSave,
         onNotInterested: widget.onNotInterested,
+        onOpenSettings: widget.onOpenSettings,
         onDelete: widget.reel.authorId == widget.currentUser.uid
             ? () async {
                 await FeedService.instance.deletePost(postId: widget.reel.id, user: widget.currentUser);
@@ -661,6 +722,91 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
               }
             : null,
       ),
+    );
+  }
+
+  void _openSocialActorsSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final merged = <ReelInteractionActor>[..._likeActors, ..._repostActors];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF0E121B) : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => DefaultTabController(
+        length: 2,
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 360,
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TabBar(
+                  labelColor: EnnvoColors.primaryBlue,
+                  unselectedLabelColor: Colors.grey,
+                  indicatorColor: EnnvoColors.primaryBlue,
+                  tabs: [
+                    Tab(text: 'Likes (${_likeActors.length})'),
+                    Tab(text: 'Reposts (${_repostActors.length})'),
+                  ],
+                ),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      _buildActorList(_likeActors, emptyMsg: 'No friend likes yet', ctx: ctx),
+                      _buildActorList(_repostActors, emptyMsg: 'No reposts yet', ctx: ctx),
+                    ],
+                  ),
+                ),
+                if (merged.isEmpty) const SizedBox.shrink(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActorList(List<ReelInteractionActor> actors, {required String emptyMsg, required BuildContext ctx}) {
+    if (actors.isEmpty) {
+      return Center(child: Text(emptyMsg, style: const TextStyle(color: Colors.grey)));
+    }
+    return ListView.builder(
+      itemCount: actors.length,
+      itemBuilder: (_, idx) {
+        final a = actors[idx];
+        return ListTile(
+          leading: EnnvoAvatar(imageUrl: a.avatar, fallbackName: a.name, radius: 19),
+          title: Text(a.name, style: const TextStyle(fontWeight: FontWeight.w500)),
+          subtitle: Text(a.type == 'repost' ? 'Reposted this reel' : 'Liked this reel'),
+          trailing: Icon(
+            a.type == 'repost' ? Icons.repeat_rounded : Icons.favorite_rounded,
+            size: 18,
+            color: EnnvoColors.primaryBlue,
+          ),
+          onTap: () {
+            Navigator.of(ctx).pop();
+            widget.onOpenProfile?.call(
+              EnnvoUser(
+                uid: a.uid,
+                name: a.name,
+                username: sanitizeUsername(a.name),
+                email: '',
+                avatar: a.avatar,
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -728,377 +874,490 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   Widget build(BuildContext context) {
     final ctrl = _controller;
     final isOwn = widget.reel.authorId == widget.currentUser.uid;
+    final size = MediaQuery.of(context).size;
+    final topPad = MediaQuery.of(context).padding.top;
+    // Extra clearance when floating glass navigation bar is active so overlays never overlap
+    final bottomClearance = widget.hasFloatingGlassNav ? 86.0 : 18.0;
+    final splitVideoHeight = size.height * 0.30 + topPad * 0.4;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _togglePlayPause,
-      onDoubleTapDown: _handleDoubleTap,
-      onLongPressStart: (_) {
-        if (ctrl != null && _initialized) {
-          ctrl.setPlaybackSpeed(2.0);
-          setState(() => _isSpeedBoost = true);
-        }
-      },
-      onLongPressEnd: (_) {
-        if (ctrl != null && _initialized) {
-          ctrl.setPlaybackSpeed(1.0);
-          setState(() => _isSpeedBoost = false);
-        }
-      },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
-            CachedNetworkImage(
-              imageUrl: widget.reel.thumbnailUrl!,
-              fit: BoxFit.cover,
-              memCacheWidth: 720,
-              errorWidget: (_, __, ___) => const ColoredBox(color: Colors.black),
-            ),
+    // Combine max 3 unique social bubbles (Likes / Reposts)
+    final socialBubbles = <ReelInteractionActor>[];
+    final seenSocialUids = <String>{};
+    for (final a in [..._repostActors, ..._likeActors]) {
+      if (seenSocialUids.add(a.uid)) {
+        socialBubbles.add(a);
+        if (socialBubbles.length >= 3) break;
+      }
+    }
 
-          if (ctrl != null && _initialized)
-            FittedBox(
-              fit: widget.reel.aspectRatioFit == 'contain' ? BoxFit.contain : BoxFit.cover,
-              child: SizedBox(
-                width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                child: VideoPlayer(ctrl),
-              ),
-            )
-          else
-            const Center(
-              child: SizedBox(
-                width: 30,
-                height: 30,
-                child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
-              ),
-            ),
-
-          // Scrim
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.22, 0.65, 1.0],
-                  colors: [
-                    Colors.black.withValues(alpha: 0.42),
-                    Colors.transparent,
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.72),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          if (_pausedByUser)
-            Center(
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 38),
-              ),
-            ),
-
-          if (_isSpeedBoost)
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 56,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text('2x Speed', style: TextStyle(color: Colors.white, fontSize: 12)),
-                ),
-              ),
-            ),
-
-          if (_heartBurstPos != null)
-            Positioned(
-              left: _heartBurstPos!.dx - 46,
-              top: _heartBurstPos!.dy - 46,
-              child: const IgnorePointer(
-                child: Icon(Icons.favorite_rounded, size: 92, color: EnnvoColors.primaryBlue),
-              ),
-            ),
-
-          // Overlays
-          AnimatedOpacity(
-            opacity: widget.cleanZoom ? 0 : 1,
-            duration: const Duration(milliseconds: 160),
-            child: IgnorePointer(
-              ignoring: widget.cleanZoom,
-              child: SafeArea(
-                bottom: false,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Split mode: shrink live video smoothly to top ~30% when Comments are open
+        Column(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              height: _commentsOpen ? splitVideoHeight : size.height,
+              width: size.width,
+              color: Colors.black,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: _handleInstantTapUp,
+                onLongPressStart: (details) {
+                  if (_commentsOpen) return;
+                  if (details.localPosition.dx >= size.width * 0.42 && ctrl != null && _initialized) {
+                    ctrl.setPlaybackSpeed(2.0);
+                    setState(() => _isSpeedBoost = true);
+                    widget.onHoldBoostChanged(true);
+                  }
+                },
+                onLongPressEnd: (_) {
+                  if (_isSpeedBoost) {
+                    if (ctrl != null && _initialized) ctrl.setPlaybackSpeed(1.0);
+                    setState(() => _isSpeedBoost = false);
+                    widget.onHoldBoostChanged(false);
+                  }
+                },
                 child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    // Right Action Rail (Custom Ennvo Icons)
-                    Positioned(
-                      right: 10,
-                      bottom: 20,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GestureDetector(
-                            onTap: _toggleLike,
-                            child: Column(
-                              children: [
-                                Icon(
-                                  _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                  color: _liked ? EnnvoColors.primaryBlue : Colors.white,
-                                  size: 31,
-                                  shadows: const [Shadow(color: Colors.black45, blurRadius: 8)],
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  formatCompactCount(_likesCount),
-                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          GestureDetector(
-                            onTap: _openComments,
-                            child: Column(
-                              children: [
-                                const EnnvoIonChatIcon(size: 29, color: Colors.white),
-                                const SizedBox(height: 3),
-                                Text(
-                                  formatCompactCount(_commentsCount),
-                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          GestureDetector(
-                            onTap: _toggleSave,
-                            child: Column(
-                              children: [
-                                Icon(
-                                  _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                                  color: _saved ? EnnvoColors.primaryBlue : Colors.white,
-                                  size: 29,
-                                  shadows: const [Shadow(color: Colors.black45, blurRadius: 8)],
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  formatCompactCount(_savesCount),
-                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          GestureDetector(
-                            onTap: _openShare,
-                            child: const Column(
-                              children: [
-                                EnnvoIonShareIcon(size: 28, color: Colors.white),
-                                SizedBox(height: 3),
-                                Text(
-                                  'Share',
-                                  style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          GestureDetector(
-                            onTap: widget.onToggleCleanZoom,
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                              ),
-                              child: const Icon(Icons.fullscreen_rounded, size: 18, color: Colors.white),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          GestureDetector(
-                            onTap: _openAudioSheet,
-                            child: AnimatedBuilder(
-                              animation: _discController,
-                              builder: (_, child) => Transform.rotate(
-                                angle: _discController.value * 2 * math.pi,
-                                child: child,
-                              ),
-                              child: Container(
-                                width: 38,
-                                height: 38,
-                                padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: const LinearGradient(colors: [Color(0xFF1E293B), Color(0xFF0F172A)]),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1.5),
-                                ),
-                                child: ClipOval(
-                                  child: CachedNetworkImage(
-                                    imageUrl: widget.reel.authorAvatar,
-                                    fit: BoxFit.cover,
-                                    memCacheWidth: 100,
-                                    errorWidget: (_, __, ___) => const Icon(Icons.music_note, color: Colors.white, size: 15),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                    if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
+                      CachedNetworkImage(
+                        imageUrl: widget.reel.thumbnailUrl!,
+                        fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
+                        memCacheWidth: 720,
+                        errorWidget: (_, __, ___) => const ColoredBox(color: Colors.black),
                       ),
-                    ),
+                    if (ctrl != null && _initialized)
+                      FittedBox(
+                        fit: _commentsOpen
+                            ? BoxFit.contain
+                            : (widget.reel.aspectRatioFit == 'contain' ? BoxFit.contain : BoxFit.cover),
+                        child: SizedBox(
+                          width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                          height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                          child: VideoPlayer(ctrl),
+                        ),
+                      )
+                    else
+                      const Center(
+                        child: SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
+                        ),
+                      ),
 
-                    // Bottom-Left Creator Row + Expandable Caption + Audio Pill
-                    Positioned(
-                      left: 14,
-                      right: 78,
-                      bottom: 20,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              GestureDetector(
-                                onTap: _openCreatorProfile,
-                                child: EnnvoAvatar(
-                                  imageUrl: widget.reel.authorAvatar,
-                                  fallbackName: widget.reel.authorName,
-                                  radius: 19,
-                                  ringColor: Colors.white.withValues(alpha: 0.8),
-                                  ringWidth: 1.5,
-                                ),
-                              ),
-                              const SizedBox(width: 9),
-                              Flexible(
-                                child: GestureDetector(
-                                  onTap: _openCreatorProfile,
-                                  child: Row(
+                    // Subtle edge scrim (hidden in 2x hold)
+                    if (!_isSpeedBoost && !_commentsOpen)
+                      IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.22, 0.65, 1.0],
+                              colors: [
+                                Colors.black.withValues(alpha: 0.42),
+                                Colors.transparent,
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.72),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    if (_pausedByUser && !_commentsOpen)
+                      Center(
+                        child: Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.46),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 38),
+                        ),
+                      ),
+
+                    if (_isSpeedBoost)
+                      Positioned(
+                        top: topPad + 16,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.52),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text('2x Speed', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                          ),
+                        ),
+                      ),
+
+                    // Multi-color floating animated hearts on rapid taps
+                    for (final p in _heartParticles)
+                      _AnimatedFloatingHeart(key: ValueKey(p.id), particle: p),
+
+                    // Regular Overlays (hidden while holding 2x or when comments split is open)
+                    if (!_commentsOpen)
+                      AnimatedOpacity(
+                        opacity: _isSpeedBoost ? 0.0 : 1.0,
+                        duration: const Duration(milliseconds: 130),
+                        child: IgnorePointer(
+                          ignoring: _isSpeedBoost,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Stack(
+                              children: [
+                                // Right Action Rail (Heart, Comment, Save, Repost, Share, Audio Disc — NO fullscreen)
+                                Positioned(
+                                  right: 10,
+                                  bottom: bottomClearance,
+                                  child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Flexible(
-                                        child: Text(
-                                          widget.reel.authorName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w500,
+                                      _ReelRailButton(
+                                        onTap: _toggleLike,
+                                        icon: Icon(
+                                          _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                          color: _liked ? EnnvoColors.primaryBlue : Colors.white,
+                                          size: 31,
+                                          shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+                                        ),
+                                        label: formatCompactCount(_likesCount),
+                                      ),
+                                      const SizedBox(height: 15),
+                                      _ReelRailButton(
+                                        onTap: _openComments,
+                                        icon: const EnnvoIonChatIcon(size: 28, color: Colors.white),
+                                        label: formatCompactCount(_commentsCount),
+                                      ),
+                                      const SizedBox(height: 15),
+                                      _ReelRailButton(
+                                        onTap: _toggleSave,
+                                        icon: Icon(
+                                          _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                                          color: _saved ? EnnvoColors.primaryBlue : Colors.white,
+                                          size: 29,
+                                          shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+                                        ),
+                                        label: formatCompactCount(_savesCount),
+                                      ),
+                                      const SizedBox(height: 15),
+                                      _ReelRailButton(
+                                        onTap: _toggleRepost,
+                                        icon: Icon(
+                                          Icons.repeat_rounded,
+                                          color: _reposted ? EnnvoColors.skyAccent : Colors.white,
+                                          size: 28,
+                                          shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+                                        ),
+                                        label: formatCompactCount(_repostsCount),
+                                      ),
+                                      const SizedBox(height: 15),
+                                      _ReelRailButton(
+                                        onTap: _openShare,
+                                        icon: const EnnvoIonShareIcon(size: 27, color: Colors.white),
+                                        label: 'Share',
+                                      ),
+                                      const SizedBox(height: 14),
+                                      GestureDetector(
+                                        onTap: _openAudioSheet,
+                                        child: AnimatedBuilder(
+                                          animation: _discController,
+                                          builder: (_, child) => Transform.rotate(
+                                            angle: _discController.value * 2 * math.pi,
+                                            child: child,
+                                          ),
+                                          child: Container(
+                                            width: 38,
+                                            height: 38,
+                                            padding: const EdgeInsets.all(5),
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              gradient: const LinearGradient(
+                                                colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
+                                              ),
+                                              border: Border.all(
+                                                color: Colors.white.withValues(alpha: 0.38),
+                                                width: 1.5,
+                                              ),
+                                            ),
+                                            child: ClipOval(
+                                              child: CachedNetworkImage(
+                                                imageUrl: widget.reel.authorAvatar,
+                                                fit: BoxFit.cover,
+                                                memCacheWidth: 100,
+                                                errorWidget: (_, __, ___) =>
+                                                    const Icon(Icons.music_note, color: Colors.white, size: 15),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
-                                      if (widget.reel.authorVerified) ...[
-                                        const SizedBox(width: 5),
-                                        const EnnvoVerifiedBadge(size: 15),
-                                      ],
                                     ],
                                   ),
                                 ),
-                              ),
-                              if (!isOwn) ...[
-                                const SizedBox(width: 9),
-                                GestureDetector(
-                                  onTap: _toggleFollow,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
-                                    decoration: BoxDecoration(
-                                      color: _following
-                                          ? Colors.white.withValues(alpha: 0.16)
-                                          : EnnvoColors.primaryBlue,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: _following
-                                            ? Colors.white.withValues(alpha: 0.35)
-                                            : EnnvoColors.primaryBlue,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      _following ? 'Following' : 'Follow',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          if (widget.reel.text.trim().isNotEmpty) ...[
-                            const SizedBox(height: 9),
-                            GestureDetector(
-                              onTap: () => setState(() => _captionExpanded = !_captionExpanded),
-                              child: Text(
-                                widget.reel.text,
-                                maxLines: _captionExpanded ? 6 : 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.94),
-                                  fontSize: 13.5,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 9),
-                          GestureDetector(
-                            onTap: _openAudioSheet,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.38),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.music_note_rounded, size: 13, color: EnnvoColors.skyAccent),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      widget.reel.songTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: Colors.white, fontSize: 11.5),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
 
-                    if (ctrl != null && _initialized)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: VideoProgressIndicator(
-                          ctrl,
-                          allowScrubbing: true,
-                          padding: const EdgeInsets.only(top: 6),
-                          colors: VideoProgressColors(
-                            playedColor: EnnvoColors.primaryBlue,
-                            bufferedColor: Colors.white.withValues(alpha: 0.3),
-                            backgroundColor: Colors.white.withValues(alpha: 0.14),
+                                // Bottom-Left Social Floating Friend Bubbles + Creator Row + Caption + Audio
+                                Positioned(
+                                  left: 14,
+                                  right: 78,
+                                  bottom: bottomClearance,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (socialBubbles.isNotEmpty) ...[
+                                        GestureDetector(
+                                          onTap: _openSocialActorsSheet,
+                                          child: AnimatedBuilder(
+                                            animation: _discController,
+                                            builder: (_, child) {
+                                              final dy = math.sin(_discController.value * 2 * math.pi) * 2.5;
+                                              return Transform.translate(offset: Offset(0, dy), child: child);
+                                            },
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.42),
+                                                borderRadius: BorderRadius.circular(999),
+                                                border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  SizedBox(
+                                                    width: 18.0 + (socialBubbles.length - 1) * 14.0 + 6,
+                                                    height: 24,
+                                                    child: Stack(
+                                                      children: [
+                                                        for (var i = 0; i < socialBubbles.length; i++)
+                                                          Positioned(
+                                                            left: i * 14.0,
+                                                            child: EnnvoAvatar(
+                                                              imageUrl: socialBubbles[i].avatar,
+                                                              fallbackName: socialBubbles[i].name,
+                                                              radius: 11,
+                                                              ringColor: Colors.white,
+                                                              ringWidth: 1.3,
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  const Icon(Icons.favorite_rounded,
+                                                      size: 12, color: EnnvoColors.skyAccent),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                      ],
+                                      Row(
+                                        children: [
+                                          GestureDetector(
+                                            onTap: _openCreatorProfile,
+                                            child: EnnvoAvatar(
+                                              imageUrl: widget.reel.authorAvatar,
+                                              fallbackName: widget.reel.authorName,
+                                              radius: 19,
+                                              ringColor: Colors.white.withValues(alpha: 0.8),
+                                              ringWidth: 1.5,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 9),
+                                          Flexible(
+                                            child: GestureDetector(
+                                              onTap: _openCreatorProfile,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      widget.reel.authorName,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 15,
+                                                        fontWeight: FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (widget.reel.authorVerified) ...[
+                                                    const SizedBox(width: 5),
+                                                    const EnnvoVerifiedBadge(size: 15),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          if (!isOwn) ...[
+                                            const SizedBox(width: 9),
+                                            GestureDetector(
+                                              onTap: _toggleFollow,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
+                                                decoration: BoxDecoration(
+                                                  color: _following
+                                                      ? Colors.white.withValues(alpha: 0.16)
+                                                      : EnnvoColors.primaryBlue,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                  border: Border.all(
+                                                    color: _following
+                                                        ? Colors.white.withValues(alpha: 0.35)
+                                                        : EnnvoColors.primaryBlue,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  _following ? 'Following' : 'Follow',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      if (widget.reel.text.trim().isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        GestureDetector(
+                                          onTap: () => setState(() => _captionExpanded = !_captionExpanded),
+                                          child: Text(
+                                            widget.reel.text,
+                                            maxLines: _captionExpanded ? 6 : 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.white.withValues(alpha: 0.94),
+                                              fontSize: 13.5,
+                                              height: 1.35,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 8),
+                                      GestureDetector(
+                                        onTap: _openAudioSheet,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(alpha: 0.38),
+                                            borderRadius: BorderRadius.circular(999),
+                                            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(Icons.music_note_rounded,
+                                                  size: 13, color: EnnvoColors.skyAccent),
+                                              const SizedBox(width: 5),
+                                              Flexible(
+                                                child: Text(
+                                                  widget.reel.songTitle,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(color: Colors.white, fontSize: 11.5),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                // Scrubbable Timeline (HIDDEN while playing; visible ONLY when paused or dragging!)
+                                if (ctrl != null && _initialized)
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: widget.hasFloatingGlassNav ? 72 : 0,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.translucent,
+                                      onHorizontalDragStart: (d) {
+                                        final ratio = (d.localPosition.dx / size.width).clamp(0.0, 1.0);
+                                        setState(() {
+                                          _isScrubbing = true;
+                                          _scrubRatio = ratio;
+                                        });
+                                      },
+                                      onHorizontalDragUpdate: (d) {
+                                        final ratio = (d.localPosition.dx / size.width).clamp(0.0, 1.0);
+                                        setState(() => _scrubRatio = ratio);
+                                        final dur = ctrl.value.duration;
+                                        if (dur.inMilliseconds > 0) {
+                                          ctrl.seekTo(Duration(
+                                            milliseconds: (dur.inMilliseconds * ratio).round(),
+                                          ));
+                                        }
+                                      },
+                                      onHorizontalDragEnd: (_) {
+                                        setState(() => _isScrubbing = false);
+                                      },
+                                      child: Container(
+                                        height: 22,
+                                        alignment: Alignment.bottomCenter,
+                                        child: AnimatedOpacity(
+                                          opacity: (_pausedByUser || _isScrubbing) ? 1.0 : 0.0,
+                                          duration: const Duration(milliseconds: 140),
+                                          child: ValueListenableBuilder<VideoPlayerValue>(
+                                            valueListenable: ctrl,
+                                            builder: (_, value, __) {
+                                              final totalMs = value.duration.inMilliseconds;
+                                              final progress = _isScrubbing
+                                                  ? _scrubRatio
+                                                  : (totalMs > 0
+                                                      ? (value.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
+                                                      : 0.0);
+                                              return Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (_isScrubbing && totalMs > 0)
+                                                    Container(
+                                                      margin: const EdgeInsets.only(bottom: 4),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.black.withValues(alpha: 0.65),
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                      child: Text(
+                                                        '${_formatDuration(Duration(milliseconds: (totalMs * progress).round()))} / ${_formatDuration(value.duration)}',
+                                                        style: const TextStyle(color: Colors.white, fontSize: 11),
+                                                      ),
+                                                    ),
+                                                  Container(
+                                                    height: _isScrubbing ? 5.0 : 3.2,
+                                                    width: double.infinity,
+                                                    color: Colors.white.withValues(alpha: 0.22),
+                                                    child: FractionallySizedBox(
+                                                      alignment: Alignment.centerLeft,
+                                                      widthFactor: progress,
+                                                      child: Container(color: EnnvoColors.primaryBlue),
+                                                    ),
+                                                  ),
+                                                ],
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1106,7 +1365,120 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                 ),
               ),
             ),
+
+            // Embedded Split Comments Sheet underneath the shrunken Reel video
+            if (_commentsOpen)
+              Expanded(
+                child: ReelCommentsSheet(
+                  reel: widget.reel.copyWith(commentsCount: _commentsCount),
+                  currentUser: widget.currentUser,
+                  embedded: true,
+                  onClose: _closeComments,
+                  onCommentAdded: () => setState(() => _commentsCount += 1),
+                  onCommentDeleted: () {
+                    setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
+                  },
+                  onOpenProfile: widget.onOpenProfile,
+                  onRequireAccount: widget.onRequireAccount,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _formatDuration(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+}
+
+class _ReelRailButton extends StatelessWidget {
+  final VoidCallback onTap;
+  final Widget icon;
+  final String label;
+
+  const _ReelRailButton({required this.onTap, required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        children: [
+          icon,
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
+            ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnimatedFloatingHeart extends StatefulWidget {
+  final _HeartBurstParticle particle;
+
+  const _AnimatedFloatingHeart({super.key, required this.particle});
+
+  @override
+  State<_AnimatedFloatingHeart> createState() => _AnimatedFloatingHeartState();
+}
+
+class _AnimatedFloatingHeartState extends State<_AnimatedFloatingHeart>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 680))..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) {
+        final t = Curves.easeOut.transform(_ctrl.value);
+        final opacity = t < 0.2 ? (t / 0.2) : (1.0 - (t - 0.2) / 0.8);
+        final scale = t < 0.25 ? (0.55 + (t / 0.25) * 0.65) : (1.2 - (t - 0.25) * 0.22);
+        return Positioned(
+          left: widget.particle.origin.dx - 44 + (widget.particle.driftX * t),
+          top: widget.particle.origin.dy - 44 - (72 * t),
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: opacity.clamp(0.0, 1.0),
+              child: Transform.rotate(
+                angle: widget.particle.rotation,
+                child: Transform.scale(scale: scale, child: child),
+              ),
+            ),
+          ),
+        );
+      },
+      child: Icon(
+        Icons.favorite_rounded,
+        size: 86,
+        color: widget.particle.color,
+        shadows: [
+          Shadow(color: widget.particle.color.withValues(alpha: 0.45), blurRadius: 16),
         ],
       ),
     );

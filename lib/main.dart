@@ -69,6 +69,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
   late ThemeMode _themeMode;
   late String _navStyle;
   late bool _dataSaver;
+  bool _showSplash = true;
 
   @override
   void initState() {
@@ -97,28 +98,154 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
     await prefs.setBool('ennvo_data_saver', enabled);
   }
 
+  void _requireAuthFromDemo() {
+    AuthService.instance.signOut();
+    setState(() => _currentUser = null);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final Widget mainContent = _currentUser == null
+        ? AuthScreen(
+            onAuthenticated: (user) => setState(() => _currentUser = user),
+          )
+        : EnnvoAppShell(
+            currentUser: _currentUser!,
+            themeMode: _themeMode,
+            navStyle: _navStyle,
+            dataSaver: _dataSaver,
+            onThemeModeChanged: _setThemeMode,
+            onNavStyleChanged: _setNavStyle,
+            onDataSaverChanged: _setDataSaver,
+            onSignedOut: () => setState(() => _currentUser = null),
+            onRequestAccount: _requireAuthFromDemo,
+          );
+
     return MaterialApp(
       title: 'Ennvo',
       debugShowCheckedModeBanner: false,
       theme: EnnvoTheme.light(),
       darkTheme: EnnvoTheme.dark(),
       themeMode: _themeMode,
-      home: _currentUser == null
-          ? AuthScreen(
-              onAuthenticated: (user) => setState(() => _currentUser = user),
-            )
-          : EnnvoAppShell(
-              currentUser: _currentUser!,
-              themeMode: _themeMode,
-              navStyle: _navStyle,
-              dataSaver: _dataSaver,
-              onThemeModeChanged: _setThemeMode,
-              onNavStyleChanged: _setNavStyle,
-              onDataSaverChanged: _setDataSaver,
-              onSignedOut: () => setState(() => _currentUser = null),
+      home: Stack(
+        fit: StackFit.expand,
+        children: [
+          mainContent,
+          if (_showSplash)
+            _EnnvoIntroSplash(
+              onCompleted: () {
+                if (mounted) setState(() => _showSplash = false);
+              },
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EnnvoIntroSplash extends StatefulWidget {
+  final VoidCallback onCompleted;
+
+  const _EnnvoIntroSplash({required this.onCompleted});
+
+  @override
+  State<_EnnvoIntroSplash> createState() => _EnnvoIntroSplashState();
+}
+
+class _EnnvoIntroSplashState extends State<_EnnvoIntroSplash> with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+  late Animation<double> _textOpacity;
+  late Animation<double> _textScale;
+  late Animation<Offset> _textSlide;
+  late Animation<double> _screenFade;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1650),
+    );
+    _textOpacity = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.08, 0.52, curve: Curves.easeOut),
+    );
+    _textScale = Tween<double>(begin: 0.88, end: 1.0).animate(
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.08, 0.62, curve: Curves.easeOutCubic)),
+    );
+    _textSlide = Tween<Offset>(begin: const Offset(0, 0.25), end: Offset.zero).animate(
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.08, 0.56, curve: Curves.easeOutCubic)),
+    );
+    _screenFade = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.76, 1.0, curve: Curves.easeInOut)),
+    );
+
+    _ctrl.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        widget.onCompleted();
+      }
+    });
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        return Opacity(
+          opacity: _screenFade.value,
+          child: Material(
+            color: Colors.black,
+            child: Center(
+              child: SlideTransition(
+                position: _textSlide,
+                child: ScaleTransition(
+                  scale: _textScale,
+                  child: FadeTransition(
+                    opacity: _textOpacity,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Welcome to',
+                          style: TextStyle(
+                            color: Color(0xFF93C5FD),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w400,
+                            letterSpacing: 2.2,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ShaderMask(
+                          shaderCallback: (bounds) => const LinearGradient(
+                            colors: [Colors.white, Color(0xFF60A5FA), Color(0xFF38BDF8)],
+                          ).createShader(bounds),
+                          child: const Text(
+                            'Ennvo',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 40,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.8,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

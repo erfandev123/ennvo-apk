@@ -19,12 +19,14 @@ class FeedScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final VoidCallback onOpenSearch;
   final ValueChanged<EnnvoUser> onOpenProfile;
+  final ValueChanged<String>? onRequireAccount;
 
   const FeedScreen({
     super.key,
     required this.currentUser,
     required this.onOpenSearch,
     required this.onOpenProfile,
+    this.onRequireAccount,
   });
 
   @override
@@ -51,7 +53,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final cached = await FeedService.instance.loadCachedFeedPosts();
     if (mounted) {
       setState(() {
-        _posts = cached;
+        _posts = cached.where((p) => p.type != 'reel').toList();
         _stories = FeedService.fallbackStories;
         _loading = false;
       });
@@ -59,7 +61,7 @@ class _FeedScreenState extends State<FeedScreen> {
 
     _postsSub = FeedService.instance.subscribeFeedPosts().listen((items) {
       if (!mounted) return;
-      setState(() => _posts = items);
+      setState(() => _posts = items.where((p) => p.type != 'reel').toList());
     });
 
     _storiesSub = FeedService.instance.subscribeStories().listen((items) {
@@ -84,6 +86,10 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   void _openCreate(String mode) {
+    if (widget.currentUser.isDemo) {
+      widget.onRequireAccount?.call('create posts and stories');
+      return;
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -95,206 +101,173 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? EnnvoColors.darkCanvas : EnnvoColors.lightFeedBg;
-    final headerBg = isDark ? EnnvoColors.darkNavBg : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
 
     return Scaffold(
-      backgroundColor: bg,
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: EnnvoColors.primaryBlue,
-          onRefresh: () async {
-            final fresh = await FeedService.instance.loadCachedFeedPosts();
-            if (mounted) setState(() => _posts = fresh);
-          },
-          child: CustomScrollView(
-            slivers: [
-              // Sticky Web Ennvo Top App Header
-              SliverAppBar(
-                floating: true,
-                snap: true,
-                backgroundColor: headerBg,
-                surfaceTintColor: Colors.transparent,
-                elevation: 0,
-                titleSpacing: 16,
-                title: Row(
-                  children: [
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.35)),
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/ennvo_icon.png',
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const CircleAvatar(
-                            backgroundColor: EnnvoColors.primaryBlue,
-                            child: Text('E', style: TextStyle(color: Colors.white, fontSize: 14)),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0.0, 0.34, 0.8],
+            colors: isDark
+                ? const [Color(0xFF0E2347), Color(0xFF0A101C), EnnvoColors.darkCanvas]
+                : const [Color(0xFFDCEEFF), Color(0xFFF3F8FF), Colors.white],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            color: EnnvoColors.primaryBlue,
+            onRefresh: () async {
+              final fresh = await FeedService.instance.loadCachedFeedPosts();
+              if (mounted) {
+                setState(() => _posts = fresh.where((p) => p.type != 'reel').toList());
+              }
+            },
+            child: CustomScrollView(
+              slivers: [
+                // Transparent Top App Header seamlessly over the Sky Blue top glow
+                SliverAppBar(
+                  floating: true,
+                  snap: true,
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  titleSpacing: 16,
+                  title: Row(
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.35)),
+                        ),
+                        child: ClipOval(
+                          child: Image.asset(
+                            'assets/images/ennvo_icon.png',
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const CircleAvatar(
+                              backgroundColor: EnnvoColors.primaryBlue,
+                              child: Text('E', style: TextStyle(color: Colors.white, fontSize: 14)),
+                            ),
                           ),
                         ),
                       ),
+                      const SizedBox(width: 9),
+                      Text(
+                        'Ennvo',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.5,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    IconButton(
+                      onPressed: () => _openCreate('post'),
+                      tooltip: 'Create Post',
+                      icon: Container(
+                        width: 35,
+                        height: 35,
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white.withValues(alpha: 0.1) : Colors.white.withValues(alpha: 0.72),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.add_rounded, color: fg, size: 20),
+                      ),
                     ),
-                    const SizedBox(width: 9),
-                    Text(
-                      'Ennvo',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: -0.5,
-                        color: fg,
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: IconButton(
+                        onPressed: widget.onOpenSearch,
+                        tooltip: 'Search',
+                        icon: Container(
+                          width: 35,
+                          height: 35,
+                          decoration: BoxDecoration(
+                            color: isDark ? Colors.white.withValues(alpha: 0.1) : Colors.white.withValues(alpha: 0.72),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.search_rounded, color: fg, size: 19),
+                        ),
                       ),
                     ),
                   ],
                 ),
-                actions: [
-                  IconButton(
-                    onPressed: () => _openCreate('post'),
-                    tooltip: 'Create Post',
-                    icon: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF1F5F9),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(Icons.add_rounded, color: fg, size: 20),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: IconButton(
-                      onPressed: widget.onOpenSearch,
-                      tooltip: 'Search',
-                      icon: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF1F5F9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.search_rounded, color: fg, size: 19),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
 
-              // Elongated Squircle Stories Strip (Web Home.tsx parity)
-              SliverToBoxAdapter(
-                child: Container(
-                  color: headerBg,
-                  padding: const EdgeInsets.only(top: 6, bottom: 14),
-                  child: SizedBox(
-                    height: 142,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _stories.length + 1,
-                      separatorBuilder: (_, __) => const SizedBox(width: 10),
-                      itemBuilder: (context, idx) {
-                        if (idx == 0) {
-                          return GestureDetector(
-                            onTap: () => _openCreate('story'),
-                            child: _AddStoryCard(currentUser: widget.currentUser, isDark: isDark),
-                          );
-                        }
-                        final story = _stories[idx - 1];
-                        return GestureDetector(
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => StoryViewerScreen(
-                                  stories: _stories,
-                                  initialIndex: idx - 1,
-                                  currentUser: widget.currentUser,
-                                ),
-                              ),
+                // Stories Strip directly on the unified Sky Blue canvas (NO separate box, extra-rounded cards)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 14),
+                    child: SizedBox(
+                      height: 146,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _stories.length + 1,
+                        separatorBuilder: (_, __) => const SizedBox(width: 11),
+                        itemBuilder: (context, idx) {
+                          if (idx == 0) {
+                            return GestureDetector(
+                              onTap: () => _openCreate('story'),
+                              child: _AddStoryCard(currentUser: widget.currentUser, isDark: isDark),
                             );
-                          },
-                          child: _StorySquircleCard(story: story),
+                          }
+                          final story = _stories[idx - 1];
+                          return GestureDetector(
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => StoryViewerScreen(
+                                    stories: _stories,
+                                    initialIndex: idx - 1,
+                                    currentUser: widget.currentUser,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: _StorySquircleCard(story: story),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+
+                if (_loading)
+                  const SliverFillRemaining(
+                    child: Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue)),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 96),
+                    sliver: SliverList.builder(
+                      itemCount: _posts.length,
+                      itemBuilder: (context, idx) {
+                        final post = _posts[idx];
+                        return RepaintBoundary(
+                          child: _FeedPostItem(
+                            key: ValueKey(post.id),
+                            post: post,
+                            currentUser: widget.currentUser,
+                            isFollowingAuthor: _followingIds.contains(post.authorId),
+                            onOpenProfile: widget.onOpenProfile,
+                            onRequireAccount: widget.onRequireAccount,
+                            onDeleted: () {
+                              setState(() => _posts = _posts.where((p) => p.id != post.id).toList());
+                            },
+                          ),
                         );
                       },
                     ),
                   ),
-                ),
-              ),
-
-              // Quick Create Composer Strip
-              SliverToBoxAdapter(
-                child: GestureDetector(
-                  onTap: () => _openCreate('post'),
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: headerBg,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider),
-                    ),
-                    child: Row(
-                      children: [
-                        EnnvoAvatar(
-                          imageUrl: widget.currentUser.avatar,
-                          fallbackName: widget.currentUser.name,
-                          radius: 18,
-                        ),
-                        const SizedBox(width: 11),
-                        Expanded(
-                          child: Text(
-                            "Share what's happening...",
-                            style: TextStyle(color: muted, fontSize: 13.5),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: const Text(
-                            'Post',
-                            style: TextStyle(color: EnnvoColors.primaryBlue, fontSize: 12, fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-              if (_loading)
-                const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue)),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.only(top: 6, bottom: 90),
-                  sliver: SliverList.builder(
-                    itemCount: _posts.length,
-                    itemBuilder: (context, idx) {
-                      final post = _posts[idx];
-                      return RepaintBoundary(
-                        child: _FeedPostCard(
-                          key: ValueKey(post.id),
-                          post: post,
-                          currentUser: widget.currentUser,
-                          isFollowingAuthor: _followingIds.contains(post.authorId),
-                          onOpenProfile: widget.onOpenProfile,
-                          onDeleted: () {
-                            setState(() => _posts = _posts.where((p) => p.id != post.id).toList());
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -311,15 +284,15 @@ class _AddStoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 94,
-      height: 142,
+      width: 96,
+      height: 146,
       decoration: BoxDecoration(
-        color: isDark ? EnnvoColors.darkCard : const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider),
+        color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(21),
+        borderRadius: BorderRadius.circular(27),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -382,14 +355,14 @@ class _StorySquircleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 94,
-      height: 142,
+      width: 96,
+      height: 146,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.65), width: 1.5),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.68), width: 1.6),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(26),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -410,7 +383,7 @@ class _StorySquircleCard extends StatelessWidget {
                   ),
                 ),
                 alignment: Alignment.center,
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(10),
                 child: Text(
                   story.text,
                   maxLines: 3,
@@ -427,7 +400,7 @@ class _StorySquircleCard extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.55, 1.0],
                     colors: [
-                      Colors.black.withValues(alpha: 0.2),
+                      Colors.black.withValues(alpha: 0.18),
                       Colors.transparent,
                       Colors.black.withValues(alpha: 0.72),
                     ],
@@ -436,8 +409,8 @@ class _StorySquircleCard extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: 8,
-              left: 8,
+              top: 9,
+              left: 9,
               child: EnnvoAvatar(
                 imageUrl: story.authorAvatar,
                 fallbackName: story.authorName,
@@ -447,9 +420,9 @@ class _StorySquircleCard extends StatelessWidget {
               ),
             ),
             Positioned(
-              left: 8,
-              right: 8,
-              bottom: 8,
+              left: 9,
+              right: 9,
+              bottom: 9,
               child: Text(
                 story.authorName,
                 maxLines: 1,
@@ -468,27 +441,29 @@ class _StorySquircleCard extends StatelessWidget {
   }
 }
 
-class _FeedPostCard extends StatefulWidget {
+class _FeedPostItem extends StatefulWidget {
   final ReelPost post;
   final EnnvoUser currentUser;
   final bool isFollowingAuthor;
   final ValueChanged<EnnvoUser> onOpenProfile;
+  final ValueChanged<String>? onRequireAccount;
   final VoidCallback onDeleted;
 
-  const _FeedPostCard({
+  const _FeedPostItem({
     super.key,
     required this.post,
     required this.currentUser,
     required this.isFollowingAuthor,
     required this.onOpenProfile,
+    this.onRequireAccount,
     required this.onDeleted,
   });
 
   @override
-  State<_FeedPostCard> createState() => _FeedPostCardState();
+  State<_FeedPostItem> createState() => _FeedPostItemState();
 }
 
-class _FeedPostCardState extends State<_FeedPostCard> {
+class _FeedPostItemState extends State<_FeedPostItem> {
   bool _liked = false;
   bool _saved = false;
   bool _reposted = false;
@@ -523,7 +498,16 @@ class _FeedPostCardState extends State<_FeedPostCard> {
     });
   }
 
+  bool _ensureSignedIn(String label) {
+    if (widget.currentUser.isDemo) {
+      widget.onRequireAccount?.call(label);
+      return false;
+    }
+    return true;
+  }
+
   void _toggleLike() {
+    if (!_ensureSignedIn('like posts')) return;
     final wasLiked = _liked;
     final next = applyOptimisticToggle(currentActive: wasLiked, currentCount: _likesCount);
     setState(() {
@@ -538,6 +522,7 @@ class _FeedPostCardState extends State<_FeedPostCard> {
   }
 
   void _toggleSave() {
+    if (!_ensureSignedIn('save posts')) return;
     final wasSaved = _saved;
     setState(() => _saved = !wasSaved);
     ReelsService.instance.toggleSave(
@@ -548,6 +533,7 @@ class _FeedPostCardState extends State<_FeedPostCard> {
   }
 
   void _toggleRepost() {
+    if (!_ensureSignedIn('repost posts')) return;
     final wasReposted = _reposted;
     final next = applyOptimisticToggle(currentActive: wasReposted, currentCount: _repostsCount);
     setState(() {
@@ -562,6 +548,7 @@ class _FeedPostCardState extends State<_FeedPostCard> {
   }
 
   void _toggleFollow() {
+    if (!_ensureSignedIn('follow creators')) return;
     final prev = _following;
     setState(() => _following = !prev);
     ReelsService.instance.toggleFollow(
@@ -589,22 +576,18 @@ class _FeedPostCardState extends State<_FeedPostCard> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? EnnvoColors.darkSurface : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
+    final divider = isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06);
     final isOwn = widget.post.authorId == widget.currentUser.uid;
     final firstMedia = widget.post.media.isNotEmpty ? widget.post.media.first : '';
     final showPhoto = firstMedia.isNotEmpty && !isVideoUrl(firstMedia);
-    final previewThumb = widget.post.thumbnailUrl ?? '';
 
+    // Flat post directly on the unified Feed canvas (no box/card border)
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: divider),
+        border: Border(bottom: BorderSide(color: divider, width: 0.8)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -634,7 +617,7 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                               widget.post.authorName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: fg),
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: fg),
                             ),
                           ),
                           if (widget.post.authorVerified) ...[
@@ -677,18 +660,21 @@ class _FeedPostCardState extends State<_FeedPostCard> {
             ],
           ),
 
+          // Post text above the image
           if (widget.post.text.trim().isNotEmpty) ...[
             const SizedBox(height: 11),
             Text(
               widget.post.text,
-              style: TextStyle(fontSize: 14.5, color: fg, height: 1.42),
+              style: TextStyle(fontSize: 14.5, color: fg, height: 1.44),
             ),
           ],
 
-          if (showPhoto || previewThumb.isNotEmpty) ...[
+          // Extra-rounded image
+          if (showPhoto) ...[
             const SizedBox(height: 11),
             GestureDetector(
               onDoubleTap: () {
+                if (!_ensureSignedIn('like posts')) return;
                 setState(() => _showHeartBurst = true);
                 Future.delayed(const Duration(milliseconds: 600), () {
                   if (mounted) setState(() => _showHeartBurst = false);
@@ -696,14 +682,14 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                 if (!_liked) _toggleLike();
               },
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(28),
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
                     CachedNetworkImage(
-                      imageUrl: showPhoto ? firstMedia : previewThumb,
+                      imageUrl: firstMedia,
                       width: double.infinity,
-                      height: 240,
+                      height: 252,
                       fit: BoxFit.cover,
                       memCacheWidth: 800,
                       errorWidget: (_, __, ___) => Container(
@@ -713,16 +699,6 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                         child: Icon(Icons.image_outlined, color: muted),
                       ),
                     ),
-                    if (!showPhoto && widget.post.type == 'reel')
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 32),
-                      ),
                     if (_showHeartBurst)
                       const Icon(Icons.favorite_rounded, size: 78, color: EnnvoColors.primaryBlue),
                   ],
@@ -731,17 +707,15 @@ class _FeedPostCardState extends State<_FeedPostCard> {
             ),
           ],
 
-          const SizedBox(height: 10),
-          Divider(height: 1, color: divider),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
 
-          // Actions row matching PostItem.tsx
+          // Flat actions row: Like, Repost, Comment on LEFT; Share on RIGHT (no inner box)
           Row(
             children: [
               _PostActionBtn(
                 iconWidget: Icon(
                   _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  size: 20,
+                  size: 21,
                   color: _liked ? EnnvoColors.primaryBlue : muted,
                 ),
                 label: formatCompactCount(_likesCount),
@@ -749,9 +723,21 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                 muted: muted,
                 onTap: _toggleLike,
               ),
-              const SizedBox(width: 18),
+              const SizedBox(width: 20),
               _PostActionBtn(
-                iconWidget: EnnvoIonChatIcon(size: 19, color: muted),
+                iconWidget: Icon(
+                  Icons.repeat_rounded,
+                  size: 21,
+                  color: _reposted ? EnnvoColors.primaryBlue : muted,
+                ),
+                label: formatCompactCount(_repostsCount),
+                active: _reposted,
+                muted: muted,
+                onTap: _toggleRepost,
+              ),
+              const SizedBox(width: 20),
+              _PostActionBtn(
+                iconWidget: EnnvoIonChatIcon(size: 20, color: muted),
                 label: formatCompactCount(_commentsCount),
                 muted: muted,
                 onTap: () {
@@ -764,35 +750,15 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                       currentUser: widget.currentUser,
                       onCommentAdded: () => setState(() => _commentsCount += 1),
                       onOpenProfile: widget.onOpenProfile,
+                      onRequireAccount: widget.onRequireAccount,
                     ),
                   );
                 },
               ),
-              const SizedBox(width: 18),
-              _PostActionBtn(
-                iconWidget: Icon(
-                  Icons.repeat_rounded,
-                  size: 20,
-                  color: _reposted ? EnnvoColors.primaryBlue : muted,
-                ),
-                label: formatCompactCount(_repostsCount),
-                active: _reposted,
-                muted: muted,
-                onTap: _toggleRepost,
-              ),
               const Spacer(),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: _toggleSave,
-                icon: Icon(
-                  _saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                  size: 20,
-                  color: _saved ? EnnvoColors.primaryBlue : muted,
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
+              GestureDetector(
+                onTap: () {
+                  if (!_ensureSignedIn('share posts')) return;
                   showModalBottomSheet(
                     context: context,
                     isScrollControlled: true,
@@ -814,7 +780,11 @@ class _FeedPostCardState extends State<_FeedPostCard> {
                     ),
                   );
                 },
-                icon: EnnvoIonShareIcon(size: 19, color: muted),
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: EnnvoIonShareIcon(size: 20, color: muted),
+                ),
               ),
             ],
           ),
@@ -845,7 +815,7 @@ class _PostActionBtn extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
         child: Row(
           children: [
             iconWidget,

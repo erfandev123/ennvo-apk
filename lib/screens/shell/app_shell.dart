@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../create/create_screen.dart';
@@ -24,6 +26,7 @@ class EnnvoAppShell extends StatefulWidget {
   final ValueChanged<String> onNavStyleChanged;
   final ValueChanged<bool> onDataSaverChanged;
   final VoidCallback onSignedOut;
+  final VoidCallback? onRequestAccount;
 
   const EnnvoAppShell({
     super.key,
@@ -35,6 +38,7 @@ class EnnvoAppShell extends StatefulWidget {
     required this.onNavStyleChanged,
     required this.onDataSaverChanged,
     required this.onSignedOut,
+    this.onRequestAccount,
   });
 
   @override
@@ -70,6 +74,94 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
     super.dispose();
   }
 
+  void _showDemoCreateAccountPrompt(String actionTitle) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.person_add_alt_1_rounded, color: EnnvoColors.primaryBlue, size: 28),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Create an Ennvo Account',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'You are exploring in Demo Mode. Sign up or log in to $actionTitle.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B), height: 1.4),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    if (widget.onRequestAccount != null) {
+                      widget.onRequestAccount!();
+                    } else {
+                      widget.onSignedOut();
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: EnnvoColors.royalBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: const Text(
+                    'Sign Up or Log In',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Keep Browsing Demo', style: TextStyle(color: Color(0xFF64748B))),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _selectTab(int idx) {
+    final section = switch (idx) {
+      0 => 'reels',
+      1 => 'feed',
+      2 => 'messages',
+      3 => 'profile',
+      _ => 'reels',
+    };
+    if (!isDemoSectionAllowed(_user, section)) {
+      _showDemoCreateAccountPrompt(idx == 2 ? 'send messages and chat with friends' : 'view and manage your profile');
+      return;
+    }
+    if (idx != _tabIndex) {
+      setState(() => _tabIndex = idx);
+    }
+  }
+
   void _openSearch() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -82,6 +174,10 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
   }
 
   void _openUserProfile(EnnvoUser target) {
+    if (!isDemoSectionAllowed(_user, 'profile')) {
+      _showDemoCreateAccountPrompt('view user profiles');
+      return;
+    }
     if (target.uid == _user.uid) {
       setState(() => _tabIndex = 3);
       return;
@@ -97,6 +193,10 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
   }
 
   void _openCreateModal() {
+    if (!isDemoSectionAllowed(_user, 'create')) {
+      _showDemoCreateAccountPrompt('create posts, reels, and stories');
+      return;
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -137,20 +237,26 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
 
     return Scaffold(
       extendBody: isGlass,
-      backgroundColor: isReels ? Colors.black : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
+      backgroundColor: isReels
+          ? Colors.black
+          : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
       body: IndexedStack(
         index: _tabIndex,
         children: [
           ReelsScreen(
             currentUser: _user,
             isScreenVisible: _tabIndex == 0,
+            hasFloatingGlassNav: isGlass,
             onOpenSearch: _openSearch,
             onOpenProfile: _openUserProfile,
+            onOpenSettings: _openSettings,
+            onRequireAccount: _showDemoCreateAccountPrompt,
           ),
           FeedScreen(
             currentUser: _user,
             onOpenSearch: _openSearch,
             onOpenProfile: _openUserProfile,
+            onRequireAccount: _showDemoCreateAccountPrompt,
           ),
           MessagesScreen(
             currentUser: _user,
@@ -169,7 +275,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
               isDarkNav: isDarkNav,
               user: _user,
               unreadBadge: _unreadMessages,
-              onSelectTab: (idx) => setState(() => _tabIndex = idx),
+              onSelectTab: _selectTab,
               onCreateTap: _openCreateModal,
             )
           : _ClassicBottomNavBar(
@@ -178,7 +284,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
               isDarkNav: isDarkNav,
               user: _user,
               unreadBadge: _unreadMessages,
-              onSelectTab: (idx) => setState(() => _tabIndex = idx),
+              onSelectTab: _selectTab,
               onCreateTap: _openCreateModal,
             ),
     );
@@ -206,19 +312,13 @@ class _ClassicBottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = isReels
-        ? Colors.black
-        : (isDarkNav ? EnnvoColors.darkNavBg : Colors.white);
-    final borderTop = isReels
-        ? Colors.transparent
-        : (isDarkNav ? EnnvoColors.darkDivider : const Color(0xFFE5E7EB));
+    final bg = isReels ? Colors.black : (isDarkNav ? EnnvoColors.darkNavBg : Colors.white);
+    final borderTop = isReels ? Colors.transparent : (isDarkNav ? EnnvoColors.darkDivider : const Color(0xFFE5E7EB));
 
     Color iconColor(bool active) {
       if (isDarkNav) return active ? Colors.white : const Color(0xFF9CA3AF);
-      return active ? EnnvoColors.skyDeep : const Color(0xFF9CA3AF);
+      return active ? EnnvoColors.royalBlue : const Color(0xFF9CA3AF);
     }
-
-    final dotColor = isDarkNav ? Colors.white : EnnvoColors.primaryBlue;
 
     return Container(
       decoration: BoxDecoration(
@@ -232,26 +332,28 @@ class _ClassicBottomNavBar extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: _ClassicNavSlot(
-                  active: tabIndex == 0,
-                  dotColor: dotColor,
+                child: GestureDetector(
                   onTap: () => onSelectTab(0),
-                  child: EnnvoNavHomeIcon(
-                    size: 23,
-                    filled: tabIndex == 0,
-                    color: iconColor(tabIndex == 0),
+                  behavior: HitTestBehavior.opaque,
+                  child: Center(
+                    child: EnnvoNavHomeIcon(
+                      size: 24,
+                      filled: tabIndex == 0,
+                      color: iconColor(tabIndex == 0),
+                    ),
                   ),
                 ),
               ),
               Expanded(
-                child: _ClassicNavSlot(
-                  active: tabIndex == 1,
-                  dotColor: dotColor,
+                child: GestureDetector(
                   onTap: () => onSelectTab(1),
-                  child: EnnvoNavFeedIcon(
-                    size: 23,
-                    filled: tabIndex == 1,
-                    color: iconColor(tabIndex == 1),
+                  behavior: HitTestBehavior.opaque,
+                  child: Center(
+                    child: EnnvoNavFeedIcon(
+                      size: 23.5,
+                      filled: tabIndex == 1,
+                      color: iconColor(tabIndex == 1),
+                    ),
                   ),
                 ),
               ),
@@ -261,66 +363,72 @@ class _ClassicBottomNavBar extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   child: Center(
                     child: Container(
-                      width: 38,
-                      height: 30,
+                      width: 36,
+                      height: 29,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(11),
-                        gradient: const LinearGradient(
-                          begin: Alignment.bottomLeft,
-                          end: Alignment.topRight,
-                          colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
+                        borderRadius: BorderRadius.circular(10.5),
+                        border: Border.all(
+                          color: isDarkNav ? Colors.white.withValues(alpha: 0.9) : EnnvoColors.royalBlue,
+                          width: 2.0,
                         ),
                       ),
-                      child: const Icon(Icons.add_rounded, color: Colors.white, size: 22),
+                      child: Icon(
+                        Icons.add_rounded,
+                        color: isDarkNav ? Colors.white : EnnvoColors.royalBlue,
+                        size: 20,
+                      ),
                     ),
                   ),
                 ),
               ),
               Expanded(
-                child: _ClassicNavSlot(
-                  active: tabIndex == 2,
-                  dotColor: dotColor,
+                child: GestureDetector(
                   onTap: () => onSelectTab(2),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      EnnvoNavMessageIcon(
-                        size: 23,
-                        filled: tabIndex == 2,
-                        color: iconColor(tabIndex == 2),
-                      ),
-                      if (unreadBadge > 0)
-                        Positioned(
-                          top: -4,
-                          right: -7,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: EnnvoColors.unreadRed,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: Colors.white, width: 1.2),
-                            ),
-                            child: Text(
-                              unreadBadge > 99 ? '99+' : unreadBadge.toString(),
-                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+                  behavior: HitTestBehavior.opaque,
+                  child: Center(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        EnnvoNavMessageIcon(
+                          size: 23.5,
+                          filled: tabIndex == 2,
+                          color: iconColor(tabIndex == 2),
+                        ),
+                        if (unreadBadge > 0)
+                          Positioned(
+                            top: -2,
+                            right: -5,
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: const BoxDecoration(
+                                color: EnnvoColors.unreadRed,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                unreadBadge > 99 ? '99+' : unreadBadge.toString(),
+                                style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
               Expanded(
-                child: _ClassicNavSlot(
-                  active: tabIndex == 3,
-                  dotColor: dotColor,
+                child: GestureDetector(
                   onTap: () => onSelectTab(3),
-                  child: EnnvoAvatar(
-                    imageUrl: user.avatar,
-                    fallbackName: user.name,
-                    radius: 12.5,
-                    ringColor: tabIndex == 3 ? EnnvoColors.primaryBlue : null,
-                    ringWidth: 2,
+                  behavior: HitTestBehavior.opaque,
+                  child: Center(
+                    child: EnnvoAvatar(
+                      imageUrl: user.avatar,
+                      fallbackName: user.name,
+                      radius: 12.5,
+                      ringColor: tabIndex == 3 ? EnnvoColors.primaryBlue : null,
+                      ringWidth: 2,
+                    ),
                   ),
                 ),
               ),
@@ -332,47 +440,7 @@ class _ClassicBottomNavBar extends StatelessWidget {
   }
 }
 
-class _ClassicNavSlot extends StatelessWidget {
-  final bool active;
-  final Color dotColor;
-  final VoidCallback onTap;
-  final Widget child;
-
-  const _ClassicNavSlot({
-    required this.active,
-    required this.dotColor,
-    required this.onTap,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          child,
-          Positioned(
-            bottom: 5,
-            child: AnimatedScale(
-              scale: active ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 160),
-              child: Container(
-                width: 4,
-                height: 4,
-                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FloatingGlassNavBar extends StatelessWidget {
+class _FloatingGlassNavBar extends StatefulWidget {
   final int tabIndex;
   final bool isDarkNav;
   final EnnvoUser user;
@@ -390,15 +458,63 @@ class _FloatingGlassNavBar extends StatelessWidget {
   });
 
   @override
+  State<_FloatingGlassNavBar> createState() => _FloatingGlassNavBarState();
+}
+
+class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
+  static const double _pillWidth = 326;
+  static const double _pillPad = 5;
+  int? _dragHoverSlot;
+
+  // Map 5 horizontal visual slots -> tab index (0, 1, null/create, 2, 3)
+  int? _slotToTabIndex(int slot) => switch (slot) {
+        0 => 0,
+        1 => 1,
+        3 => 2,
+        4 => 3,
+        _ => null,
+      };
+
+  int _tabIndexToSlot(int tab) => switch (tab) {
+        0 => 0,
+        1 => 1,
+        2 => 3,
+        3 => 4,
+        _ => 0,
+      };
+
+  void _handleDragDx(double localDx) {
+    final innerW = _pillWidth - (_pillPad * 2);
+    final slotW = innerW / 5.0;
+    final slot = ((localDx - _pillPad) / slotW).floor().clamp(0, 4);
+    if (_dragHoverSlot != slot) {
+      setState(() => _dragHoverSlot = slot);
+    }
+    final mappedTab = _slotToTabIndex(slot);
+    if (mappedTab != null && mappedTab != widget.tabIndex) {
+      widget.onSelectTab(mappedTab);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final pillBg = isDarkNav ? Colors.black : Colors.white;
-    final pillBorder = isDarkNav ? Colors.white.withValues(alpha: 0.14) : const Color(0xFFE2E8F0);
-    final activePill = isDarkNav ? Colors.white.withValues(alpha: 0.16) : EnnvoColors.primaryBlue.withValues(alpha: 0.12);
+    final pillBg = widget.isDarkNav
+        ? Colors.black.withValues(alpha: 0.56)
+        : Colors.white.withValues(alpha: 0.72);
+    final pillBorder = widget.isDarkNav
+        ? Colors.white.withValues(alpha: 0.22)
+        : Colors.white.withValues(alpha: 0.9);
+    final activePill = widget.isDarkNav
+        ? Colors.white.withValues(alpha: 0.22)
+        : EnnvoColors.primaryBlue.withValues(alpha: 0.14);
 
     Color iconColor(bool active) {
-      if (isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.6);
-      return active ? EnnvoColors.skyDeep : const Color(0xFF64748B);
+      if (widget.isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.65);
+      return active ? EnnvoColors.royalBlue : const Color(0xFF64748B);
     }
+
+    final activeSlot = _dragHoverSlot ?? _tabIndexToSlot(widget.tabIndex);
+    final slotWidth = (_pillWidth - (_pillPad * 2)) / 5.0;
 
     return SafeArea(
       top: false,
@@ -406,87 +522,132 @@ class _FloatingGlassNavBar extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 12),
         child: Center(
           heightFactor: 1,
-          child: Container(
-            width: 318,
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: BoxDecoration(
-              color: pillBg,
+          child: GestureDetector(
+            onHorizontalDragStart: (d) => _handleDragDx(d.localPosition.dx),
+            onHorizontalDragUpdate: (d) => _handleDragDx(d.localPosition.dx),
+            onHorizontalDragEnd: (_) => setState(() => _dragHoverSlot = null),
+            onHorizontalDragCancel: () => setState(() => _dragHoverSlot = null),
+            child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: pillBorder),
-            ),
-            child: Row(
-              children: [
-                _glassSlot(
-                  active: tabIndex == 0,
-                  activeBg: activePill,
-                  onTap: () => onSelectTab(0),
-                  child: EnnvoNavHomeIcon(size: 21, filled: tabIndex == 0, color: iconColor(tabIndex == 0)),
-                ),
-                _glassSlot(
-                  active: tabIndex == 1,
-                  activeBg: activePill,
-                  onTap: () => onSelectTab(1),
-                  child: EnnvoNavFeedIcon(size: 21, filled: tabIndex == 1, color: iconColor(tabIndex == 1)),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: onCreateTap,
-                    child: Center(
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
-                          ),
-                        ),
-                        child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: Container(
+                  width: _pillWidth,
+                  height: 58,
+                  padding: const EdgeInsets.all(_pillPad),
+                  decoration: BoxDecoration(
+                    color: pillBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: pillBorder, width: 1.1),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: widget.isDarkNav ? 0.35 : 0.08),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
                       ),
-                    ),
+                    ],
                   ),
-                ),
-                _glassSlot(
-                  active: tabIndex == 2,
-                  activeBg: activePill,
-                  onTap: () => onSelectTab(2),
                   child: Stack(
-                    clipBehavior: Clip.none,
                     children: [
-                      EnnvoNavMessageIcon(size: 21, filled: tabIndex == 2, color: iconColor(tabIndex == 2)),
-                      if (unreadBadge > 0)
-                        Positioned(
-                          top: -4,
-                          right: -7,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: EnnvoColors.unreadRed,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              unreadBadge > 99 ? '99+' : unreadBadge.toString(),
-                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
-                            ),
+                      // Smooth iPhone-like sliding liquid glass indicator pill
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 210),
+                        curve: Curves.easeOutCubic,
+                        left: activeSlot * slotWidth,
+                        top: 0,
+                        bottom: 0,
+                        width: slotWidth,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: activePill,
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
+                      ),
+                      Row(
+                        children: [
+                          _glassSlot(
+                            onTap: () => widget.onSelectTab(0),
+                            child: EnnvoNavHomeIcon(
+                              size: 22,
+                              filled: widget.tabIndex == 0,
+                              color: iconColor(widget.tabIndex == 0),
+                            ),
+                          ),
+                          _glassSlot(
+                            onTap: () => widget.onSelectTab(1),
+                            child: EnnvoNavFeedIcon(
+                              size: 22,
+                              filled: widget.tabIndex == 1,
+                              color: iconColor(widget.tabIndex == 1),
+                            ),
+                          ),
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: widget.onCreateTap,
+                              behavior: HitTestBehavior.opaque,
+                              child: Center(
+                                child: Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(
+                                      colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
+                                    ),
+                                  ),
+                                  child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                                ),
+                              ),
+                            ),
+                          ),
+                          _glassSlot(
+                            onTap: () => widget.onSelectTab(2),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                EnnvoNavMessageIcon(
+                                  size: 22,
+                                  filled: widget.tabIndex == 2,
+                                  color: iconColor(widget.tabIndex == 2),
+                                ),
+                                if (widget.unreadBadge > 0)
+                                  Positioned(
+                                    top: -2,
+                                    right: -5,
+                                    child: Container(
+                                      constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                      decoration: const BoxDecoration(
+                                        color: EnnvoColors.unreadRed,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        widget.unreadBadge > 99 ? '99+' : widget.unreadBadge.toString(),
+                                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          _glassSlot(
+                            onTap: () => widget.onSelectTab(3),
+                            child: EnnvoAvatar(
+                              imageUrl: widget.user.avatar,
+                              fallbackName: widget.user.name,
+                              radius: 12,
+                              ringColor: widget.tabIndex == 3 ? EnnvoColors.primaryBlue : null,
+                              ringWidth: 2,
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-                _glassSlot(
-                  active: tabIndex == 3,
-                  activeBg: activePill,
-                  onTap: () => onSelectTab(3),
-                  child: EnnvoAvatar(
-                    imageUrl: user.avatar,
-                    fallbackName: user.name,
-                    radius: 12,
-                    ringColor: tabIndex == 3 ? EnnvoColors.primaryBlue : null,
-                    ringWidth: 2,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -494,22 +655,13 @@ class _FloatingGlassNavBar extends StatelessWidget {
     );
   }
 
-  Widget _glassSlot({
-    required bool active,
-    required Color activeBg,
-    required VoidCallback onTap,
-    required Widget child,
-  }) {
+  Widget _glassSlot({required VoidCallback onTap, required Widget child}) {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Container(
           height: double.infinity,
-          decoration: BoxDecoration(
-            color: active ? activeBg : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-          ),
           alignment: Alignment.center,
           child: child,
         ),

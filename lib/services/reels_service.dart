@@ -409,6 +409,111 @@ class ReelsService {
     }
   }
 
+  Future<void> editComment({
+    required String postId,
+    required String commentId,
+    required String newText,
+  }) async {
+    final clean = newText.trim();
+    if (clean.isEmpty || postId.startsWith('showcase-') || commentId.startsWith('local_')) return;
+    await _db
+        .collection('posts')
+        .doc(postId)
+        .collection('comments')
+        .doc(commentId)
+        .update({'text': clean, 'editedAt': FieldValue.serverTimestamp()});
+  }
+
+  Future<void> deleteComment({
+    required String postId,
+    required String commentId,
+  }) async {
+    if (postId.startsWith('showcase-') || commentId.startsWith('local_')) return;
+    await _db.collection('posts').doc(postId).collection('comments').doc(commentId).delete();
+    await _db.collection('posts').doc(postId).update({'commentsCount': FieldValue.increment(-1)});
+  }
+
+  Future<void> reportComment({
+    required String postId,
+    required String commentId,
+    required String reporterId,
+    required String reason,
+  }) async {
+    if (reporterId.startsWith('demo-') || postId.startsWith('showcase-')) return;
+    await _db.collection('reports').add({
+      'postId': postId,
+      'commentId': commentId,
+      'reporterId': reporterId,
+      'reason': reason,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<({List<ReelInteractionActor> likes, List<ReelInteractionActor> reposts})> fetchReelInteractions(
+    String postId,
+  ) async {
+    if (postId.startsWith('showcase-')) {
+      return (
+        likes: const [
+          ReelInteractionActor(
+            uid: 'demo-creator-maya',
+            name: 'Maya Lin',
+            avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
+            type: 'like',
+          ),
+          ReelInteractionActor(
+            uid: 'demo-creator-rafiul',
+            name: 'Rafiul Islam',
+            avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
+            type: 'like',
+          ),
+          ReelInteractionActor(
+            uid: 'demo-creator-zara',
+            name: 'Zara Noor',
+            avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=180&auto=format&fit=crop',
+            type: 'like',
+          ),
+        ],
+        reposts: const [
+          ReelInteractionActor(
+            uid: 'demo-creator-rafiul',
+            name: 'Rafiul Islam',
+            avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
+            type: 'repost',
+          ),
+        ],
+      );
+    }
+
+    try {
+      final results = await Future.wait([
+        _db.collection('posts').doc(postId).collection('likes').limit(30).get(),
+        _db.collection('posts').doc(postId).collection('reposts').limit(30).get(),
+      ]);
+      final likes = results[0].docs.map((d) {
+        final m = d.data();
+        return ReelInteractionActor(
+          uid: (m['userId'] ?? d.id).toString(),
+          name: (m['userName'] ?? 'Friend').toString(),
+          avatar: (m['userAvatar'] ?? '').toString(),
+          type: 'like',
+        );
+      }).toList();
+      final reposts = results[1].docs.map((d) {
+        final m = d.data();
+        return ReelInteractionActor(
+          uid: (m['userId'] ?? d.id).toString(),
+          name: (m['userName'] ?? 'Friend').toString(),
+          avatar: (m['userAvatar'] ?? '').toString(),
+          type: 'repost',
+        );
+      }).toList();
+      return (likes: likes, reposts: reposts);
+    } catch (_) {
+      return (likes: const <ReelInteractionActor>[], reposts: const <ReelInteractionActor>[]);
+    }
+  }
+
   Future<void> incrementViewCount(String postId, String userId) async {
     if (userId.isEmpty || userId.startsWith('demo-') || postId.startsWith('showcase-')) return;
     final key = '${postId}_$userId';
@@ -424,4 +529,18 @@ class ReelsService {
       }
     } catch (_) {}
   }
+}
+
+class ReelInteractionActor {
+  final String uid;
+  final String name;
+  final String avatar;
+  final String type; // 'like' | 'repost'
+
+  const ReelInteractionActor({
+    required this.uid,
+    required this.name,
+    required this.avatar,
+    required this.type,
+  });
 }

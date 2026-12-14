@@ -167,20 +167,32 @@ class AuthService {
     required String email,
     required String password,
     required String location,
+    String? username,
+    String? avatarUrl,
+    String? bannerUrl,
     double? lat,
     double? lng,
   }) async {
     final cleanName = name.trim();
-    final cleanEmail = email.trim();
+    final rawContact = email.trim();
     if (cleanName.isEmpty) throw Exception('Please enter your full name');
-    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
-      throw Exception('Please enter a valid email address');
+    if (rawContact.isEmpty) {
+      throw Exception('Please enter your email address or phone number');
+    }
+
+    final isPhoneOnly = !rawContact.contains('@') && RegExp(r'^\+?[0-9\s\-]{7,15}$').hasMatch(rawContact);
+    final digits = rawContact.replaceAll(RegExp(r'[^0-9]'), '');
+    final authEmail = isPhoneOnly ? 'phone_$digits@ennvo.app' : rawContact;
+    if (!authEmail.contains('@')) {
+      throw Exception('Please enter a valid email address or phone number');
     }
     if (password.length < 6) {
       throw Exception('Password must be at least 6 characters');
     }
 
-    var generatedUsername = sanitizeUsername(cleanEmail);
+    var generatedUsername = (username != null && username.trim().isNotEmpty)
+        ? sanitizeUsername(username)
+        : sanitizeUsername(authEmail);
     final unique = await isUsernameUnique(generatedUsername);
     if (!unique) {
       generatedUsername = '${generatedUsername}_${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
@@ -188,18 +200,23 @@ class AuthService {
 
     try {
       final cred = await _auth.createUserWithEmailAndPassword(
-        email: cleanEmail,
+        email: authEmail,
         password: password,
       );
       final uid = cred.user!.uid;
       final resolved = resolveLocationMeta(location, lat: lat, lng: lng);
+      final finalAvatar = (avatarUrl != null && avatarUrl.trim().isNotEmpty)
+          ? avatarUrl.trim()
+          : 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(cleanName)}';
+      final finalBanner = (bannerUrl ?? '').trim();
 
       final user = EnnvoUser(
         uid: uid,
         name: cleanName,
         username: generatedUsername,
-        email: cleanEmail,
-        avatar: 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(cleanName)}',
+        email: authEmail,
+        avatar: finalAvatar,
+        banner: finalBanner,
         location: resolved.location,
         locationCity: resolved.city,
         locationCountry: resolved.country,
@@ -211,6 +228,7 @@ class AuthService {
 
       await _db.collection('users').doc(uid).set({
         ...user.toCacheMap(),
+        if (isPhoneOnly) 'phone': rawContact,
         'gender': 'male',
         'dob': '',
         'locationUpdatedAt': FieldValue.serverTimestamp(),
@@ -221,7 +239,7 @@ class AuthService {
       return user;
     } on FirebaseAuthException catch (e) {
       if (e.code == 'email-already-in-use') {
-        throw Exception('This email is already registered. Please log in instead.');
+        throw Exception('This email or phone is already registered. Please log in instead.');
       }
       throw Exception(e.message ?? 'Account creation failed');
     }
