@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import '../theme/ennvo_theme.dart';
 
 /// High-precision scalloped blue Verified badge matching Web Ennvo `VerifiedBadge.tsx`.
 class EnnvoVerifiedBadge extends StatelessWidget {

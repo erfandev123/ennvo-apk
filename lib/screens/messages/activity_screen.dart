@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/ennvo_user.dart';
-import '../../models/reel_post.dart';
 import '../../services/chat_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/search_service.dart';
