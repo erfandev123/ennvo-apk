@@ -891,7 +891,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             Expanded(
                               child: OutlinedButton.icon(
                                 onPressed: () {
-                                  Share.share('Check out @${_profile.username} on Ennvo: https://ennvo.vercel.app/@${_profile.username}');
+                                  SharePlus.instance.share(ShareParams(text: 'Check out @${_profile.username} on Ennvo: https://ennvo.vercel.app/@${_profile.username}'));
                                 },
                                 style: OutlinedButton.styleFrom(
                                   side: BorderSide(color: divider),

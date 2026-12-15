@@ -338,8 +338,8 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
   Future<void> _shareStory(StoryItem story) async {
     _progressCtrl.stop();
-    await Share.share(
-      'Check out ${story.authorName}\'s story on Ennvo: https://ennvo.vercel.app',
+    await SharePlus.instance.share(
+      ShareParams(text: 'Check out ${story.authorName}\'s story on Ennvo: https://ennvo.vercel.app'),
     );
     if (mounted) _progressCtrl.forward();
   }

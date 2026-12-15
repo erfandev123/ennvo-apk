@@ -472,7 +472,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
                 title: const Text('Share Externally'),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  Share.share('${widget.post.authorName} on Ennvo: $postUrl');
+                  SharePlus.instance.share(ShareParams(text: '${widget.post.authorName} on Ennvo: $postUrl'));
                 },
               ),
               if (widget.onOpenSettings != null)

@@ -1949,7 +1949,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                             _StudioRailBtn(
                               icon: Icons.share_outlined,
                               label: 'Share',
-                              onTap: () => Share.share('Creating a new $_targetKind on Ennvo!'),
+                              onTap: () => SharePlus.instance.share(ShareParams(text: 'Creating a new $_targetKind on Ennvo!')),
                             ),
                             const SizedBox(height: 11),
                             _StudioRailBtn(

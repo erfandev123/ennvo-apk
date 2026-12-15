@@ -368,7 +368,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                       label: 'Share',
                       onTap: () {
                         Navigator.of(context).pop();
-                        Share.share('${widget.reel.authorName} on Ennvo: $_shareUrl');
+                        SharePlus.instance.share(ShareParams(text: '${widget.reel.authorName} on Ennvo: $_shareUrl'));
                       },
                     ),
                     const SizedBox(width: 14),

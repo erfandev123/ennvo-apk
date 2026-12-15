@@ -2262,7 +2262,7 @@ class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.ios_share_rounded, color: EnnvoColors.primaryBlue),
                 title: Text('Share Profile', style: TextStyle(color: fg)),
-                onTap: () => Share.share('Connect with ${widget.peerName} on Ennvo!'),
+                onTap: () => SharePlus.instance.share(ShareParams(text: 'Connect with ${widget.peerName} on Ennvo!')),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
