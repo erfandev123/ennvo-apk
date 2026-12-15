@@ -2,13 +2,237 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../theme/ennvo_theme.dart';
 
+/// High-precision scalloped blue Verified badge matching Web Ennvo `VerifiedBadge.tsx`.
 class EnnvoVerifiedBadge extends StatelessWidget {
   final double size;
   const EnnvoVerifiedBadge({super.key, this.size = 16});
 
   @override
   Widget build(BuildContext context) {
-    return Icon(Icons.verified_rounded, size: size, color: EnnvoColors.primaryBlue);
+    return CustomPaint(
+      size: Size.square(size),
+      painter: const _VerifiedBadgePainter(),
+    );
+  }
+}
+
+class _VerifiedBadgePainter extends CustomPainter {
+  const _VerifiedBadgePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final path = Path()
+      ..moveTo(22.25 * s, 12 * s)
+      ..cubicTo(22.25 * s, 10.57 * s, 21.37 * s, 9.33 * s, 20.06 * s, 8.66 * s)
+      ..cubicTo(20.52 * s, 7.27 * s, 20.26 * s, 5.76 * s, 19.25 * s, 4.75 * s)
+      ..cubicTo(18.24 * s, 3.74 * s, 16.73 * s, 3.48 * s, 15.34 * s, 3.94 * s)
+      ..cubicTo(14.67 * s, 2.63 * s, 13.43 * s, 1.75 * s, 12 * s, 1.75 * s)
+      ..cubicTo(10.57 * s, 1.75 * s, 9.33 * s, 2.63 * s, 8.66 * s, 3.94 * s)
+      ..cubicTo(7.27 * s, 3.48 * s, 5.76 * s, 3.74 * s, 4.75 * s, 4.75 * s)
+      ..cubicTo(3.74 * s, 5.76 * s, 3.48 * s, 7.27 * s, 3.94 * s, 8.66 * s)
+      ..cubicTo(2.63 * s, 9.33 * s, 1.75 * s, 10.57 * s, 1.75 * s, 12 * s)
+      ..cubicTo(1.75 * s, 13.43 * s, 2.63 * s, 14.67 * s, 3.94 * s, 15.34 * s)
+      ..cubicTo(3.48 * s, 16.73 * s, 3.74 * s, 18.24 * s, 4.75 * s, 19.25 * s)
+      ..cubicTo(5.76 * s, 20.26 * s, 7.27 * s, 20.52 * s, 8.66 * s, 20.06 * s)
+      ..cubicTo(9.33 * s, 21.37 * s, 10.57 * s, 22.25 * s, 12 * s, 22.25 * s)
+      ..cubicTo(13.43 * s, 22.25 * s, 14.67 * s, 21.37 * s, 15.34 * s, 20.06 * s)
+      ..cubicTo(16.73 * s, 20.52 * s, 18.24 * s, 20.26 * s, 19.25 * s, 19.25 * s)
+      ..cubicTo(20.26 * s, 18.24 * s, 20.52 * s, 16.73 * s, 20.06 * s, 15.34 * s)
+      ..cubicTo(21.37 * s, 14.67 * s, 22.25 * s, 13.43 * s, 22.25 * s, 12 * s)
+      ..close();
+
+    final rect = Offset.zero & size;
+    final fillPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF38BDF8), Color(0xFF0A84FF), Color(0xFF1D6BFF)],
+      ).createShader(rect);
+    canvas.drawPath(path, fillPaint);
+
+    final checkPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.05 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final check = Path()
+      ..moveTo(7.4 * s, 12.1 * s)
+      ..lineTo(10.5 * s, 15.2 * s)
+      ..lineTo(16.7 * s, 9.0 * s);
+    canvas.drawPath(check, checkPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Custom gold & deep-cobalt Founder/CEO crown badge.
+class EnnvoCeoBadge extends StatelessWidget {
+  final double size;
+  final bool showLabel;
+  const EnnvoCeoBadge({super.key, this.size = 16, this.showLabel = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = CustomPaint(
+      size: Size.square(size),
+      painter: const _CeoBadgePainter(),
+    );
+    if (!showLabel) return mark;
+    return Tooltip(
+      message: 'Ennvo CEO & Founder',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          mark,
+          const SizedBox(width: 4),
+          const Text(
+            'CEO',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFF59E0B),
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CeoBadgePainter extends CustomPainter {
+  const _CeoBadgePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final shield = Path()
+      ..moveTo(12 * s, 1.8 * s)
+      ..lineTo(20.6 * s, 5.2 * s)
+      ..cubicTo(21.1 * s, 12.4 * s, 18.2 * s, 18.6 * s, 12 * s, 22.2 * s)
+      ..cubicTo(5.8 * s, 18.6 * s, 2.9 * s, 12.4 * s, 3.4 * s, 5.2 * s)
+      ..close();
+
+    canvas.drawPath(
+      shield,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706)],
+        ).createShader(Offset.zero & size),
+    );
+
+    final crown = Path()
+      ..moveTo(6.9 * s, 15.6 * s)
+      ..lineTo(6.3 * s, 9.6 * s)
+      ..lineTo(9.4 * s, 12.0 * s)
+      ..lineTo(12.0 * s, 7.6 * s)
+      ..lineTo(14.6 * s, 12.0 * s)
+      ..lineTo(17.7 * s, 9.6 * s)
+      ..lineTo(17.1 * s, 15.6 * s)
+      ..close();
+    canvas.drawPath(crown, Paint()..color = const Color(0xFF0F172A));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Custom violet-cyan Creator sparkle emblem badge.
+class EnnvoCreatorBadge extends StatelessWidget {
+  final double size;
+  const EnnvoCreatorBadge({super.key, this.size = 16});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Verified Creator',
+      child: CustomPaint(
+        size: Size.square(size),
+        painter: const _CreatorBadgePainter(),
+      ),
+    );
+  }
+}
+
+class _CreatorBadgePainter extends CustomPainter {
+  const _CreatorBadgePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final hex = Path()
+      ..moveTo(12 * s, 1.8 * s)
+      ..lineTo(20.4 * s, 6.8 * s)
+      ..lineTo(20.4 * s, 17.2 * s)
+      ..lineTo(12 * s, 22.2 * s)
+      ..lineTo(3.6 * s, 17.2 * s)
+      ..lineTo(3.6 * s, 6.8 * s)
+      ..close();
+
+    canvas.drawPath(
+      hex,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFA855F7), Color(0xFF6366F1), Color(0xFF06B6D4)],
+        ).createShader(Offset.zero & size),
+    );
+
+    final star = Path()
+      ..moveTo(12 * s, 6.3 * s)
+      ..quadraticBezierTo(12.6 * s, 11.4 * s, 17.7 * s, 12 * s)
+      ..quadraticBezierTo(12.6 * s, 12.6 * s, 12 * s, 17.7 * s)
+      ..quadraticBezierTo(11.4 * s, 12.6 * s, 6.3 * s, 12 * s)
+      ..quadraticBezierTo(11.4 * s, 11.4 * s, 12 * s, 6.3 * s)
+      ..close();
+    canvas.drawPath(star, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Renders all active badges (Verified, CEO, Creator) cleanly inline.
+class EnnvoUserBadges extends StatelessWidget {
+  final bool isVerified;
+  final bool isCeo;
+  final bool isCreator;
+  final double size;
+
+  const EnnvoUserBadges({
+    super.key,
+    this.isVerified = false,
+    this.isCeo = false,
+    this.isCreator = false,
+    this.size = 15,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isVerified && !isCeo && !isCreator) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (isVerified) ...[
+          const SizedBox(width: 4),
+          EnnvoVerifiedBadge(size: size),
+        ],
+        if (isCeo) ...[
+          const SizedBox(width: 3.5),
+          EnnvoCeoBadge(size: size),
+        ],
+        if (isCreator) ...[
+          const SizedBox(width: 3.5),
+          EnnvoCreatorBadge(size: size),
+        ],
+      ],
+    );
   }
 }
 

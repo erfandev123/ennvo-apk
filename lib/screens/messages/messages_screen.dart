@@ -1,19 +1,25 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/story_item.dart';
 import '../../services/chat_service.dart';
 import '../../services/feed_service.dart';
+import '../../services/media_upload_service.dart';
 import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_image_crop_editor.dart';
+import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../feed/story_viewer_screen.dart';
+import 'activity_screen.dart';
 import 'chat_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
@@ -237,7 +243,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final nameCtrl = TextEditingController();
     final filterCtrl = TextEditingController();
+    final picker = ImagePicker();
     final selected = <EnnvoUser>[];
+    String? groupAvatarUrl;
+    var uploadingPhoto = false;
     var creating = false;
 
     await showModalBottomSheet(
@@ -255,8 +264,47 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       u.username.toLowerCase().contains(q))
                   .toList();
 
+          Future<void> pickGroupPhoto() async {
+            final file = await picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
+            if (file == null || !ctx.mounted) return;
+            final bytes = await file.readAsBytes();
+            if (bytes.isEmpty || !ctx.mounted) return;
+            final cropped = await openEnnvoImageCropEditor(
+              ctx,
+              imageBytes: bytes,
+              isCircle: true,
+              aspectRatio: 1.0,
+              title: 'Crop Group Photo',
+            );
+            if (cropped == null || !ctx.mounted) return;
+            setSheetState(() => uploadingPhoto = true);
+            try {
+              final comma = cropped.indexOf(',');
+              final rawBytes = comma != -1 ? base64Decode(cropped.substring(comma + 1)) : bytes;
+              final uploaded = await EnnvoMediaUploadService.instance.uploadFileBytes(
+                bytes: rawBytes,
+                filename: 'group_${DateTime.now().millisecondsSinceEpoch}.png',
+                pathPrefix: 'chats/groups',
+                mimeTypeHint: 'image/png',
+              );
+              if (ctx.mounted) {
+                setSheetState(() {
+                  groupAvatarUrl = uploaded;
+                  uploadingPhoto = false;
+                });
+              }
+            } catch (_) {
+              if (ctx.mounted) {
+                setSheetState(() {
+                  groupAvatarUrl = cropped;
+                  uploadingPhoto = false;
+                });
+              }
+            }
+          }
+
           return DraggableScrollableSheet(
-            initialChildSize: 0.78,
+            initialChildSize: 0.84,
             minChildSize: 0.55,
             maxChildSize: 0.96,
             expand: false,
@@ -279,24 +327,33 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 12, 14, 6),
+                      padding: const EdgeInsets.fromLTRB(18, 12, 14, 10),
                       child: Row(
                         children: [
-                          const Icon(Icons.group_add_rounded, color: EnnvoColors.primaryBlue),
-                          const SizedBox(width: 8),
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.groups_2_rounded, color: EnnvoColors.primaryBlue, size: 19),
+                          ),
+                          const SizedBox(width: 10),
                           Text(
-                            'New Group Chat',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: fg),
+                            'Create Group',
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg),
                           ),
                           const Spacer(),
                           ElevatedButton(
-                            onPressed: selected.isEmpty || creating
+                            onPressed: selected.isEmpty || creating || uploadingPhoto
                                 ? null
                                 : () async {
                                     setSheetState(() => creating = true);
                                     final conv = await ChatService.instance.createGroupConversation(
                                       currentUser: widget.currentUser,
                                       groupName: nameCtrl.text,
+                                      groupAvatar: groupAvatarUrl,
                                       members: selected,
                                     );
                                     if (!ctx.mounted) return;
@@ -321,26 +378,102 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      child: TextField(
-                        controller: nameCtrl,
-                        style: TextStyle(color: fg, fontSize: 14.5),
-                        decoration: InputDecoration(
-                          hintText: 'Group name (e.g. Dhaka Squad)',
-                          hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                          filled: true,
-                          fillColor: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : Colors.black.withValues(alpha: 0.05),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            onTap: uploadingPhoto ? null : pickGroupPhoto,
+                            child: Container(
+                              width: 58,
+                              height: 58,
+                              decoration: BoxDecoration(
+                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: uploadingPhoto
+                                  ? const Center(
+                                      child: SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      ),
+                                    )
+                                  : (groupAvatarUrl != null && groupAvatarUrl!.isNotEmpty
+                                      ? EnnvoMediaImage(source: groupAvatarUrl!, fit: BoxFit.cover)
+                                      : const Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(Icons.add_a_photo_rounded, color: EnnvoColors.primaryBlue, size: 20),
+                                            SizedBox(height: 2),
+                                            Text('Photo', style: TextStyle(fontSize: 9.5, color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w600)),
+                                          ],
+                                        )),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: nameCtrl,
+                              style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w500),
+                              decoration: InputDecoration(
+                                hintText: 'Group name (e.g. Dhaka Squad)',
+                                hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                filled: true,
+                                fillColor: isDark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : Colors.black.withValues(alpha: 0.05),
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    if (selected.isNotEmpty)
+                      SizedBox(
+                        height: 52,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: selected.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) {
+                            final u = selected[i];
+                            return GestureDetector(
+                              onTap: () => setSheetState(() => selected.removeAt(i)),
+                              child: Container(
+                                padding: const EdgeInsets.fromLTRB(6, 4, 10, 4),
+                                decoration: BoxDecoration(
+                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    EnnvoAvatar(imageUrl: u.avatar, fallbackName: u.name, radius: 13),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      u.name.split(' ').first,
+                                      style: TextStyle(fontSize: 12.5, color: fg, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.close_rounded, size: 14, color: muted),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: TextField(
@@ -357,7 +490,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                               : Colors.black.withValues(alpha: 0.04),
                           isDense: true,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(18),
                             borderSide: BorderSide.none,
                           ),
                         ),
@@ -382,7 +515,20 @@ class _MessagesScreenState extends State<MessagesScreen> {
                               showOnlineDot: true,
                               isOnline: user.isOnline,
                             ),
-                            title: Text(user.name, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                            title: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(user.name, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                                ),
+                                const SizedBox(width: 4),
+                                EnnvoUserBadges(
+                                  isVerified: user.isVerified,
+                                  isCeo: user.isCeo,
+                                  isCreator: user.isCreator,
+                                  size: 13,
+                                ),
+                              ],
+                            ),
                             subtitle: Text('@${user.username}', style: TextStyle(color: muted, fontSize: 12)),
                             trailing: Icon(
                               picked ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
@@ -566,105 +712,246 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   void _openFriendNoteSheet(EnnvoUser friend) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final replyCtrl = TextEditingController();
+    var liked = false;
 
-    showModalBottomSheet(
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(isDark),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              12,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
+      barrierColor: Colors.black,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0F172A), Color(0xFF1E3A8A), Color(0xFF090D16)],
+              ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: muted.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                EnnvoAvatar(
-                  imageUrl: friend.avatar,
-                  fallbackName: friend.name,
-                  radius: 34,
-                ),
-                const SizedBox(height: 10),
-                Text(friend.name, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: fg)),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Text(
-                    '"${friend.statusNote}"',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500, color: fg),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: replyCtrl,
-                        style: TextStyle(color: fg, fontSize: 14),
-                        decoration: InputDecoration(
-                          hintText: 'Reply to ${friend.name.split(' ').first}\'s note...',
-                          hintStyle: TextStyle(color: muted, fontSize: 13),
-                          filled: true,
-                          fillColor: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(999),
-                            borderSide: BorderSide.none,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  // Story-style top progress & header
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+                    child: Column(
+                      children: [
+                        Container(
+                          height: 3,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            borderRadius: BorderRadius.circular(10),
                           ),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            GestureDetector(
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                widget.onOpenProfile(friend);
+                              },
+                              child: Row(
+                                children: [
+                                  EnnvoAvatar(
+                                    imageUrl: friend.avatar,
+                                    fallbackName: friend.name,
+                                    radius: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(
+                                            friend.name,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          EnnvoUserBadges(
+                                            isVerified: friend.isVerified,
+                                            isCeo: friend.isCeo,
+                                            isCreator: friend.isCreator,
+                                            size: 14,
+                                          ),
+                                        ],
+                                      ),
+                                      Text(
+                                        '@${friend.username} · Note',
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.72),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              icon: const Icon(Icons.close_rounded, color: Colors.white, size: 26),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Center Story-style Note Showcase
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, Color(0xFF8B5CF6)],
+                                ),
+                              ),
+                              child: EnnvoAvatar(
+                                imageUrl: friend.avatar,
+                                fallbackName: friend.name,
+                                radius: 52,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(28),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.22),
+                                ),
+                              ),
+                              child: Text(
+                                '"${friend.statusNote}"',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () async {
-                        final msg = replyCtrl.text.trim();
-                        if (msg.isEmpty) return;
-                        final conv = await ChatService.instance.getOrCreateDirectConversation(
-                          currentUser: widget.currentUser,
-                          otherUser: friend,
-                        );
-                        await ChatService.instance.sendMessage(
-                          conversationId: conv.id,
-                          sender: widget.currentUser,
-                          recipientId: friend.uid,
-                          content: 'Replying to note "${friend.statusNote}": $msg',
-                        );
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        _openConv(conv);
-                      },
-                      style: IconButton.styleFrom(backgroundColor: EnnvoColors.primaryBlue),
-                      icon: const EnnvoSendIcon(size: 18, color: Colors.white),
+                  ),
+
+                  // Bottom Story Reply & Like Bar
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      8,
+                      16,
+                      MediaQuery.of(ctx).viewInsets.bottom + 14,
                     ),
-                  ],
-                ),
-              ],
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: replyCtrl,
+                            style: const TextStyle(color: Colors.white, fontSize: 14.5),
+                            decoration: InputDecoration(
+                              hintText: 'Message ${friend.name.split(' ').first}...',
+                              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 13.5),
+                              filled: true,
+                              fillColor: Colors.white.withValues(alpha: 0.14),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () async {
+                            setDlgState(() => liked = !liked);
+                            final conv = await ChatService.instance.getOrCreateDirectConversation(
+                              currentUser: widget.currentUser,
+                              otherUser: friend,
+                            );
+                            await ChatService.instance.sendMessage(
+                              conversationId: conv.id,
+                              sender: widget.currentUser,
+                              recipientId: friend.uid,
+                              content: 'Liked your note: "${friend.statusNote}" ❤️',
+                            );
+                          },
+                          child: Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              color: liked
+                                  ? const Color(0xFFF43F5E)
+                                  : Colors.white.withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: EnnvoHeartIcon(
+                              size: 22,
+                              color: Colors.white,
+                              filled: liked,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () async {
+                            final msg = replyCtrl.text.trim();
+                            if (msg.isEmpty) return;
+                            final conv = await ChatService.instance.getOrCreateDirectConversation(
+                              currentUser: widget.currentUser,
+                              otherUser: friend,
+                            );
+                            await ChatService.instance.sendMessage(
+                              conversationId: conv.id,
+                              sender: widget.currentUser,
+                              recipientId: friend.uid,
+                              content: 'Replying to note "${friend.statusNote}": $msg',
+                            );
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            _openConv(conv);
+                          },
+                          child: Container(
+                            width: 46,
+                            height: 46,
+                            decoration: const BoxDecoration(
+                              color: EnnvoColors.primaryBlue,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: const EnnvoSendIcon(size: 19, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -673,137 +960,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   void _openActivitySheet() {
-    ChatService.instance.markAllNotificationsRead(widget.currentUser.uid);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.78,
-        minChildSize: 0.5,
-        maxChildSize: 0.96,
-        expand: false,
-        builder: (ctx, scrollCtrl) => Container(
-          decoration: BoxDecoration(
-            gradient: ennvoSheetGradient(isDark),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: muted.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF43F5E),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Activity',
-                        style: TextStyle(fontSize: 18.5, fontWeight: FontWeight.w600, color: fg),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        icon: Icon(Icons.close_rounded, color: muted),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: _notifications.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No recent activity yet',
-                            style: TextStyle(color: muted, fontSize: 14),
-                          ),
-                        )
-                      : ListView.separated(
-                          controller: scrollCtrl,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          itemCount: _notifications.length,
-                          separatorBuilder: (_, __) => Divider(
-                            height: 1,
-                            color: muted.withValues(alpha: 0.14),
-                          ),
-                          itemBuilder: (_, idx) {
-                            final item = _notifications[idx];
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                              leading: EnnvoAvatar(
-                                imageUrl: item.actorAvatar,
-                                fallbackName: item.actorName,
-                                radius: 22,
-                              ),
-                              title: RichText(
-                                text: TextSpan(
-                                  style: TextStyle(fontSize: 13.5, color: fg, height: 1.35),
-                                  children: [
-                                    TextSpan(
-                                      text: item.actorName,
-                                      style: const TextStyle(fontWeight: FontWeight.w600),
-                                    ),
-                                    TextSpan(text: ' ${item.content}'),
-                                  ],
-                                ),
-                              ),
-                              subtitle: Padding(
-                                padding: const EdgeInsets.only(top: 3),
-                                child: Text(
-                                  formatRelativeTime(item.createdAt),
-                                  style: TextStyle(fontSize: 11.5, color: muted),
-                                ),
-                              ),
-                              trailing: !item.isRead
-                                  ? Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFF43F5E),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    )
-                                  : null,
-                              onTap: () {
-                                Navigator.of(ctx).pop();
-                                widget.onOpenProfile(
-                                  EnnvoUser(
-                                    uid: item.actorId,
-                                    name: item.actorName,
-                                    username: item.actorName.toLowerCase().replaceAll(' ', ''),
-                                    email: '',
-                                    avatar: item.actorAvatar,
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          ),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ActivityScreen(
+          currentUser: widget.currentUser,
+          onOpenProfile: widget.onOpenProfile,
         ),
       ),
     );

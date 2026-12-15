@@ -1,5 +1,6 @@
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../services/sticker_service.dart';
 import 'ennvo_formatters.dart';
 
 class NearbyUserMatch {
@@ -60,8 +61,6 @@ List<ReelPost> filterPostsByQuery(List<ReelPost> posts, String query) {
 }
 
 /// Returns true if a Demo user is allowed read-only access to [section].
-/// Demo users can browse Reels, Feed, Search, and view Comments,
-/// while Profile, Messages, Create, and write interactions require an account.
 bool isDemoSectionAllowed(EnnvoUser user, String section) {
   if (!user.isDemo) return true;
   switch (section.toLowerCase()) {
@@ -112,10 +111,8 @@ String? validateSignUpStep({
   }
 }
 
-/// Shows the black "Welcome to Ennvo" intro only on the user's very first open.
 bool shouldShowWelcomeSplash({required bool welcomeSeen}) => !welcomeSeen;
 
-/// Splits reel caption text into normal runs and `#hashtag` runs for crisp styling.
 List<({String text, bool isHashtag})> splitCaptionTokens(String text) {
   if (text.isEmpty) return const [];
   final matches = RegExp(r'#[A-Za-z0-9_]+').allMatches(text);
@@ -137,7 +134,6 @@ List<({String text, bool isHashtag})> splitCaptionTokens(String text) {
   return out;
 }
 
-/// Orders Share Sheet friends so people at the top of Messages conversations appear first.
 List<EnnvoUser> orderShareFriends(
   List<EnnvoUser> friends,
   List<String> recentPeerIds, {
@@ -169,7 +165,6 @@ List<EnnvoUser> orderShareFriends(
   return ordered;
 }
 
-/// By default shows ONLY creator replies inline; non-creator replies stay hidden behind "See replies (N)".
 ({List<ReelComment> visible, int hiddenCount}) filterVisibleCommentReplies({
   required List<ReelComment> replies,
   required String creatorId,
@@ -237,3 +232,102 @@ BackNavigationAction resolveBackNavigationAction({
   return BackNavigationAction.warnExit;
 }
 
+/// Web-parity activity description wording covering every social event.
+String formatActivityBody({
+  required String type,
+  String targetType = '',
+  String content = '',
+}) {
+  final kind = type.trim().toLowerCase();
+  final target = targetType.trim().toLowerCase();
+  final isStory = target == 'story' || kind.contains('story');
+  final isRepost = target == 'repost' || kind.contains('repost');
+  final isReel = target == 'reel' || kind.contains('reel');
+  final isComment = target == 'comment' || kind.contains('comment');
+
+  switch (kind) {
+    case 'like':
+      if (isStory) return 'liked your story';
+      if (isRepost) return 'liked your repost';
+      if (isComment) return 'liked your comment';
+      if (isReel) return 'liked your reel';
+      return 'liked your video';
+    case 'comment':
+      if (isStory) return 'replied to your story';
+      return isReel ? 'commented on your reel' : 'commented on your video';
+    case 'reply':
+      if (isRepost) return 'replied to your repost';
+      return 'replied to your comment';
+    case 'repost':
+      return isReel ? 'reposted your reel' : 'reposted your post';
+    case 'favorite':
+    case 'save':
+      return isReel ? 'saved your reel' : 'saved your post';
+    case 'mention':
+      if (isComment) return 'mentioned you in a comment';
+      if (isReel) return 'mentioned you in a reel';
+      return 'mentioned you in a post';
+    case 'comment_like':
+      return 'liked your comment';
+    case 'comment_reply':
+      return 'replied to your comment';
+    case 'comment_mention':
+      return 'mentioned you in a comment';
+    case 'reel_mention':
+      return 'mentioned you in a reel';
+    case 'story_like':
+      return 'liked your story';
+    case 'story_reply':
+      return 'replied to your story';
+    case 'repost_like':
+      return 'liked your repost';
+    case 'repost_reply':
+      return 'replied to your repost';
+    case 'follow':
+      return 'started following you';
+    default:
+      return content.trim().isNotEmpty ? content.trim() : 'interacted with your profile';
+  }
+}
+
+/// Suggests matching live stickers when user types a mood/title word in Chat composer.
+List<EnnvoStickerItem> matchStickersForInput(
+  String input,
+  List<EnnvoStickerItem> catalog, {
+  int maxResults = 8,
+}) {
+  final q = input.trim().toLowerCase();
+  if (q.isEmpty || q.length > 36) return const [];
+  final words = q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  if (words.isEmpty) return const [];
+  final lastWord = words.last;
+
+  final matches = <EnnvoStickerItem>[];
+  for (final s in catalog) {
+    final titleLower = s.title.toLowerCase();
+    final kwMatch = s.keywords.any((k) => k == lastWord || k.startsWith(lastWord) || lastWord.contains(k));
+    final titleMatch = titleLower.contains(q) || titleLower.startsWith(lastWord);
+    if (kwMatch || titleMatch) {
+      matches.add(s);
+      if (matches.length >= maxResults) break;
+    }
+  }
+  return matches;
+}
+
+/// Updates Reels Mood & Interest preference map from watch/engagement signals.
+Map<String, double> applyMoodSignalUpdate(
+  Map<String, double> current, {
+  required ReelPost reel,
+  required double delta,
+}) {
+  final next = Map<String, double>.from(current);
+  final rawCat = (reel.category ?? '').trim();
+  final cat = (rawCat.isNotEmpty ? rawCat : inferReelCategory(reel.category, reel.text)).toLowerCase();
+  next[cat] = ((next[cat] ?? 0.0) + delta).clamp(-4.0, 6.0);
+  if (reel.authorId.isNotEmpty) {
+    final aKey = 'author:${reel.authorId}';
+    next[aKey] = ((next[aKey] ?? 0.0) + (delta * 0.75)).clamp(-4.0, 5.0);
+  }
+  return next;
+}

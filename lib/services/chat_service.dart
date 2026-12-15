@@ -80,6 +80,17 @@ class ChatService {
     });
   }
 
+  Stream<ChatConversation?> subscribeConversation(String conversationId) {
+    if (conversationId.startsWith('demo-')) {
+      final found = demoConversations.where((c) => c.id == conversationId).toList();
+      return Stream.value(found.isNotEmpty ? found.first : demoConversations.first);
+    }
+    return _db.collection('conversations').doc(conversationId).snapshots().map((snap) {
+      if (!snap.exists) return null;
+      return ChatConversation.fromDoc(snap);
+    });
+  }
+
   Stream<List<ChatMessage>> subscribeMessages(String conversationId) {
     if (conversationId.startsWith('demo-')) {
       return Stream.value([
@@ -109,7 +120,7 @@ class ChatService {
         .doc(conversationId)
         .collection('messages')
         .orderBy('createdAt', descending: false)
-        .limit(120)
+        .limit(150)
         .snapshots()
         .map((snap) => snap.docs.map(ChatMessage.fromDoc).toList());
   }
@@ -180,14 +191,23 @@ class ChatService {
     required String recipientId,
     String type = 'text',
     String? mediaUrl,
+    List<String> albumUrls = const [],
+    String? fileName,
+    int? fileSizeBytes,
+    int? audioDurationSec,
+    String? stickerType,
     String? postId,
     String? postPreviewText,
     String? postAuthorName,
     StoryReplyPayload? storyReply,
+    String? replyToId,
+    String? replyToText,
+    String? replyToSender,
+    String? replyToType,
   }) async {
     if (conversationId.startsWith('demo-') || sender.isDemo) return;
     final clean = content.trim();
-    if (clean.isEmpty && mediaUrl == null && postId == null) return;
+    if (clean.isEmpty && mediaUrl == null && albumUrls.isEmpty && postId == null) return;
 
     final convRef = _db.collection('conversations').doc(conversationId);
     final msgRef = convRef.collection('messages').doc();
@@ -197,20 +217,39 @@ class ChatService {
       'type': type,
       'content': clean,
       if (mediaUrl != null) 'mediaUrl': mediaUrl,
+      if (albumUrls.isNotEmpty) 'albumUrls': albumUrls,
+      if (fileName != null) 'fileName': fileName,
+      if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
+      if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+      if (stickerType != null) 'stickerType': stickerType,
       if (postId != null) 'postId': postId,
       if (postPreviewText != null) 'postPreviewText': postPreviewText,
       if (postAuthorName != null) 'postAuthorName': postAuthorName,
       if (storyReply != null) 'storyReply': storyReply.toMap(),
+      if (replyToId != null) 'replyToId': replyToId,
+      if (replyToText != null) 'replyToText': replyToText,
+      if (replyToSender != null) 'replyToSender': replyToSender,
+      if (replyToType != null) 'replyToType': replyToType,
       'reactions': <String, String>{},
       'status': 'sent',
       'createdAt': FieldValue.serverTimestamp(),
     });
 
     final preview = postId != null
-        ? 'Shared a post'
+        ? (type == 'reel' ? 'Sent a reel' : 'Shared a post')
         : storyReply != null
             ? 'Replied to story: $clean'
-            : clean;
+            : type == 'sticker'
+                ? 'Sent a sticker'
+                : type == 'voice' || type == 'audio'
+                    ? 'Sent a voice message'
+                    : type == 'video'
+                        ? 'Sent a video'
+                        : type == 'image' || type == 'album'
+                            ? 'Sent a photo'
+                            : type == 'file'
+                                ? 'Sent file: ${fileName ?? 'Document'}'
+                                : clean;
 
     await convRef.set({
       'lastMessage': preview,
@@ -264,6 +303,21 @@ class ChatService {
         .update({'reactions.$userId': emoji});
   }
 
+  Future<void> editMessage({
+    required String conversationId,
+    required String messageId,
+    required String newText,
+  }) async {
+    final clean = newText.trim();
+    if (clean.isEmpty || conversationId.startsWith('demo-') || messageId.startsWith('local_')) return;
+    await _db
+        .collection('conversations')
+        .doc(conversationId)
+        .collection('messages')
+        .doc(messageId)
+        .update({'content': clean, 'editedAt': FieldValue.serverTimestamp()});
+  }
+
   Future<void> deleteMessage({
     required String conversationId,
     required String messageId,
@@ -277,9 +331,95 @@ class ChatService {
         .delete();
   }
 
+  Future<void> deleteMessageForMe({
+    required String conversationId,
+    required String messageId,
+    required String myUid,
+  }) async {
+    if (conversationId.startsWith('demo-') || myUid.startsWith('demo-')) return;
+    await _db
+        .collection('conversations')
+        .doc(conversationId)
+        .collection('messages')
+        .doc(messageId)
+        .update({'deletedFor': FieldValue.arrayUnion([myUid])});
+  }
+
+  Future<void> updateConversationTheme({
+    required String conversationId,
+    required String themeId,
+    required String themeType,
+    required String themeValue,
+    double blur = 0.0,
+    double brightness = 1.0,
+  }) async {
+    if (conversationId.startsWith('demo-')) return;
+    await _db.collection('conversations').doc(conversationId).set({
+      'themeId': themeId,
+      'themeType': themeType,
+      'themeValue': themeValue,
+      'themeBlur': blur,
+      'themeBrightness': brightness,
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> toggleMuteConversation({
+    required String conversationId,
+    required String myUid,
+    required bool mute,
+  }) async {
+    if (conversationId.startsWith('demo-') || myUid.startsWith('demo-')) return;
+    await _db.collection('conversations').doc(conversationId).set({
+      'mutedBy': mute ? FieldValue.arrayUnion([myUid]) : FieldValue.arrayRemove([myUid]),
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> deleteConversation(String conversationId) async {
+    if (conversationId.startsWith('demo-')) return;
+    await _db.collection('conversations').doc(conversationId).delete();
+  }
+
+  Future<void> reportUser({
+    required String reporterUid,
+    required String reportedUid,
+    required String reason,
+    String? conversationId,
+  }) async {
+    if (reporterUid.startsWith('demo-')) return;
+    await _db.collection('reports').add({
+      'reporterId': reporterUid,
+      'reportedUserId': reportedUid,
+      if (conversationId != null) 'conversationId': conversationId,
+      'reason': reason,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> logCallAttempt({
+    required EnnvoUser caller,
+    required String calleeId,
+    required String conversationId,
+    required bool isVideo,
+  }) async {
+    if (caller.isDemo || conversationId.startsWith('demo-')) return;
+    try {
+      await _db.collection('calls').add({
+        'callerId': caller.uid,
+        'callerName': caller.name,
+        'callerAvatar': caller.avatar,
+        'calleeId': calleeId,
+        'conversationId': conversationId,
+        'type': isVideo ? 'video' : 'audio',
+        'status': 'ringing',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
   Future<ChatConversation> createGroupConversation({
     required EnnvoUser currentUser,
     required String groupName,
+    String? groupAvatar,
     required List<EnnvoUser> members,
   }) async {
     final cleanName = groupName.trim().isEmpty ? 'Ennvo Group' : groupName.trim();
@@ -301,6 +441,7 @@ class ChatService {
         participantNames: names,
         participantAvatars: avatars,
         groupName: cleanName,
+        groupAvatar: groupAvatar,
         isGroup: true,
         lastMessage: 'Group created',
         updatedAt: DateTime.now(),
@@ -313,6 +454,7 @@ class ChatService {
       'participantNames': names,
       'participantAvatars': avatars,
       'groupName': cleanName,
+      if (groupAvatar != null && groupAvatar.isNotEmpty) 'groupAvatar': groupAvatar,
       'isGroup': true,
       'lastMessage': '${currentUser.name} created $cleanName',
       'lastMessageType': 'text',
@@ -352,6 +494,7 @@ class ChatService {
     EnnvoActivityNotification(
       id: 'demo-n-1',
       type: 'like',
+      targetType: 'reel',
       actorId: 'demo-creator-maya',
       actorName: 'Maya Lin',
       actorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
@@ -361,16 +504,28 @@ class ChatService {
     ),
     EnnvoActivityNotification(
       id: 'demo-n-2',
-      type: 'repost',
+      type: 'repost_reply',
+      targetType: 'repost',
       actorId: 'demo-creator-rafiul',
       actorName: 'Rafiul Islam',
       actorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
-      content: 'reposted: "Super clean transition!"',
+      content: 'Super clean transition!',
       isRead: false,
       createdAt: DateTime.now().subtract(const Duration(minutes: 18)),
     ),
     EnnvoActivityNotification(
       id: 'demo-n-3',
+      type: 'comment_mention',
+      targetType: 'comment',
+      actorId: 'demo-creator-zara',
+      actorName: 'Zara Noor',
+      actorAvatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=180&auto=format&fit=crop',
+      content: '@you check out this lighting!',
+      isRead: true,
+      createdAt: DateTime.now().subtract(const Duration(hours: 1)),
+    ),
+    EnnvoActivityNotification(
+      id: 'demo-n-4',
       type: 'follow',
       actorId: 'demo-creator-zara',
       actorName: 'Zara Noor',
@@ -390,7 +545,7 @@ class ChatService {
         .doc(uid)
         .collection('items')
         .orderBy('createdAt', descending: true)
-        .limit(40)
+        .limit(80)
         .snapshots()
         .map((snap) {
       if (snap.docs.isEmpty) return const <EnnvoActivityNotification>[];
@@ -406,7 +561,7 @@ class ChatService {
           .doc(uid)
           .collection('items')
           .where('isRead', isEqualTo: false)
-          .limit(40)
+          .limit(50)
           .get();
       if (unread.docs.isEmpty) return;
       final batch = _db.batch();
@@ -421,22 +576,28 @@ class ChatService {
 class EnnvoActivityNotification {
   final String id;
   final String type;
+  final String targetType;
   final String actorId;
   final String actorName;
   final String actorAvatar;
   final String content;
   final String? postId;
+  final String? postMedia;
+  final String? targetId;
   final bool isRead;
   final DateTime? createdAt;
 
   const EnnvoActivityNotification({
     required this.id,
     required this.type,
+    this.targetType = '',
     required this.actorId,
     required this.actorName,
     required this.actorAvatar,
     required this.content,
     this.postId,
+    this.postMedia,
+    this.targetId,
     this.isRead = false,
     this.createdAt,
   });
@@ -450,11 +611,14 @@ class EnnvoActivityNotification {
     return EnnvoActivityNotification(
       id: doc.id,
       type: (map['type'] ?? 'like').toString(),
+      targetType: (map['targetType'] ?? map['postType'] ?? '').toString(),
       actorId: (map['actorId'] ?? '').toString(),
       actorName: (map['actorName'] ?? 'Friend').toString(),
       actorAvatar: (map['actorAvatar'] ?? '').toString(),
       content: (map['content'] ?? '').toString(),
       postId: map['postId']?.toString(),
+      postMedia: map['postMedia']?.toString(),
+      targetId: map['targetId']?.toString(),
       isRead: map['isRead'] == true,
       createdAt: parsed,
     );

@@ -9,12 +9,18 @@ class EnnvoUser {
   final String avatar;
   final String banner;
   final String bio;
+  final String link;
+  final List<String> highlights;
   final String location;
   final String locationCity;
   final String locationCountry;
   final double? locationLat;
   final double? locationLng;
   final bool isVerified;
+  final bool isCeo;
+  final bool isCreator;
+  final String role;
+  final String verificationStatus;
   final bool isPrivate;
   final bool isOnline;
   final String privacyMode;
@@ -24,6 +30,7 @@ class EnnvoUser {
   final int postsCount;
   final bool hasPassword;
   final String authProvider;
+  final List<String> blockedUserIds;
   final bool isDemo;
 
   const EnnvoUser({
@@ -34,12 +41,18 @@ class EnnvoUser {
     required this.avatar,
     this.banner = '',
     this.bio = '',
+    this.link = '',
+    this.highlights = const [],
     this.location = 'Dhaka, Bangladesh',
     this.locationCity = 'Dhaka',
     this.locationCountry = 'Bangladesh',
     this.locationLat,
     this.locationLng,
     this.isVerified = false,
+    this.isCeo = false,
+    this.isCreator = false,
+    this.role = 'member',
+    this.verificationStatus = 'none',
     this.isPrivate = false,
     this.isOnline = false,
     this.privacyMode = 'public',
@@ -49,6 +62,7 @@ class EnnvoUser {
     this.postsCount = 0,
     this.hasPassword = true,
     this.authProvider = 'password',
+    this.blockedUserIds = const [],
     this.isDemo = false,
   });
 
@@ -62,22 +76,54 @@ class EnnvoUser {
     }
     final uid = (map['uid'] ?? fallbackUid ?? '').toString();
     final name = (map['name'] ?? 'Ennvo User').toString();
+    final username = (map['username'] ?? 'ennvo_user').toString().toLowerCase();
+    final role = (map['role'] ?? '').toString().toLowerCase();
+    final badge = (map['badge'] ?? '').toString().toLowerCase();
+    final isCeo = map['isCeo'] == true ||
+        map['isCEO'] == true ||
+        role == 'ceo' ||
+        badge == 'ceo' ||
+        username == 'erfan' ||
+        username == 'ennvo';
+    final isCreator = map['isCreator'] == true ||
+        role == 'creator' ||
+        badge == 'creator';
+    final isVerified = map['isVerified'] == true ||
+        map['verificationStatus'] == 'verified' ||
+        isCeo;
+
+    final rawHighlights = map['highlights'];
+    final highlights = rawHighlights is List
+        ? rawHighlights.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
+
+    final rawBlocked = map['blockedUserIds'] ?? map['blockedUsers'];
+    final blockedUserIds = rawBlocked is List
+        ? rawBlocked.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
+
     return EnnvoUser(
       uid: uid,
       name: name,
-      username: (map['username'] ?? 'ennvo_user').toString().toLowerCase(),
+      username: username,
       email: (map['email'] ?? '').toString(),
       avatar: (map['avatar'] ?? '').toString().isNotEmpty
           ? map['avatar'].toString()
           : 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(name)}',
-      banner: (map['banner'] ?? '').toString(),
+      banner: (map['bannerUrl'] ?? map['banner'] ?? '').toString(),
       bio: (map['bio'] ?? '').toString(),
+      link: (map['link'] ?? '').toString(),
+      highlights: highlights,
       location: (map['location'] ?? 'Dhaka, Bangladesh').toString(),
       locationCity: (map['locationCity'] ?? 'Dhaka').toString(),
       locationCountry: (map['locationCountry'] ?? 'Bangladesh').toString(),
       locationLat: lat,
       locationLng: lng,
-      isVerified: map['isVerified'] == true || map['verificationStatus'] == 'verified',
+      isVerified: isVerified,
+      isCeo: isCeo,
+      isCreator: isCreator,
+      role: role.isNotEmpty ? role : (isCeo ? 'ceo' : (isCreator ? 'creator' : 'member')),
+      verificationStatus: (map['verificationStatus'] ?? (isVerified ? 'verified' : 'none')).toString(),
       isPrivate: map['isPrivate'] == true,
       isOnline: map['isOnline'] == true,
       privacyMode: (map['privacyMode'] ?? 'public').toString(),
@@ -87,6 +133,7 @@ class EnnvoUser {
       postsCount: (map['postsCount'] as num?)?.toInt() ?? 0,
       hasPassword: map['hasPassword'] != false,
       authProvider: (map['authProvider'] ?? 'password').toString(),
+      blockedUserIds: blockedUserIds,
       isDemo: map['isDemo'] == true || uid.startsWith('demo-'),
     );
   }
@@ -103,13 +150,20 @@ class EnnvoUser {
       'email': email,
       'avatar': avatar,
       if (banner.isNotEmpty) 'banner': banner,
+      if (banner.isNotEmpty) 'bannerUrl': banner,
       'bio': bio,
+      if (link.isNotEmpty) 'link': link,
+      if (highlights.isNotEmpty) 'highlights': highlights,
       'location': location,
       'locationCity': locationCity,
       'locationCountry': locationCountry,
       if (locationLat != null && locationLng != null)
         'locationCoords': {'lat': locationLat, 'lng': locationLng},
       'isVerified': isVerified,
+      'isCeo': isCeo,
+      'isCreator': isCreator,
+      'role': role,
+      'verificationStatus': verificationStatus,
       'isPrivate': isPrivate,
       'isOnline': isOnline,
       'privacyMode': privacyMode,
@@ -119,6 +173,7 @@ class EnnvoUser {
       'postsCount': postsCount,
       'hasPassword': hasPassword,
       'authProvider': authProvider,
+      if (blockedUserIds.isNotEmpty) 'blockedUserIds': blockedUserIds,
       'isDemo': isDemo,
     };
   }
@@ -142,12 +197,18 @@ class EnnvoUser {
     String? avatar,
     String? banner,
     String? bio,
+    String? link,
+    List<String>? highlights,
     String? location,
     String? locationCity,
     String? locationCountry,
     double? locationLat,
     double? locationLng,
     bool? isVerified,
+    bool? isCeo,
+    bool? isCreator,
+    String? role,
+    String? verificationStatus,
     bool? isPrivate,
     bool? isOnline,
     String? privacyMode,
@@ -155,6 +216,7 @@ class EnnvoUser {
     int? followersCount,
     int? followingCount,
     int? postsCount,
+    List<String>? blockedUserIds,
   }) {
     return EnnvoUser(
       uid: uid,
@@ -164,12 +226,18 @@ class EnnvoUser {
       avatar: avatar ?? this.avatar,
       banner: banner ?? this.banner,
       bio: bio ?? this.bio,
+      link: link ?? this.link,
+      highlights: highlights ?? this.highlights,
       location: location ?? this.location,
       locationCity: locationCity ?? this.locationCity,
       locationCountry: locationCountry ?? this.locationCountry,
       locationLat: locationLat ?? this.locationLat,
       locationLng: locationLng ?? this.locationLng,
       isVerified: isVerified ?? this.isVerified,
+      isCeo: isCeo ?? this.isCeo,
+      isCreator: isCreator ?? this.isCreator,
+      role: role ?? this.role,
+      verificationStatus: verificationStatus ?? this.verificationStatus,
       isPrivate: isPrivate ?? this.isPrivate,
       isOnline: isOnline ?? this.isOnline,
       privacyMode: privacyMode ?? this.privacyMode,
@@ -179,6 +247,7 @@ class EnnvoUser {
       postsCount: postsCount ?? this.postsCount,
       hasPassword: hasPassword,
       authProvider: authProvider,
+      blockedUserIds: blockedUserIds ?? this.blockedUserIds,
       isDemo: isDemo,
     );
   }

@@ -11,7 +11,15 @@ class ChatConversation {
   final DateTime? updatedAt;
   final Map<String, int> unreadCount;
   final String? groupName;
+  final String? groupAvatar;
   final bool isGroup;
+  final String? themeId;
+  final String? themeType; // 'image' | 'solid'
+  final String? themeValue;
+  final double themeBlur;
+  final double themeBrightness;
+  final List<String> mutedBy;
+  final List<String> blockedBy;
 
   const ChatConversation({
     required this.id,
@@ -24,7 +32,15 @@ class ChatConversation {
     this.updatedAt,
     this.unreadCount = const {},
     this.groupName,
+    this.groupAvatar,
     this.isGroup = false,
+    this.themeId,
+    this.themeType,
+    this.themeValue,
+    this.themeBlur = 0.0,
+    this.themeBrightness = 1.0,
+    this.mutedBy = const [],
+    this.blockedBy = const [],
   });
 
   static DateTime? _parseTs(dynamic raw) {
@@ -59,6 +75,11 @@ class ChatConversation {
       });
     }
 
+    final mutedRaw = map['mutedBy'];
+    final muted = mutedRaw is List ? mutedRaw.map((e) => e.toString()).toList() : const <String>[];
+    final blockedRaw = map['blockedBy'];
+    final blocked = blockedRaw is List ? blockedRaw.map((e) => e.toString()).toList() : const <String>[];
+
     return ChatConversation(
       id: (map['id'] ?? fallbackId ?? '').toString(),
       participantIds: ids,
@@ -70,7 +91,15 @@ class ChatConversation {
       updatedAt: _parseTs(map['updatedAt'] ?? map['lastMessageTime']),
       unreadCount: unreadMap,
       groupName: map['groupName']?.toString(),
+      groupAvatar: map['groupAvatar']?.toString(),
       isGroup: map['isGroup'] == true || ids.length > 2,
+      themeId: map['themeId']?.toString(),
+      themeType: map['themeType']?.toString(),
+      themeValue: map['themeValue']?.toString(),
+      themeBlur: (map['themeBlur'] as num?)?.toDouble() ?? 0.0,
+      themeBrightness: (map['themeBrightness'] as num?)?.toDouble() ?? 1.0,
+      mutedBy: muted,
+      blockedBy: blocked,
     );
   }
 
@@ -94,6 +123,9 @@ class ChatConversation {
   }
 
   String displayAvatar(String myUid) {
+    if (isGroup && groupAvatar != null && groupAvatar!.trim().isNotEmpty) {
+      return groupAvatar!.trim();
+    }
     final otherId = otherParticipantId(myUid);
     final raw = participantAvatars[otherId] ?? '';
     if (raw.isNotEmpty) return raw;
@@ -101,6 +133,42 @@ class ChatConversation {
   }
 
   int unreadFor(String myUid) => unreadCount[myUid] ?? 0;
+
+  bool isMutedFor(String myUid) => mutedBy.contains(myUid);
+
+  bool isBlockedFor(String myUid) => blockedBy.contains(myUid);
+
+  ChatConversation copyWith({
+    String? themeId,
+    String? themeType,
+    String? themeValue,
+    double? themeBlur,
+    double? themeBrightness,
+    List<String>? mutedBy,
+    List<String>? blockedBy,
+  }) {
+    return ChatConversation(
+      id: id,
+      participantIds: participantIds,
+      participantNames: participantNames,
+      participantAvatars: participantAvatars,
+      lastMessage: lastMessage,
+      lastMessageType: lastMessageType,
+      lastSenderId: lastSenderId,
+      updatedAt: updatedAt,
+      unreadCount: unreadCount,
+      groupName: groupName,
+      groupAvatar: groupAvatar,
+      isGroup: isGroup,
+      themeId: themeId ?? this.themeId,
+      themeType: themeType ?? this.themeType,
+      themeValue: themeValue ?? this.themeValue,
+      themeBlur: themeBlur ?? this.themeBlur,
+      themeBrightness: themeBrightness ?? this.themeBrightness,
+      mutedBy: mutedBy ?? this.mutedBy,
+      blockedBy: blockedBy ?? this.blockedBy,
+    );
+  }
 }
 
 class StoryReplyPayload {
@@ -136,15 +204,26 @@ class StoryReplyPayload {
 class ChatMessage {
   final String id;
   final String senderId;
-  final String type;
+  final String type; // text | image | video | voice | audio | file | sticker | gif | album | reel | post | story | call
   final String content;
   final String? mediaUrl;
+  final List<String> albumUrls;
+  final String? fileName;
+  final int? fileSizeBytes;
+  final int? audioDurationSec;
+  final String? stickerType;
   final String? postId;
   final String? postPreviewText;
   final String? postAuthorName;
   final StoryReplyPayload? storyReply;
+  final String? replyToId;
+  final String? replyToText;
+  final String? replyToSender;
+  final String? replyToType;
   final Map<String, String> reactions;
   final DateTime? createdAt;
+  final DateTime? editedAt;
+  final List<String> deletedFor;
   final String status;
 
   const ChatMessage({
@@ -153,12 +232,23 @@ class ChatMessage {
     this.type = 'text',
     required this.content,
     this.mediaUrl,
+    this.albumUrls = const [],
+    this.fileName,
+    this.fileSizeBytes,
+    this.audioDurationSec,
+    this.stickerType,
     this.postId,
     this.postPreviewText,
     this.postAuthorName,
     this.storyReply,
+    this.replyToId,
+    this.replyToText,
+    this.replyToSender,
+    this.replyToType,
     this.reactions = const {},
     this.createdAt,
+    this.editedAt,
+    this.deletedFor = const [],
     this.status = 'sent',
   });
 
@@ -178,18 +268,37 @@ class ChatMessage {
       );
     }
 
+    final albumRaw = map['albumUrls'] ?? map['mediaUrls'];
+    final album = albumRaw is List
+        ? albumRaw.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
+
+    final delRaw = map['deletedFor'];
+    final deletedFor = delRaw is List ? delRaw.map((e) => e.toString()).toList() : const <String>[];
+
     return ChatMessage(
       id: (map['id'] ?? fallbackId ?? '').toString(),
       senderId: (map['senderId'] ?? '').toString(),
       type: (map['type'] ?? 'text').toString(),
       content: (map['content'] ?? map['text'] ?? '').toString(),
       mediaUrl: map['mediaUrl']?.toString(),
+      albumUrls: album,
+      fileName: map['fileName']?.toString(),
+      fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
+      audioDurationSec: (map['audioDurationSec'] as num?)?.toInt(),
+      stickerType: map['stickerType']?.toString(),
       postId: map['postId']?.toString(),
       postPreviewText: map['postPreviewText']?.toString(),
       postAuthorName: map['postAuthorName']?.toString(),
       storyReply: storyPayload,
+      replyToId: map['replyToId']?.toString(),
+      replyToText: map['replyToText']?.toString(),
+      replyToSender: map['replyToSender']?.toString(),
+      replyToType: map['replyToType']?.toString(),
       reactions: reactionsMap,
       createdAt: ChatConversation._parseTs(map['createdAt']),
+      editedAt: ChatConversation._parseTs(map['editedAt']),
+      deletedFor: deletedFor,
       status: (map['status'] ?? 'sent').toString(),
     );
   }

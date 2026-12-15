@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../utils/discovery_logic.dart';
 
 class ReelsService {
   ReelsService._();
@@ -12,6 +13,9 @@ class ReelsService {
   static const String _cachedReelsKey = 'ennvo_cached_reels_v2';
   static const String _seenReelsKey = 'ennvo_seen_reels_v2';
   static const String _notInterestedKey = 'ennvo_not_interested_reels_v1';
+  static const String _moodWeightsKey = 'ennvo_mood_weights_v1';
+  static const String _suppressedAuthorsKey = 'ennvo_suppressed_authors_v1';
+  static const String _suppressedCatsKey = 'ennvo_suppressed_cats_v1';
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final Set<String> _viewedThisSession = <String>{};
@@ -24,6 +28,7 @@ class ReelsService {
       authorUsername: 'mayalin',
       authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop',
       authorVerified: true,
+      authorCreator: true,
       text: 'Golden hour skyline ride across downtown #travel #vibes #ennvo',
       media: ['https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4'],
       thumbnailUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop',
@@ -100,6 +105,20 @@ class ReelsService {
     } catch (_) {}
   }
 
+  Future<ReelPost?> fetchPostById(String postId) async {
+    if (postId.isEmpty) return null;
+    for (final s in fallbackShowcaseReels) {
+      if (s.id == postId) return s;
+    }
+    try {
+      final doc = await _db.collection('posts').doc(postId).get();
+      if (!doc.exists) return null;
+      return ReelPost.fromDoc(doc);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Set<String>> getSeenReelIds() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -141,7 +160,75 @@ class ReelsService {
     } catch (_) {}
   }
 
-  Stream<List<ReelPost>> subscribeReels({int pageSize = 30}) {
+  /// Loads persisted mood weights & suppressed creators/categories for Reels recommendation engine.
+  Future<({
+    Map<String, double> moodWeights,
+    Set<String> suppressedAuthors,
+    Set<String> suppressedCategories,
+  })> loadMoodProfile() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawMap = prefs.getString(_moodWeightsKey);
+      final weights = <String, double>{};
+      if (rawMap != null && rawMap.isNotEmpty) {
+        final decoded = jsonDecode(rawMap);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v is num) weights[k.toString()] = v.toDouble();
+          });
+        }
+      }
+      final sAuthors = (prefs.getStringList(_suppressedAuthorsKey) ?? const <String>[]).toSet();
+      final sCats = (prefs.getStringList(_suppressedCatsKey) ?? const <String>[]).toSet();
+      return (
+        moodWeights: weights,
+        suppressedAuthors: sAuthors,
+        suppressedCategories: sCats,
+      );
+    } catch (_) {
+      return (
+        moodWeights: <String, double>{},
+        suppressedAuthors: <String>{},
+        suppressedCategories: <String>{},
+      );
+    }
+  }
+
+  Future<Map<String, double>> recordMoodSignal({
+    required ReelPost reel,
+    required double delta,
+  }) async {
+    try {
+      final profile = await loadMoodProfile();
+      final updated = applyMoodSignalUpdate(profile.moodWeights, reel: reel, delta: delta);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_moodWeightsKey, jsonEncode(updated));
+      return updated;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> recordNotInterestedContext(ReelPost reel) async {
+    await markNotInterested(reel.id);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (reel.authorId.isNotEmpty) {
+        final authors = (prefs.getStringList(_suppressedAuthorsKey) ?? <String>[]).toSet();
+        authors.add(reel.authorId);
+        await prefs.setStringList(_suppressedAuthorsKey, authors.toList());
+      }
+      final rawCat = (reel.category ?? '').trim().toLowerCase();
+      if (rawCat.isNotEmpty) {
+        final cats = (prefs.getStringList(_suppressedCatsKey) ?? <String>[]).toSet();
+        cats.add(rawCat);
+        await prefs.setStringList(_suppressedCatsKey, cats.toList());
+      }
+      await recordMoodSignal(reel: reel, delta: -2.0);
+    } catch (_) {}
+  }
+
+  Stream<List<ReelPost>> subscribeReels({int pageSize = 40}) {
     return _db
         .collection('posts')
         .where('type', isEqualTo: 'reel')
@@ -179,35 +266,11 @@ class ReelsService {
     }
     try {
       final results = await Future.wait<DocumentSnapshot<Map<String, dynamic>>?>([
-        _db
-            .collection('posts')
-            .doc(reelId)
-            .collection('likes')
-            .doc(userId)
-            .get()
-            .then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
-        _db
-            .collection('users')
-            .doc(userId)
-            .collection('favorites')
-            .doc(reelId)
-            .get()
-            .then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
-        _db
-            .collection('posts')
-            .doc(reelId)
-            .collection('reposts')
-            .doc(userId)
-            .get()
-            .then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
+        _db.collection('posts').doc(reelId).collection('likes').doc(userId).get().then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
+        _db.collection('users').doc(userId).collection('favorites').doc(reelId).get().then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
+        _db.collection('posts').doc(reelId).collection('reposts').doc(userId).get().then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d),
         if (authorId.isNotEmpty && authorId != userId)
-          _db
-              .collection('users')
-              .doc(userId)
-              .collection('following')
-              .doc(authorId)
-              .get()
-              .then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d)
+          _db.collection('users').doc(userId).collection('following').doc(authorId).get().then<DocumentSnapshot<Map<String, dynamic>>?>((d) => d)
         else
           Future<DocumentSnapshot<Map<String, dynamic>>?>.value(null),
       ]);
@@ -334,6 +397,8 @@ class ReelsService {
           authorId: 'demo-creator-maya',
           authorName: 'Maya Lin',
           authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop',
+          authorVerified: true,
+          authorCreator: true,
           text: 'Super smooth playback and blue theme!',
           likesCount: 14,
           createdAt: DateTime.now().subtract(const Duration(minutes: 12)),
@@ -343,6 +408,7 @@ class ReelsService {
           authorId: 'demo-creator-rafiul',
           authorName: 'Rafiul Islam',
           authorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop',
+          authorVerified: true,
           text: 'Love how instant everything feels on Android.',
           likesCount: 8,
           createdAt: DateTime.now().subtract(const Duration(minutes: 5)),
@@ -363,18 +429,35 @@ class ReelsService {
     required String postId,
     required EnnvoUser user,
     required String text,
+    String mediaType = 'text',
+    String? mediaUrl,
+    String? stickerType,
+    int? audioDurationSec,
+    String? bigEmoji,
     String? parentId,
     String? replyToName,
   }) async {
     if (user.isDemo || postId.startsWith('showcase-')) return;
     final clean = text.trim();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty && mediaUrl == null && bigEmoji == null) return;
 
     await _db.collection('posts').doc(postId).collection('comments').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorAvatar': user.avatar,
+      'authorVerified': user.isVerified,
+      'authorCeo': user.isCeo,
+      'authorCreator': user.isCreator,
       'text': clean,
+      'mediaType': mediaType,
+      if (mediaUrl != null) 'mediaUrl': mediaUrl,
+      if (mediaType == 'image' && mediaUrl != null) 'imageUrl': mediaUrl,
+      if (mediaType == 'gif' && mediaUrl != null) 'gifUrl': mediaUrl,
+      if (mediaType == 'sticker' && mediaUrl != null) 'stickerUrl': mediaUrl,
+      if (mediaType == 'audio' && mediaUrl != null) 'audioUrl': mediaUrl,
+      if (stickerType != null) 'stickerType': stickerType,
+      if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+      if (bigEmoji != null) 'bigEmoji': bigEmoji,
       'likesCount': 0,
       'parentId': parentId,
       if (replyToName != null) 'replyToName': replyToName,

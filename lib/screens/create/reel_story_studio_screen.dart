@@ -9,8 +9,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
+import '../../services/audio_playback_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
+import '../../services/media_upload_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
@@ -253,6 +255,12 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       _songUrl = widget.initialSongUrl?.trim() ?? '';
     }
 
+    if (_songUrl.isNotEmpty) {
+      unawaited(
+        EnnvoAudioPlaybackService.instance.playUrl(_songUrl, loop: true, toggleIfSame: false),
+      );
+    }
+
     _initCamera();
   }
 
@@ -345,6 +353,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     _textStoryCtrl.dispose();
     _cameraCtrl?.dispose();
     _videoPreviewCtrl?.dispose();
+    EnnvoAudioPlaybackService.instance.stop();
     super.dispose();
   }
 
@@ -481,121 +490,84 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
-  Future<void> _pickFromGallery() async {
-    if (_captureFormat == 'photo') {
-      await _pickGalleryPhotos();
-      return;
-    }
-
-    // Video default: allow picking Video or Photos cleanly from gallery
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(true),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Import from Gallery',
-                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 12),
-                ListTile(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  leading: const Icon(Icons.videocam_rounded, color: EnnvoColors.skyAccent),
-                  title: const Text('Pick Video', style: TextStyle(color: Colors.white)),
-                  subtitle: Text(
-                    'Import a $_targetKind video from device',
-                    style: const TextStyle(color: Colors.white60, fontSize: 12),
-                  ),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _pickGalleryVideo();
-                  },
-                ),
-                ListTile(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF34D399)),
-                  title: const Text('Pick Photos (Multi-select)', style: TextStyle(color: Colors.white)),
-                  subtitle: const Text(
-                    'Select single or swipeable multiple photos',
-                    style: TextStyle(color: Colors.white60, fontSize: 12),
-                  ),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _pickGalleryPhotos();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  bool _isVideoFilename(String path) {
+    final l = path.toLowerCase();
+    return l.endsWith('.mp4') ||
+        l.endsWith('.mov') ||
+        l.endsWith('.webm') ||
+        l.endsWith('.mkv') ||
+        l.endsWith('.m4v') ||
+        l.endsWith('.avi');
   }
 
-  Future<void> _pickGalleryPhotos() async {
+  /// Direct system gallery picker allowing EITHER photos or video with zero extra modal step.
+  Future<void> _pickFromGallery() async {
     try {
-      final files = await _picker.pickMultiImage(
-        maxWidth: 720,
-        maxHeight: 1120,
-        imageQuality: 65,
-      );
-      if (files.isEmpty) return;
-      final picked = <String>[];
-      for (final f in files.take(5 - _photoDataUris.length)) {
+      final picked = await _picker.pickMultipleMedia(limit: 5, imageQuality: 95);
+      if (picked.isEmpty || !mounted) return;
+
+      final firstVideo = picked.where((f) => _isVideoFilename(f.path)).toList();
+      if (firstVideo.isNotEmpty) {
+        final vFile = firstVideo.first;
+        setState(() {
+          _photoDataUris.clear();
+          _captureFormat = 'video';
+          _videoPath = vFile.path;
+          _stage = 1;
+        });
+        await _loadVideoPreview(vFile.path);
+        return;
+      }
+
+      final added = <String>[];
+      for (final f in picked.take(5 - _photoDataUris.length)) {
         final bytes = await f.readAsBytes();
         if (bytes.isNotEmpty) {
-          picked.add('data:image/jpeg;base64,${base64Encode(bytes)}');
+          added.add('data:image/jpeg;base64,${base64Encode(bytes)}');
         }
       }
-      if (picked.isNotEmpty && mounted) {
+      if (added.isNotEmpty && mounted) {
         await _videoPreviewCtrl?.dispose();
         _videoPreviewCtrl = null;
         setState(() {
           _videoPath = null;
           _videoPreviewReady = false;
           _captureFormat = 'photo';
-          _photoDataUris.addAll(picked);
-          if (_coverDataUri.isEmpty) _coverDataUri = picked.first;
-          _stage = 1; // Dedicated Preview & Edit stage
+          _photoDataUris.addAll(added);
+          if (_coverDataUri.isEmpty) _coverDataUri = added.first;
+          _stage = 1;
         });
       }
-    } catch (_) {}
-  }
-
-  Future<void> _pickGalleryVideo() async {
-    try {
-      final file = await _picker.pickVideo(
-        source: ImageSource.gallery,
-        maxDuration: const Duration(minutes: 3),
-      );
-      if (file == null || !mounted) return;
-      setState(() {
-        _photoDataUris.clear();
-        _captureFormat = 'video';
-        _videoPath = file.path;
-        _stage = 1; // Dedicated Preview & Edit stage
-      });
-      await _loadVideoPreview(file.path);
-    } catch (_) {}
+    } catch (_) {
+      try {
+        final single = await _picker.pickMedia(imageQuality: 95);
+        if (single == null || !mounted) return;
+        if (_isVideoFilename(single.path)) {
+          setState(() {
+            _photoDataUris.clear();
+            _captureFormat = 'video';
+            _videoPath = single.path;
+            _stage = 1;
+          });
+          await _loadVideoPreview(single.path);
+        } else {
+          final bytes = await single.readAsBytes();
+          if (bytes.isNotEmpty && mounted) {
+            final uri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+            await _videoPreviewCtrl?.dispose();
+            _videoPreviewCtrl = null;
+            setState(() {
+              _videoPath = null;
+              _videoPreviewReady = false;
+              _captureFormat = 'photo';
+              _photoDataUris.add(uri);
+              if (_coverDataUri.isEmpty) _coverDataUri = uri;
+              _stage = 1;
+            });
+          }
+        }
+      } catch (_) {}
+    }
   }
 
   Future<void> _cropCurrentPhoto() async {
@@ -625,9 +597,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     try {
       final file = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 720,
-        maxHeight: 1280,
-        imageQuality: 72,
+        imageQuality: 95,
       );
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
@@ -656,6 +626,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         _songArtist = chosen.artist;
         _songUrl = chosen.previewUrl;
       });
+      if (_songUrl.isNotEmpty) {
+        unawaited(
+          EnnvoAudioPlaybackService.instance.playUrl(_songUrl, loop: true, toggleIfSame: false),
+        );
+      }
     }
   }
 
@@ -974,6 +949,26 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
+  Future<String> _uploadDataUriIfNeeded(String src, String prefix, String name) async {
+    final trimmed = src.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    final comma = trimmed.indexOf(',');
+    if (comma != -1 && trimmed.startsWith('data:image')) {
+      final bytes = base64Decode(trimmed.substring(comma + 1));
+      return EnnvoMediaUploadService.instance.uploadFileBytes(
+        bytes: bytes,
+        filename: name,
+        pathPrefix: prefix,
+      );
+    }
+    return EnnvoMediaUploadService.instance.uploadFilePath(
+      filePath: trimmed,
+      filename: name,
+      pathPrefix: prefix,
+    );
+  }
+
   Future<void> _publishStudioContent() async {
     if (_publishing) return;
 
@@ -1005,6 +1000,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         if (widget.initialDraft != null) {
           await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
         }
+        await EnnvoAudioPlaybackService.instance.stop();
         if (mounted) {
           Navigator.of(context).pop(true);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1025,24 +1021,46 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
 
     setState(() {
       _publishing = true;
-      _uploadProgress = 0.25;
+      _uploadProgress = 0.14;
       _error = null;
     });
 
     try {
-      await Future.delayed(const Duration(milliseconds: 100));
-      if (mounted) setState(() => _uploadProgress = 0.65);
-
       final cleanTitle = _titleCtrl.text.trim();
       final mentionList = _allMentionHandles();
 
       if (_targetKind == 'Story') {
+        String uploadedMedia = '';
+        String mediaType = 'text';
+        if (_photoDataUris.isNotEmpty) {
+          uploadedMedia = await _uploadDataUriIfNeeded(
+            _photoDataUris.first,
+            'stories/photos',
+            'story_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          );
+          mediaType = 'image';
+        } else if (_videoPath != null && _videoPath!.isNotEmpty) {
+          uploadedMedia = await EnnvoMediaUploadService.instance.uploadFilePath(
+            filePath: _videoPath!,
+            filename: 'story_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
+            pathPrefix: 'stories/videos',
+          );
+          mediaType = 'video';
+        } else if (_coverDataUri.isNotEmpty) {
+          uploadedMedia = await _uploadDataUriIfNeeded(
+            _coverDataUri,
+            'stories/covers',
+            'story_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          );
+          mediaType = 'image';
+        }
+        if (mounted) setState(() => _uploadProgress = 0.85);
+
         await FeedService.instance.createStory(
           user: widget.currentUser,
           text: cleanTitle.isNotEmpty ? cleanTitle : _overlayText,
-          mediaUrl: _photoDataUris.isNotEmpty
-              ? _photoDataUris.first
-              : (_coverDataUri.isNotEmpty ? _coverDataUri : (_videoPath ?? '')),
+          mediaUrl: uploadedMedia,
+          mediaType: mediaType,
           bgColor: _textStoryBgHex,
           songTitle: _songTitle.isNotEmpty ? _songTitle : null,
           songUrl: _songUrl.isNotEmpty ? _songUrl : null,
@@ -1050,11 +1068,39 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           mentions: mentionList,
         );
       } else {
-        final mediaList = <String>[
-          if (_videoPath != null && _videoPath!.isNotEmpty) _videoPath!,
-          ..._photoDataUris,
-        ];
-        final postType = _videoPath == null && _photoDataUris.isNotEmpty ? 'reel' : 'reel';
+        final uploadedMedia = <String>[];
+        if (_videoPath != null && _videoPath!.isNotEmpty) {
+          final vUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
+            filePath: _videoPath!,
+            filename: 'reel_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
+            pathPrefix: 'reels/videos',
+          );
+          uploadedMedia.add(vUrl);
+        }
+        if (mounted) setState(() => _uploadProgress = 0.45);
+
+        for (int i = 0; i < _photoDataUris.length; i++) {
+          final pUrl = await _uploadDataUriIfNeeded(
+            _photoDataUris[i],
+            'reels/photos',
+            'reel_photo_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
+          );
+          if (pUrl.isNotEmpty) uploadedMedia.add(pUrl);
+          if (mounted) setState(() => _uploadProgress = 0.5 + (0.3 * ((i + 1) / _photoDataUris.length)));
+        }
+
+        String? uploadedThumb;
+        if (_coverDataUri.isNotEmpty) {
+          uploadedThumb = await _uploadDataUriIfNeeded(
+            _coverDataUri,
+            'reels/covers',
+            'reel_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          );
+        } else if (uploadedMedia.isNotEmpty && !uploadedMedia.first.toLowerCase().contains('.mp4')) {
+          uploadedThumb = uploadedMedia.first;
+        }
+
+        if (mounted) setState(() => _uploadProgress = 0.9);
         final fallbackText = cleanTitle.isNotEmpty
             ? cleanTitle
             : (_overlayText.isNotEmpty ? _overlayText : '#ennvo #reels');
@@ -1062,11 +1108,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         await FeedService.instance.createPost(
           user: widget.currentUser,
           text: fallbackText,
-          type: postType,
-          mediaUrls: mediaList,
-          thumbnailUrl: _coverDataUri.isNotEmpty
-              ? _coverDataUri
-              : (_photoDataUris.isNotEmpty ? _photoDataUris.first : null),
+          type: 'reel',
+          mediaUrls: uploadedMedia,
+          thumbnailUrl: uploadedThumb,
           category: _category,
           privacy: _privacy,
           songTitle: _songTitle.isNotEmpty ? _songTitle : null,
@@ -1083,6 +1127,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       if (widget.initialDraft != null) {
         await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
       }
+      await EnnvoAudioPlaybackService.instance.stop();
 
       if (mounted) {
         setState(() => _uploadProgress = 1.0);
@@ -1319,31 +1364,23 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                               ),
                             ),
                             const Spacer(),
-                            if (_targetKind == 'Story')
-                              GestureDetector(
-                                onTap: _isRecording
-                                    ? null
-                                    : () => setState(() {
-                                          _captureFormat =
-                                              _captureFormat == 'text' ? 'video' : 'text';
-                                        }),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: isTextStory
-                                        ? Colors.white
-                                        : Colors.black.withValues(alpha: 0.52),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(alpha: 0.22),
+                            if (_songUrl.isNotEmpty)
+                              ValueListenableBuilder<bool>(
+                                valueListenable: EnnvoAudioPlaybackService.instance.isMuted,
+                                builder: (_, isMuted, __) => GestureDetector(
+                                  onTap: EnnvoAudioPlaybackService.instance.toggleMute,
+                                  child: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.52),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                                     ),
-                                  ),
-                                  child: Text(
-                                    isTextStory ? 'Camera' : 'Aa Text',
-                                    style: TextStyle(
-                                      color: isTextStory ? Colors.black : Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
+                                    child: Icon(
+                                      isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                      color: Colors.white,
+                                      size: 18,
                                     ),
                                   ),
                                 ),
@@ -1542,93 +1579,139 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                 ),
               ),
 
-            // Separate Story vs Reel Selector
+            // Bottom Mode Switcher: Story | Reel + Bottom Story Text Toggle (Aa Text / Camera)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: ['Story', 'Reel'].map((kind) {
-                  final active = _targetKind == kind;
-                  return GestureDetector(
-                    onTap: _isRecording
-                        ? null
-                        : () => setState(() {
-                              _targetKind = kind;
-                              if (kind == 'Reel' && _captureFormat == 'text') {
-                                _captureFormat = 'video';
-                              }
-                            }),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            kind,
-                            style: TextStyle(
-                              color: active ? Colors.white : Colors.white54,
-                              fontSize: 14,
-                              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                children: [
+                  for (final kind in ['Story', 'Reel'])
+                    GestureDetector(
+                      onTap: _isRecording
+                          ? null
+                          : () => setState(() {
+                                _targetKind = kind;
+                                if (kind == 'Reel' && _captureFormat == 'text') {
+                                  _captureFormat = 'video';
+                                }
+                              }),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              kind,
+                              style: TextStyle(
+                                color: _targetKind == kind ? Colors.white : Colors.white54,
+                                fontSize: 14,
+                                fontWeight: _targetKind == kind ? FontWeight.w600 : FontWeight.w400,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 140),
-                            width: active ? 20 : 0,
-                            height: 2.5,
-                            decoration: BoxDecoration(
-                              color: EnnvoColors.skyAccent,
-                              borderRadius: BorderRadius.circular(4),
+                            const SizedBox(height: 3),
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              width: _targetKind == kind ? 20 : 0,
+                              height: 2.5,
+                              decoration: BoxDecoration(
+                                color: EnnvoColors.skyAccent,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  );
-                }).toList(),
+                  if (_targetKind == 'Story') ...[
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: _isRecording
+                          ? null
+                          : () => setState(() {
+                                _captureFormat = _captureFormat == 'text' ? 'video' : 'text';
+                              }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isTextStory
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                        ),
+                        child: Text(
+                          isTextStory ? 'Camera' : 'Aa Text',
+                          style: TextStyle(
+                            color: isTextStory ? Colors.black : Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
 
-            // Bottom Dock: either Text Story publish/draft dock OR Camera Gallery / Shutter Ring / Filters
+            // Bottom Dock: either sleek frosted Text Story Save Draft + Share Story OR Camera Gallery / Shutter / Filters
             if (isTextStory)
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
                 child: Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _publishing ? null : () => _saveToDrafts(),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white24),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: const StadiumBorder(),
+                      child: GestureDetector(
+                        onTap: _publishing ? null : () => _saveToDrafts(),
+                        child: Container(
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                          ),
+                          child: const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.bookmark_add_outlined, size: 18, color: Colors.white),
+                              SizedBox(width: 6),
+                              Text(
+                                'Save Draft',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        icon: const Icon(Icons.bookmark_border_rounded, size: 19),
-                        label: const Text('Save Draft', style: TextStyle(fontWeight: FontWeight.w600)),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed: _publishing ? null : _publishStudioContent,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: EnnvoColors.primaryBlue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: const StadiumBorder(),
-                        ),
-                        icon: _publishing
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.auto_stories_rounded, size: 19),
-                        label: const Text(
-                          'Share Story',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      child: SizedBox(
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: _publishing ? null : _publishStudioContent,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: EnnvoColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: _publishing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.auto_stories_rounded, size: 19),
+                          label: const Text(
+                            'Share Story',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                          ),
                         ),
                       ),
                     ),
@@ -2095,12 +2178,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
 
   Widget _buildCapturedPreview(List<double>? matrix) {
     if (_videoPath != null && _videoPreviewCtrl != null && _videoPreviewReady) {
-      Widget video = FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          width: _videoPreviewCtrl!.value.size.width > 0 ? _videoPreviewCtrl!.value.size.width : 720,
-          height: _videoPreviewCtrl!.value.size.height > 0 ? _videoPreviewCtrl!.value.size.height : 1280,
-          child: VideoPlayer(_videoPreviewCtrl!),
+      final ratio = _videoPreviewCtrl!.value.aspectRatio > 0
+          ? _videoPreviewCtrl!.value.aspectRatio
+          : 9 / 16;
+      Widget video = ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: AspectRatio(
+            aspectRatio: ratio,
+            child: VideoPlayer(_videoPreviewCtrl!),
+          ),
         ),
       );
       if (matrix != null) {
@@ -2134,7 +2221,17 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         itemCount: _photoDataUris.length,
         onPageChanged: (i) => setState(() => _previewPageIdx = i),
         itemBuilder: (_, idx) {
-          Widget img = EnnvoMediaImage(source: _photoDataUris[idx], fit: BoxFit.cover);
+          Widget img = ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: EnnvoMediaImage(
+                source: _photoDataUris[idx],
+                fit: BoxFit.contain,
+                width: double.infinity,
+                height: double.infinity,
+              ),
+            ),
+          );
           if (matrix != null) {
             img = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: img);
           }

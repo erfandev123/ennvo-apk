@@ -12,6 +12,7 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../reels/reels_screen.dart';
 
@@ -51,14 +52,20 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
+    final warmUsers = SearchService.instance.cachedUsers;
+    if (warmUsers.isNotEmpty) {
+      _users = warmUsers;
+    }
     _load();
   }
 
   Future<void> _load() async {
-    final usersFuture = SearchService.instance.fetchUsersDirectory();
-    final postsFuture = SearchService.instance.fetchDiscoverPosts();
-    final fetchedUsers = await usersFuture;
-    final fetchedPosts = await postsFuture;
+    final results = await Future.wait([
+      SearchService.instance.fetchUsersDirectory(),
+      SearchService.instance.fetchDiscoverPosts(),
+    ]);
+    final fetchedUsers = results[0] as List<EnnvoUser>;
+    final fetchedPosts = results[1] as List<ReelPost>;
     if (!mounted) return;
     setState(() {
       _users = fetchedUsers;
@@ -344,7 +351,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue))
+                    ? const EnnvoSearchSkeletonList()
                     : ListView(
                         padding: const EdgeInsets.only(top: 6, bottom: 96),
                         children: [
@@ -577,10 +584,12 @@ class _UserDiscoveryRow extends StatelessWidget {
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: fg),
                         ),
                       ),
-                      if (user.isVerified) ...[
-                        const SizedBox(width: 4),
-                        const EnnvoVerifiedBadge(size: 14),
-                      ],
+                      EnnvoUserBadges(
+                        isVerified: user.isVerified,
+                        isCeo: user.isCeo,
+                        isCreator: user.isCreator,
+                        size: 14,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 2),

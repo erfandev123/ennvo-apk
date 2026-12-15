@@ -20,9 +20,10 @@ class FeedService {
       authorUsername: 'mayalin',
       authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop',
       authorVerified: true,
+      authorCreator: true,
       type: 'post',
       text: 'Morning sunlight & clean minimal architecture in downtown Dhaka. Love how peaceful the blue sky feels today #travel #dhaka #ennvo',
-      media: ['https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=900&auto=format&fit=crop'],
+      media: ['https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1600&auto=format&fit=crop'],
       likesCount: 412,
       commentsCount: 38,
       repostsCount: 16,
@@ -39,7 +40,10 @@ class FeedService {
       authorVerified: true,
       type: 'post',
       text: 'Building Ennvo natively for Android with ultra-fast frame pacing and zero clutter. Drop your thoughts below! #tech #flutter #ennvo',
-      media: ['https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=900&auto=format&fit=crop'],
+      media: [
+        'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=1400&auto=format&fit=crop',
+        'https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=1400&auto=format&fit=crop',
+      ],
       likesCount: 289,
       commentsCount: 45,
       repostsCount: 22,
@@ -76,7 +80,8 @@ class FeedService {
       authorName: 'Maya Lin',
       authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop',
       authorVerified: true,
-      mediaUrl: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=800&auto=format&fit=crop',
+      authorCreator: true,
+      mediaUrl: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=1200&auto=format&fit=crop',
       mediaType: 'image',
       text: 'Skyline glow tonight ✨',
       createdAt: DateTime.now().subtract(const Duration(hours: 1)),
@@ -87,7 +92,7 @@ class FeedService {
       authorName: 'Rafiul Islam',
       authorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop',
       authorVerified: true,
-      mediaUrl: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&auto=format&fit=crop',
+      mediaUrl: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=1200&auto=format&fit=crop',
       mediaType: 'image',
       text: 'Shipping Ennvo Mobile 🚀',
       createdAt: DateTime.now().subtract(const Duration(hours: 3)),
@@ -162,6 +167,42 @@ class FeedService {
     });
   }
 
+  /// Fetches the top friend or recent comment to preview right under a feed post card (Facebook style).
+  Future<ReelComment?> fetchPreviewComment({
+    required String postId,
+    Set<String> followingIds = const {},
+  }) async {
+    if (postId.isEmpty) return null;
+    if (postId.startsWith('demo-')) {
+      return ReelComment(
+        id: 'preview-$postId',
+        authorId: 'demo-creator-maya',
+        authorName: 'Maya Lin',
+        authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
+        authorVerified: true,
+        text: 'This looks super clean!',
+        createdAt: DateTime.now().subtract(const Duration(minutes: 14)),
+      );
+    }
+    try {
+      final snap = await _db
+          .collection('posts')
+          .doc(postId)
+          .collection('comments')
+          .orderBy('createdAt', descending: true)
+          .limit(8)
+          .get();
+      if (snap.docs.isEmpty) return null;
+      final list = snap.docs.map((d) => ReelComment.fromMap(d.data(), fallbackId: d.id)).toList();
+      for (final c in list) {
+        if (followingIds.contains(c.authorId)) return c;
+      }
+      return list.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> createPost({
     required EnnvoUser user,
     required String text,
@@ -184,6 +225,7 @@ class FeedService {
     bool bigTextItalic = false,
     String bigTextAlign = 'center',
     double bigTextScale = 1.0,
+    double? mediaAspectRatio,
   }) async {
     if (user.isDemo) return;
     final cleanText = text.trim();
@@ -197,9 +239,12 @@ class FeedService {
       'authorUsername': user.username,
       'authorAvatar': user.avatar,
       'authorVerified': user.isVerified,
+      'authorCeo': user.isCeo,
+      'authorCreator': user.isCreator,
       'text': cleanText,
       'media': mediaUrls,
       if (thumbnailUrl != null && thumbnailUrl.isNotEmpty) 'thumbnailUrl': thumbnailUrl,
+      if (mediaAspectRatio != null) 'mediaAspectRatio': mediaAspectRatio,
       'type': type,
       'category': category,
       'privacy': privacy,
@@ -234,8 +279,10 @@ class FeedService {
     required EnnvoUser user,
     required String text,
     String mediaUrl = '',
+    String mediaType = '',
     String bgColor = '#0A84FF',
     String? songTitle,
+    String? songArtist,
     String? songUrl,
     String? location,
     List<String> mentions = const [],
@@ -246,22 +293,39 @@ class FeedService {
       throw Exception('Add a photo, video, or caption for your story');
     }
     final expires = DateTime.now().add(const Duration(hours: 24));
+    final cleanUrl = mediaUrl.trim();
+    final resolvedType = mediaType.isNotEmpty
+        ? mediaType
+        : (cleanUrl.isEmpty
+            ? 'text'
+            : (cleanUrl.toLowerCase().contains('.mp4') || cleanUrl.toLowerCase().contains('.mov'))
+                ? 'video'
+                : 'image');
+
     await _db.collection('stories').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorAvatar': user.avatar,
       'authorVerified': user.isVerified,
-      'mediaUrl': mediaUrl.trim(),
-      'mediaType': mediaUrl.trim().isNotEmpty ? 'image' : 'text',
+      'authorCeo': user.isCeo,
+      'authorCreator': user.isCreator,
+      'mediaUrl': cleanUrl,
+      'mediaType': resolvedType,
       'text': cleanText,
       'bgColor': bgColor,
       if (songTitle != null && songTitle.trim().isNotEmpty) 'songTitle': songTitle.trim(),
+      if (songArtist != null && songArtist.trim().isNotEmpty) 'songArtist': songArtist.trim(),
       if (songUrl != null && songUrl.trim().isNotEmpty) 'songUrl': songUrl.trim(),
       if (location != null && location.trim().isNotEmpty) 'location': location.trim(),
       if (mentions.isNotEmpty) 'mentions': mentions,
       'createdAt': FieldValue.serverTimestamp(),
       'expiresAt': Timestamp.fromDate(expires),
     });
+  }
+
+  Future<void> deleteStory({required String storyId, required EnnvoUser user}) async {
+    if (user.isDemo || storyId.startsWith('demo-')) return;
+    await _db.collection('stories').doc(storyId).delete();
   }
 
   Future<void> deletePost({required String postId, required EnnvoUser user}) async {

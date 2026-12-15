@@ -61,12 +61,17 @@ class _ReelsScreenState extends State<ReelsScreen> {
   StreamSubscription<Set<String>>? _followingSub;
 
   List<ReelPost> _rawReels = [];
+  List<ReelPost> _orderedReels = [];
   Set<String> _seenIds = {};
   Set<String> _notInterestedIds = {};
   Set<String> _followingIds = {};
+  Map<String, double> _moodWeights = {};
+  Set<String> _suppressedAuthors = {};
+  Set<String> _suppressedCategories = {};
 
   bool _followingTab = false;
   late int _activeIndex;
+  int _reelEnterMs = 0;
   bool _isMuted = false;
   bool _anyCommentsOpen = false;
   bool _anyHoldBoost = false;
@@ -77,6 +82,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
   void initState() {
     super.initState();
     _activeIndex = widget.initialIndex;
+    _reelEnterMs = DateTime.now().millisecondsSinceEpoch;
     _pageController = PageController(initialPage: widget.initialIndex);
     _bootstrapReels();
   }
@@ -88,8 +94,9 @@ class _ReelsScreenState extends State<ReelsScreen> {
     if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
       setState(() {
         _rawReels = widget.initialReels!;
+        _orderedReels = widget.initialReels!;
       });
-      _precacheAdjacentThumbnails(_activeIndex, widget.initialReels!);
+      _precacheAdjacentThumbnails(_activeIndex, _orderedReels);
       _followingSub = ReelsService.instance
           .subscribeFollowingIds(widget.currentUser.uid)
           .listen((ids) {
@@ -98,29 +105,53 @@ class _ReelsScreenState extends State<ReelsScreen> {
       return;
     }
 
-    final cached = await ReelsService.instance.loadCachedReels();
-    final seen = await ReelsService.instance.getSeenReelIds();
-    final notInterested = await ReelsService.instance.getNotInterestedIds();
+    final results = await Future.wait([
+      ReelsService.instance.loadCachedReels(),
+      ReelsService.instance.getSeenReelIds(),
+      ReelsService.instance.getNotInterestedIds(),
+      ReelsService.instance.loadMoodProfile(),
+    ]);
+    final cached = results[0] as List<ReelPost>;
+    final seen = results[1] as Set<String>;
+    final notInterested = results[2] as Set<String>;
+    final mood = results[3] as ({
+      Map<String, double> moodWeights,
+      Set<String> suppressedAuthors,
+      Set<String> suppressedCategories,
+    });
+
     if (mounted) {
       setState(() {
         _rawReels = cached;
         _seenIds = seen;
         _notInterestedIds = notInterested;
+        _moodWeights = mood.moodWeights;
+        _suppressedAuthors = mood.suppressedAuthors;
+        _suppressedCategories = mood.suppressedCategories;
+        _orderedReels = _computeRankedReels();
       });
-      _precacheAdjacentThumbnails(_activeIndex, _filteredReels);
+      _precacheAdjacentThumbnails(_activeIndex, _orderedReels);
     }
 
     _reelsSub = ReelsService.instance.subscribeReels().listen((fetched) {
       if (!mounted) return;
-      setState(() => _rawReels = fetched);
-      _precacheAdjacentThumbnails(_activeIndex, _filteredReels);
+      setState(() {
+        _rawReels = fetched;
+        _syncUpcomingWithMood();
+      });
+      _precacheAdjacentThumbnails(_activeIndex, _orderedReels);
     });
 
     _followingSub = ReelsService.instance
         .subscribeFollowingIds(widget.currentUser.uid)
         .listen((ids) {
       if (!mounted) return;
-      setState(() => _followingIds = ids);
+      setState(() {
+        _followingIds = ids;
+        if (_followingTab) {
+          _orderedReels = _computeRankedReels();
+        }
+      });
     });
   }
 
@@ -144,7 +175,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
     super.dispose();
   }
 
-  List<ReelPost> get _filteredReels {
+  List<ReelPost> _computeRankedReels() {
     if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
       return _rawReels;
     }
@@ -155,12 +186,74 @@ class _ReelsScreenState extends State<ReelsScreen> {
       followingIds: _followingIds,
       followingOnly: _followingTab,
       category: 'All',
+      moodWeights: _moodWeights,
+      suppressedAuthors: _suppressedAuthors,
+      suppressedCategories: _suppressedCategories,
     );
   }
 
+  /// Keeps the currently visible & already passed reels locked in place so PageView never jumps,
+  /// while dynamically re-ranking all upcoming reels after [_activeIndex] to match live user mood.
+  void _syncUpcomingWithMood({bool forceFullReset = false}) {
+    if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
+      _orderedReels = _rawReels;
+      return;
+    }
+    if (forceFullReset || _orderedReels.isEmpty) {
+      _orderedReels = _computeRankedReels();
+      return;
+    }
+    final prefixEnd = (_activeIndex + 1).clamp(0, _orderedReels.length);
+    final rawById = <String, ReelPost>{for (final r in _rawReels) r.id: r};
+    final keptPrefix = <ReelPost>[];
+    final keptIds = <String>{};
+    for (var i = 0; i < prefixEnd; i++) {
+      final existing = _orderedReels[i];
+      if (_notInterestedIds.contains(existing.id)) continue;
+      final updated = rawById[existing.id] ?? existing;
+      keptPrefix.add(updated);
+      keptIds.add(updated.id);
+    }
+    final remaining = _rawReels.where((r) => !keptIds.contains(r.id)).toList();
+    final rankedTail = rankReelsFeed(
+      remaining,
+      seenIds: _seenIds,
+      notInterestedIds: _notInterestedIds,
+      followingIds: _followingIds,
+      followingOnly: _followingTab,
+      category: 'All',
+      moodWeights: _moodWeights,
+      suppressedAuthors: _suppressedAuthors,
+      suppressedCategories: _suppressedCategories,
+    );
+    _orderedReels = [...keptPrefix, ...rankedTail];
+  }
+
+  Future<void> _recordMoodSignalAndRerank(ReelPost reel, double delta) async {
+    final updated = await ReelsService.instance.recordMoodSignal(reel: reel, delta: delta);
+    if (!mounted) return;
+    setState(() {
+      _moodWeights = updated;
+      _syncUpcomingWithMood();
+    });
+  }
+
   void _onPageChanged(int index, List<ReelPost> reels) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final prevIndex = _activeIndex;
+    if (prevIndex != index && prevIndex >= 0 && prevIndex < reels.length && _reelEnterMs > 0) {
+      final prevReel = reels[prevIndex];
+      final watchedMs = now - _reelEnterMs;
+      if (watchedMs < 2200) {
+        unawaited(_recordMoodSignalAndRerank(prevReel, -0.5));
+      } else if (watchedMs >= 5500) {
+        unawaited(_recordMoodSignalAndRerank(prevReel, 0.8));
+      }
+    }
+
     setState(() {
       _activeIndex = index;
+      _reelEnterMs = now;
       _anyCommentsOpen = false;
       _anyHoldBoost = false;
       _activeCloseComments = null;
@@ -180,7 +273,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final reels = _filteredReels;
+    final reels = _orderedReels.isNotEmpty || _rawReels.isEmpty ? _orderedReels : _computeRankedReels();
     final topPad = MediaQuery.of(context).padding.top;
     final hideTopTabs = _anyCommentsOpen || _anyHoldBoost;
 
@@ -215,6 +308,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
                         setState(() {
                           _followingTab = false;
                           _activeIndex = 0;
+                          _syncUpcomingWithMood(forceFullReset: true);
                         });
                         if (_pageController.hasClients) _pageController.jumpToPage(0);
                       },
@@ -278,12 +372,27 @@ class _ReelsScreenState extends State<ReelsScreen> {
                     onOpenProfile: widget.onOpenProfile,
                     onOpenSettings: widget.onOpenSettings,
                     onRequireAccount: widget.onRequireAccount,
+                    onMoodSignal: (delta) => _recordMoodSignalAndRerank(reel, delta),
                     onNotInterested: () {
-                      ReelsService.instance.markNotInterested(reel.id);
-                      setState(() => _notInterestedIds = {..._notInterestedIds, reel.id});
+                      unawaited(ReelsService.instance.recordNotInterestedContext(reel));
+                      final cat = (reel.category ?? '').trim().toLowerCase();
+                      setState(() {
+                        _notInterestedIds = {..._notInterestedIds, reel.id};
+                        if (reel.authorId.isNotEmpty) {
+                          _suppressedAuthors = {..._suppressedAuthors, reel.authorId};
+                        }
+                        if (cat.isNotEmpty) {
+                          _suppressedCategories = {..._suppressedCategories, cat};
+                        }
+                        _orderedReels = _orderedReels.where((r) => r.id != reel.id).toList();
+                        _syncUpcomingWithMood();
+                      });
                     },
                     onDeleted: () {
-                      setState(() => _rawReels = _rawReels.where((r) => r.id != reel.id).toList());
+                      setState(() {
+                        _rawReels = _rawReels.where((r) => r.id != reel.id).toList();
+                        _orderedReels = _orderedReels.where((r) => r.id != reel.id).toList();
+                      });
                     },
                   ),
                 );
@@ -340,6 +449,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
                                     setState(() {
                                       _followingTab = true;
                                       _activeIndex = 0;
+                                      _syncUpcomingWithMood(forceFullReset: true);
                                     });
                                     if (_pageController.hasClients) _pageController.jumpToPage(0);
                                   },
@@ -352,6 +462,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
                                     setState(() {
                                       _followingTab = false;
                                       _activeIndex = 0;
+                                      _syncUpcomingWithMood(forceFullReset: true);
                                     });
                                     if (_pageController.hasClients) _pageController.jumpToPage(0);
                                   },
@@ -470,6 +581,7 @@ class _ReelPlayerCard extends StatefulWidget {
   final ValueChanged<String>? onRequireAccount;
   final VoidCallback onNotInterested;
   final VoidCallback onDeleted;
+  final ValueChanged<double>? onMoodSignal;
 
   const _ReelPlayerCard({
     super.key,
@@ -488,6 +600,7 @@ class _ReelPlayerCard extends StatefulWidget {
     this.onRequireAccount,
     required this.onNotInterested,
     required this.onDeleted,
+    this.onMoodSignal,
   });
 
   @override
@@ -772,6 +885,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     Future.delayed(const Duration(milliseconds: 170), () {
       if (mounted) setState(() => _likePop = false);
     });
+    if (!wasLiked) {
+      widget.onMoodSignal?.call(1.2);
+    }
     unawaited(
       ReelsService.instance
           .toggleLike(
@@ -796,6 +912,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     Future.delayed(const Duration(milliseconds: 170), () {
       if (mounted) setState(() => _savePop = false);
     });
+    if (!wasSaved) {
+      widget.onMoodSignal?.call(1.5);
+    }
     unawaited(
       ReelsService.instance
           .toggleSave(
@@ -954,6 +1073,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         ..._repostActors.where((a) => a.uid != widget.currentUser.uid),
       ];
     });
+    widget.onMoodSignal?.call(1.5);
     unawaited(
       ReelsService.instance
           .toggleRepost(
@@ -989,6 +1109,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         email: '',
         avatar: widget.reel.authorAvatar,
         isVerified: widget.reel.authorVerified,
+        isCeo: widget.reel.authorCeo,
+        isCreator: widget.reel.authorCreator,
       ),
     );
   }
@@ -1108,13 +1230,16 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       builder: (context, constraints) {
         final viewW = constraints.maxWidth;
         final viewH = constraints.maxHeight;
-        final glassNavTop = mediaPad.bottom + 62.0;
+        final sysBottom = MediaQuery.of(context).viewPadding.bottom;
+        // Scaffold(extendBody: true) already includes the Floating Glass Nav height inside mediaPad.bottom,
+        // so we use math.max(mediaPad.bottom, sysBottom + 62) to avoid double-adding 62px and keep overlays snugly above the Glass pill.
+        final glassNavClearance = math.max(mediaPad.bottom, sysBottom + 62.0);
         final bottomClearance = widget.hasFloatingGlassNav
-            ? glassNavTop + 4.0
-            : (widget.showExternalCommentBar ? mediaPad.bottom + 60.0 : 12.0);
+            ? glassNavClearance + 8.0
+            : (widget.showExternalCommentBar ? sysBottom + 62.0 : 12.0);
         final timelineBottom = widget.hasFloatingGlassNav
-            ? glassNavTop
-            : (widget.showExternalCommentBar ? mediaPad.bottom + 56.0 : 0.0);
+            ? glassNavClearance
+            : (widget.showExternalCommentBar ? sysBottom + 56.0 : 0.0);
         final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
         final captionTokens = splitCaptionTokens(widget.reel.text);
         final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
@@ -1131,7 +1256,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Interactive video background surface (separate from overlay controls so buttons never conflict with taps)
+                  // Interactive video background surface (pure black backdrop behind smaller/contained videos)
                   Listener(
                     behavior: HitTestBehavior.opaque,
                     onPointerDown: _onVideoPointerDown,
@@ -1156,39 +1281,46 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           widget.onHoldBoostChanged(false);
                         }
                       },
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (isPhotoReel && widget.reel.media.isNotEmpty)
-                            PageView.builder(
-                              itemCount: widget.reel.media.length,
-                              itemBuilder: (_, idx) => EnnvoMediaImage(
-                                source: widget.reel.media[idx],
-                                fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
-                                memCacheWidth: 900,
-                                errorWidget: (_) => const ColoredBox(color: Colors.black),
-                              ),
-                            )
-                          else ...[
-                            if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
-                              EnnvoMediaImage(
-                                source: widget.reel.thumbnailUrl!,
-                                fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
-                                memCacheWidth: 720,
-                                errorWidget: (_) => const ColoredBox(color: Colors.black),
-                              ),
-                            if (ctrl != null && _initialized)
+                      child: ColoredBox(
+                        color: Colors.black,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (isPhotoReel && widget.reel.media.isNotEmpty)
+                              PageView.builder(
+                                itemCount: widget.reel.media.length,
+                                itemBuilder: (_, idx) => EnnvoMediaImage(
+                                  source: widget.reel.media[idx],
+                                  fit: BoxFit.contain,
+                                  memCacheWidth: 1080,
+                                  errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                ),
+                              )
+                            else if (ctrl != null && _initialized) ...[
+                              const ColoredBox(color: Colors.black),
                               FittedBox(
                                 fit: _commentsOpen
                                     ? BoxFit.contain
-                                    : (widget.reel.aspectRatioFit == 'contain' ? BoxFit.contain : BoxFit.cover),
+                                    : (widget.reel.aspectRatioFit == 'cover'
+                                        ? BoxFit.cover
+                                        : (widget.reel.aspectRatioFit == 'contain' ||
+                                                ctrl.value.aspectRatio > 0.72
+                                            ? BoxFit.contain
+                                            : BoxFit.cover)),
                                 child: SizedBox(
                                   width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
                                   height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
                                   child: VideoPlayer(ctrl),
                                 ),
-                              )
-                            else
+                              ),
+                            ] else ...[
+                              if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
+                                EnnvoMediaImage(
+                                  source: widget.reel.thumbnailUrl!,
+                                  fit: BoxFit.contain,
+                                  memCacheWidth: 720,
+                                  errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                ),
                               const Center(
                                 child: SizedBox(
                                   width: 30,
@@ -1196,8 +1328,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
                                 ),
                               ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1396,7 +1529,18 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(height: 11),
+                                    const SizedBox(height: 10),
+                                  ] else if ((widget.reel.repostNote ?? '').trim().isNotEmpty) ...[
+                                    _RepostNoteBubble(
+                                      actor: ReelInteractionActor(
+                                        uid: widget.reel.authorId,
+                                        name: widget.reel.authorName,
+                                        avatar: widget.reel.authorAvatar,
+                                        type: 'repost',
+                                        note: widget.reel.repostNote!.trim(),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
                                   ],
                                   Row(
                                     children: [
@@ -1430,10 +1574,12 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                   ),
                                                 ),
                                               ),
-                                              if (widget.reel.authorVerified) ...[
-                                                const SizedBox(width: 5),
-                                                const EnnvoVerifiedBadge(size: 15),
-                                              ],
+                                              EnnvoUserBadges(
+                                                isVerified: widget.reel.authorVerified,
+                                                isCeo: widget.reel.authorCeo,
+                                                isCreator: widget.reel.authorCreator,
+                                                size: 15,
+                                              ),
                                             ],
                                           ),
                                         ),
@@ -1620,38 +1766,44 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                               Positioned(
                                 left: 12,
                                 right: 12,
-                                bottom: mediaPad.bottom + 8,
+                                bottom: sysBottom + 8,
                                 child: GestureDetector(
                                   onTap: () => _openComments(autoFocus: true),
                                   behavior: HitTestBehavior.opaque,
                                   child: Container(
-                                    height: 42,
+                                    height: 44,
                                     padding: const EdgeInsets.symmetric(horizontal: 10),
                                     decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.62),
-                                      borderRadius: BorderRadius.circular(22),
-                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                      color: Colors.black.withValues(alpha: 0.68),
+                                      borderRadius: BorderRadius.circular(24),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
                                     ),
                                     child: Row(
                                       children: [
                                         EnnvoAvatar(
                                           imageUrl: widget.currentUser.avatar,
                                           fallbackName: widget.currentUser.name,
-                                          radius: 13,
+                                          radius: 13.5,
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
                                             'Add a comment...',
                                             style: TextStyle(
-                                              color: Colors.white.withValues(alpha: 0.72),
+                                              color: Colors.white.withValues(alpha: 0.78),
                                               fontSize: 13.5,
                                             ),
                                           ),
                                         ),
                                         Icon(
-                                          Icons.emoji_emotions_outlined,
+                                          Icons.sticky_note_2_outlined,
                                           color: Colors.white.withValues(alpha: 0.72),
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Icon(
+                                          Icons.emoji_emotions_outlined,
+                                          color: Colors.white.withValues(alpha: 0.78),
                                           size: 19,
                                         ),
                                       ],
@@ -1896,33 +2048,45 @@ class _RepostNoteBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(maxWidth: 182),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      constraints: const BoxConstraints(maxWidth: 215),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.56),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: EnnvoColors.skyAccent.withValues(alpha: 0.45)),
+        color: Colors.black.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: EnnvoColors.skyAccent.withValues(alpha: 0.35), width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            actor.name.split(' ').first,
-            style: const TextStyle(
-              color: EnnvoColors.skyAccent,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const EnnvoRepostIcon(size: 11, color: EnnvoColors.skyAccent, active: true),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  '${actor.name.split(' ').first} reposted',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: EnnvoColors.skyAccent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: 2),
           Text(
             actor.note,
-            maxLines: 2,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 12,
-              height: 1.25,
+              fontSize: 12.2,
+              height: 1.28,
             ),
           ),
         ],

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/story_item.dart';
+import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/feed_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -31,25 +34,29 @@ class StoryViewerScreen extends StatefulWidget {
 }
 
 class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTickerProviderStateMixin {
+  late List<StoryItem> _stories;
   late int _index;
   late AnimationController _progressCtrl;
   final TextEditingController _replyCtrl = TextEditingController();
   final FocusNode _replyFocus = FocusNode();
   final Set<String> _likedStoryIds = {};
+  VideoPlayerController? _videoCtrl;
+  bool _videoReady = false;
   bool _sending = false;
+  bool _deleting = false;
   bool _showHeartBurst = false;
 
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, widget.stories.length - 1);
+    _stories = List<StoryItem>.from(widget.stories);
+    _index = widget.initialIndex.clamp(0, _stories.length - 1);
     _progressCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 6))
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
           _nextStory();
         }
       });
-    _progressCtrl.forward();
     _replyFocus.addListener(() {
       if (_replyFocus.hasFocus) {
         _progressCtrl.stop();
@@ -57,20 +64,67 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
         _progressCtrl.forward();
       }
     });
+    _syncCurrentStoryMedia();
   }
 
   @override
   void dispose() {
+    _videoCtrl?.dispose();
+    EnnvoAudioPlaybackService.instance.stop();
     _progressCtrl.dispose();
     _replyCtrl.dispose();
     _replyFocus.dispose();
     super.dispose();
   }
 
-  void _nextStory() {
-    if (_index < widget.stories.length - 1) {
-      setState(() => _index += 1);
+  Future<void> _syncCurrentStoryMedia() async {
+    if (!mounted || _stories.isEmpty) return;
+    final story = _stories[_index];
+
+    final oldVideo = _videoCtrl;
+    _videoCtrl = null;
+    if (mounted) setState(() => _videoReady = false);
+    await oldVideo?.dispose();
+
+    await EnnvoAudioPlaybackService.instance.stop();
+
+    if (story.isVideo && story.mediaUrl.isNotEmpty) {
+      _progressCtrl.duration = const Duration(seconds: 12);
+      final ctrl = VideoPlayerController.networkUrl(Uri.parse(story.mediaUrl));
+      _videoCtrl = ctrl;
+      try {
+        await ctrl.initialize();
+        final dur = ctrl.value.duration;
+        if (dur.inSeconds >= 2 && dur.inSeconds <= 60) {
+          _progressCtrl.duration = dur;
+        }
+        await ctrl.setLooping(true);
+        await ctrl.play();
+        if (mounted) setState(() => _videoReady = true);
+      } catch (_) {}
+    } else {
+      _progressCtrl.duration = const Duration(seconds: 6);
+    }
+
+    if (story.songUrl != null && story.songUrl!.trim().isNotEmpty) {
+      unawaited(
+        EnnvoAudioPlaybackService.instance.playUrl(
+          story.songUrl!,
+          loop: true,
+          toggleIfSame: false,
+        ),
+      );
+    }
+
+    if (mounted) {
       _progressCtrl.forward(from: 0);
+    }
+  }
+
+  void _nextStory() {
+    if (_index < _stories.length - 1) {
+      setState(() => _index += 1);
+      _syncCurrentStoryMedia();
     } else {
       Navigator.of(context).pop();
     }
@@ -79,9 +133,60 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   void _prevStory() {
     if (_index > 0) {
       setState(() => _index -= 1);
-      _progressCtrl.forward(from: 0);
+      _syncCurrentStoryMedia();
     } else {
       _progressCtrl.forward(from: 0);
+    }
+  }
+
+  Future<void> _confirmDeleteStory(StoryItem story) async {
+    if (_deleting) return;
+    _progressCtrl.stop();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Story?'),
+        content: const Text('This story will be permanently removed for everyone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: EnnvoColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) {
+      if (mounted) _progressCtrl.forward();
+      return;
+    }
+
+    setState(() => _deleting = true);
+    try {
+      await FeedService.instance.deleteStory(storyId: story.id, user: widget.currentUser);
+      if (!mounted) return;
+      _stories.removeAt(_index);
+      if (_stories.isEmpty) {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      if (_index >= _stories.length) {
+        _index = _stories.length - 1;
+      }
+      setState(() => _deleting = false);
+      await _syncCurrentStoryMedia();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _deleting = false);
+        _progressCtrl.forward();
+      }
     }
   }
 
@@ -97,7 +202,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   Future<void> _sendReply(String text, {bool silentToast = false}) async {
     final clean = text.trim();
     if (clean.isEmpty || _sending) return;
-    final story = widget.stories[_index];
+    final story = _stories[_index];
     if (story.authorId == widget.currentUser.uid) {
       if (!silentToast && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -169,7 +274,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   }
 
   void _toggleLikeStory() {
-    final story = widget.stories[_index];
+    final story = _stories[_index];
     final wasLiked = _likedStoryIds.contains(story.id);
     setState(() {
       if (wasLiked) {
@@ -241,10 +346,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
   @override
   Widget build(BuildContext context) {
-    final story = widget.stories[_index];
+    if (_stories.isEmpty) {
+      return const Scaffold(backgroundColor: Colors.black, body: SizedBox.shrink());
+    }
+    final story = _stories[_index];
     final topPad = MediaQuery.of(context).padding.top;
     final isOwnStory = story.authorId == widget.currentUser.uid;
     final isLiked = _likedStoryIds.contains(story.id);
+    final hasSong = story.songUrl != null && story.songUrl!.trim().isNotEmpty;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: true),
@@ -256,10 +365,16 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
               child: Padding(
                 padding: EdgeInsets.fromLTRB(6, topPad + 6, 6, 8),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(28),
+                  borderRadius: BorderRadius.circular(30),
                   child: GestureDetector(
-                    onLongPressStart: (_) => _progressCtrl.stop(),
-                    onLongPressEnd: (_) => _progressCtrl.forward(),
+                    onLongPressStart: (_) {
+                      _progressCtrl.stop();
+                      _videoCtrl?.pause();
+                    },
+                    onLongPressEnd: (_) {
+                      _progressCtrl.forward();
+                      _videoCtrl?.play();
+                    },
                     onDoubleTap: _toggleLikeStory,
                     onVerticalDragEnd: (details) {
                       if ((details.primaryVelocity ?? 0) > 350) {
@@ -281,12 +396,28 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (story.mediaUrl.isNotEmpty)
-                          EnnvoMediaImage(
-                            source: story.mediaUrl,
-                            fit: BoxFit.cover,
-                            memCacheWidth: 900,
-                            errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
+                        const ColoredBox(color: Colors.black),
+                        if (story.isVideo && story.mediaUrl.isNotEmpty)
+                          Center(
+                            child: _videoReady && _videoCtrl != null
+                                ? AspectRatio(
+                                    aspectRatio: _videoCtrl!.value.aspectRatio > 0
+                                        ? _videoCtrl!.value.aspectRatio
+                                        : 9 / 16,
+                                    child: VideoPlayer(_videoCtrl!),
+                                  )
+                                : const CircularProgressIndicator(color: EnnvoColors.skyAccent),
+                          )
+                        else if (story.mediaUrl.isNotEmpty)
+                          Center(
+                            child: EnnvoMediaImage(
+                              source: story.mediaUrl,
+                              fit: BoxFit.contain,
+                              width: double.infinity,
+                              height: double.infinity,
+                              memCacheWidth: 1440,
+                              errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
+                            ),
                           )
                         else
                           Container(
@@ -304,14 +435,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 24,
+                                fontSize: 25,
                                 fontWeight: FontWeight.w500,
                                 height: 1.35,
                               ),
                             ),
                           ),
 
-                        // Soft top & bottom gradient scrim inside rounded card
+                        // Soft top & bottom scrim inside rounded card
                         IgnorePointer(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -340,7 +471,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                 decoration: BoxDecoration(
                                   color: Colors.black.withValues(alpha: 0.52),
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(18),
                                 ),
                                 child: Text(
                                   story.text,
@@ -361,7 +492,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                             ),
                           ),
 
-                        // Top inside card: Progress bars + Author info + Music Note + Close X
+                        // Top inside card: Progress bars + Author info + Delete (own) + Audio Mute + Close X
                         Positioned(
                           top: 12,
                           left: 12,
@@ -373,7 +504,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                 child: AnimatedBuilder(
                                   animation: _progressCtrl,
                                   builder: (_, __) => Row(
-                                    children: List.generate(widget.stories.length, (i) {
+                                    children: List.generate(_stories.length, (i) {
                                       final val = i < _index ? 1.0 : (i == _index ? _progressCtrl.value : 0.0);
                                       return Expanded(
                                         child: Container(
@@ -428,10 +559,12 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                                 ),
                                               ),
                                             ),
-                                            if (story.authorVerified) ...[
-                                              const SizedBox(width: 4),
-                                              const EnnvoVerifiedBadge(size: 14),
-                                            ],
+                                            EnnvoUserBadges(
+                                              isVerified: story.authorVerified,
+                                              isCeo: story.authorCeo,
+                                              isCreator: story.authorCreator,
+                                              size: 14,
+                                            ),
                                           ],
                                         ),
                                         Row(
@@ -463,12 +596,33 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                       ],
                                     ),
                                   ),
+                                  if (hasSong)
+                                    ValueListenableBuilder<bool>(
+                                      valueListenable: EnnvoAudioPlaybackService.instance.isMuted,
+                                      builder: (_, muted, __) => IconButton(
+                                        onPressed: EnnvoAudioPlaybackService.instance.toggleMute,
+                                        tooltip: muted ? 'Unmute Song' : 'Mute Song',
+                                        visualDensity: VisualDensity.compact,
+                                        icon: Icon(
+                                          muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                          color: Colors.white,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ),
                                   IconButton(
                                     onPressed: () => _openStoryAudioSheet(story),
                                     tooltip: 'Story Audio',
                                     visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.music_note_rounded, color: Colors.white, size: 22),
+                                    icon: const Icon(Icons.music_note_rounded, color: Colors.white, size: 21),
                                   ),
+                                  if (isOwnStory)
+                                    IconButton(
+                                      onPressed: () => _confirmDeleteStory(story),
+                                      tooltip: 'Delete Story',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const EnnvoDeleteIcon(size: 20, color: Color(0xFFFCA5A5)),
+                                    ),
                                   IconButton(
                                     onPressed: () => Navigator.of(context).pop(),
                                     tooltip: 'Close',

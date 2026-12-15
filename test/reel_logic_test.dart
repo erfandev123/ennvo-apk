@@ -6,6 +6,7 @@ import 'package:ennvo_app/models/story_item.dart';
 import 'package:ennvo_app/utils/discovery_logic.dart';
 import 'package:ennvo_app/utils/ennvo_formatters.dart';
 import 'package:ennvo_app/services/drafts_and_songs_service.dart';
+import 'package:ennvo_app/services/sticker_service.dart';
 
 void main() {
   test('formatCompactCount formats thousands and millions cleanly', () {
@@ -463,5 +464,108 @@ void main() {
     final updatedUser = user.copyWith(privacyMode: 'public', statusNote: 'Online');
     expect(updatedUser.privacyMode, 'public');
     expect(updatedUser.statusNote, 'Online');
+  });
+
+  test('rankReelsFeed prioritizes user mood categories and suppresses Not Interested creators/categories', () {
+    const musicReel = ReelPost(
+      id: 'm1',
+      authorId: 'a_music',
+      authorName: 'Zara',
+      authorAvatar: '',
+      text: 'Acoustic guitar night #music',
+      media: ['https://example.com/m1.mp4'],
+      category: 'Music',
+      likesCount: 50,
+    );
+    const comedyReel = ReelPost(
+      id: 'c1',
+      authorId: 'a_comedy',
+      authorName: 'Hasan',
+      authorAvatar: '',
+      text: 'Street prank #comedy',
+      media: ['https://example.com/c1.mp4'],
+      category: 'Comedy',
+      likesCount: 250,
+    );
+    const techReel = ReelPost(
+      id: 't1',
+      authorId: 'a_tech',
+      authorName: 'Rafi',
+      authorAvatar: '',
+      text: 'Flutter UI deep dive #tech',
+      media: ['https://example.com/t1.mp4'],
+      category: 'Tech',
+      likesCount: 90,
+    );
+
+    final moodRanked = rankReelsFeed(
+      const [comedyReel, techReel, musicReel],
+      seenIds: const {},
+      notInterestedIds: const {},
+      moodWeights: const {'music': 4.5, 'comedy': -1.0},
+      suppressedAuthors: const {'a_comedy'},
+    );
+    expect(moodRanked.first.id, 'm1');
+    expect(moodRanked.last.id, 'c1');
+
+    final updatedMood = applyMoodSignalUpdate(
+      const {'music': 5.5},
+      reel: musicReel,
+      delta: 1.5,
+    );
+    expect(updatedMood['music'], 6.0);
+    expect(updatedMood['author:a_music'], greaterThan(1.0));
+  });
+
+  test('formatActivityBody produces accurate Web Ennvo wording across all notification types', () {
+    expect(formatActivityBody(type: 'like', targetType: 'reel'), 'liked your reel');
+    expect(formatActivityBody(type: 'like', targetType: 'video'), 'liked your video');
+    expect(formatActivityBody(type: 'comment_reply'), 'replied to your comment');
+    expect(formatActivityBody(type: 'comment_mention'), 'mentioned you in a comment');
+    expect(formatActivityBody(type: 'reel_mention'), 'mentioned you in a reel');
+    expect(formatActivityBody(type: 'repost_like'), 'liked your repost');
+    expect(formatActivityBody(type: 'repost_reply'), 'replied to your repost');
+    expect(formatActivityBody(type: 'comment_like'), 'liked your comment');
+    expect(formatActivityBody(type: 'story_like'), 'liked your story');
+    expect(formatActivityBody(type: 'story_reply'), 'replied to your story');
+    expect(formatActivityBody(type: 'save', targetType: 'reel'), 'saved your reel');
+    expect(formatActivityBody(type: 'follow'), 'started following you');
+  });
+
+  test('matchStickersForInput suggests relevant live stickers by keyword & title', () {
+    final catalog = EnnvoStickerService.builtInStickers;
+    final fireMatches = matchStickersForInput('that is fire', catalog);
+    expect(fireMatches.any((s) => s.id == 'stk-fire'), true);
+
+    final hiMatches = matchStickersForInput('hello', catalog);
+    expect(hiMatches.any((s) => s.id == 'stk-hi'), true);
+
+    expect(matchStickersForInput('', catalog), isEmpty);
+  });
+
+  test('EnnvoUser parses CEO, Creator, Verified badges, highlights, and blocked users', () {
+    final ceo = EnnvoUser.fromMap({
+      'uid': 'u-ceo',
+      'name': 'Erfan',
+      'username': 'erfan',
+      'role': 'ceo',
+      'highlights': ['https://cdn.example.com/h1.jpg'],
+      'blockedUserIds': ['bad-u1'],
+    });
+    expect(ceo.isCeo, true);
+    expect(ceo.isVerified, true);
+    expect(ceo.highlights, ['https://cdn.example.com/h1.jpg']);
+    expect(ceo.blockedUserIds, ['bad-u1']);
+
+    final creator = EnnvoUser.fromMap({
+      'uid': 'u-cr',
+      'name': 'Maya',
+      'username': 'maya',
+      'role': 'creator',
+      'isVerified': true,
+    });
+    expect(creator.isCreator, true);
+    expect(creator.isVerified, true);
+    expect(creator.isCeo, false);
   });
 }

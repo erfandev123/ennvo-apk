@@ -1,13 +1,22 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
+import '../../services/audio_playback_service.dart';
+import '../../services/media_upload_service.dart';
 import '../../services/reels_service.dart';
+import '../../services/sticker_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 
 class ReelCommentsSheet extends StatefulWidget {
   final ReelPost reel;
@@ -45,11 +54,13 @@ class _CommentThread {
 }
 
 class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindingObserver {
-  static const List<String> _stickers = [
-    '💙', '🔥', '🚀', '✨', '😂', '👏', '🤩', '💯',
-    '🎧', '🎬', '🫶', '⚡', '🌟', '🥳', '😎', '💥',
+  static const List<String> _bigEmojis = [
+    '💙', '🔥', '😂', '😍', '🤩', '🙌', '👏', '🥳',
+    '🚀', '✨', '💯', '🫶', '😭', '🤯', '😎', '💥',
   ];
 
+  final ImagePicker _picker = ImagePicker();
+  final AudioRecorder _audioRecorder = AudioRecorder();
   final TextEditingController _commentCtrl = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   final ScrollController _scrollCtrl = ScrollController();
@@ -60,15 +71,24 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
   final Set<String> _likedIds = {};
   final Set<String> _expandedReplyParents = {};
 
+  List<EnnvoStickerItem> _stickers = EnnvoStickerService.builtInStickers;
+  final List<EnnvoStickerItem> _gifs = EnnvoStickerService.builtInGifs;
+
   int _visibleParentCount = 15;
   int _totalParentCount = 0;
-  double _lastKeyboardInset = 0;
+  bool _wasKeyboardVisible = false;
 
   String? _replyParentId;
   String? _replyToName;
   String? _editingCommentId;
   bool _isComposerFocused = false;
-  bool _showStickers = false;
+  bool _showRichDrawer = false;
+  int _richTab = 0; // 0 = Stickers, 1 = GIFs, 2 = Big Emoji
+
+  bool _uploadingMedia = false;
+  bool _isRecordingVoice = false;
+  int _recordSec = 0;
+  Timer? _recordTimer;
 
   @override
   void initState() {
@@ -76,10 +96,18 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(_handleFocusChange);
     _scrollCtrl.addListener(_handleScroll);
+    _loadStickers();
     if (widget.autoFocusComposer) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusNode.requestFocus();
       });
+    }
+  }
+
+  Future<void> _loadStickers() async {
+    final all = await EnnvoStickerService.instance.fetchAllStickers();
+    if (mounted && all.isNotEmpty) {
+      setState(() => _stickers = all.where((s) => s.type != 'gif').toList());
     }
   }
 
@@ -88,10 +116,10 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     if (!mounted) return;
     final view = WidgetsBinding.instance.platformDispatcher.views.first;
     final inset = view.viewInsets.bottom / view.devicePixelRatio;
-    if (_lastKeyboardInset > 40 && inset < 20 && _focusNode.hasFocus && !_showStickers) {
+    if (_wasKeyboardVisible && inset < 20 && _focusNode.hasFocus && !_showRichDrawer) {
       _focusNode.unfocus();
     }
-    _lastKeyboardInset = inset;
+    _wasKeyboardVisible = inset > 50;
   }
 
   void _handleScroll() {
@@ -111,6 +139,8 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _recordTimer?.cancel();
+    _audioRecorder.dispose();
     _scrollCtrl.removeListener(_handleScroll);
     _scrollCtrl.dispose();
     _focusNode.removeListener(_handleFocusChange);
@@ -133,18 +163,25 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     return true;
   }
 
-  Future<void> _submitComment() async {
+  Future<void> _submitComment({
+    String mediaType = 'text',
+    String? mediaUrl,
+    String? stickerType,
+    int? audioDurationSec,
+    String? bigEmoji,
+    String? overrideText,
+  }) async {
     if (!_ensureSignedIn('post comments')) return;
-    final text = _commentCtrl.text.trim();
-    if (text.isEmpty) return;
+    final text = (overrideText ?? _commentCtrl.text).trim();
+    if (text.isEmpty && mediaUrl == null && bigEmoji == null) return;
 
-    if (_editingCommentId != null) {
+    if (_editingCommentId != null && mediaType == 'text') {
       final editId = _editingCommentId!;
       setState(() {
         _editedTextOverrides[editId] = text;
         _editingCommentId = null;
         _commentCtrl.clear();
-        _showStickers = false;
+        _showRichDrawer = false;
       });
       _focusNode.unfocus();
       await ReelsService.instance.editComment(
@@ -160,7 +197,15 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
       authorId: widget.currentUser.uid,
       authorName: widget.currentUser.name,
       authorAvatar: widget.currentUser.avatar,
+      authorVerified: widget.currentUser.isVerified,
+      authorCeo: widget.currentUser.isCeo,
+      authorCreator: widget.currentUser.isCreator,
       text: text,
+      mediaType: mediaType,
+      mediaUrl: mediaUrl,
+      stickerType: stickerType,
+      audioDurationSec: audioDurationSec,
+      bigEmoji: bigEmoji,
       parentId: _replyParentId,
       replyToName: _replyToName,
       createdAt: DateTime.now(),
@@ -173,12 +218,12 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     setState(() {
       _optimisticComments.insert(0, pending);
       if (pId != null) _expandedReplyParents.add(pId);
-      _commentCtrl.clear();
+      if (mediaType == 'text') _commentCtrl.clear();
       _replyParentId = null;
       _replyToName = null;
-      _showStickers = false;
+      _showRichDrawer = false;
     });
-    _focusNode.unfocus();
+    if (mediaType == 'text') _focusNode.unfocus();
 
     widget.onCommentAdded();
 
@@ -187,60 +232,125 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
         postId: widget.reel.id,
         user: widget.currentUser,
         text: text,
+        mediaType: mediaType,
+        mediaUrl: mediaUrl,
+        stickerType: stickerType,
+        audioDurationSec: audioDurationSec,
+        bigEmoji: bigEmoji,
         parentId: pId,
         replyToName: rName,
       );
     } catch (_) {}
   }
 
-  Future<void> _sendQuickSticker(String sticker) async {
-    if (!_ensureSignedIn('send stickers')) return;
-    _commentCtrl.text = sticker;
-    await _submitComment();
-  }
-
-  void _openPhotoUrlDialog() {
-    if (!_ensureSignedIn('attach photos in comments')) return;
-    final photoCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Attach Photo'),
-        content: TextField(
-          controller: photoCtrl,
-          decoration: const InputDecoration(
-            hintText: 'Paste image URL (https://...)',
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final url = photoCtrl.text.trim();
-              Navigator.of(ctx).pop();
-              if (url.isNotEmpty) {
-                _commentCtrl.text = '${_commentCtrl.text.trim()} $url'.trim();
-                _commentCtrl.selection = TextSelection.fromPosition(
-                  TextPosition(offset: _commentCtrl.text.length),
-                );
-              }
-            },
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _recordVoiceQuick() {
-    if (!_ensureSignedIn('send voice comments')) return;
-    setState(() {
-      _commentCtrl.text = '🎙️ Voice note (0:04)';
-      _commentCtrl.selection = TextSelection.fromPosition(
-        TextPosition(offset: _commentCtrl.text.length),
+  Future<void> _pickAndUploadCommentPhoto() async {
+    if (!_ensureSignedIn('attach photos in comments') || _uploadingMedia) return;
+    try {
+      final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
+      if (picked == null || !mounted) return;
+      setState(() => _uploadingMedia = true);
+      final bytes = await picked.readAsBytes();
+      final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
+        bytes: bytes,
+        filename: picked.name.isNotEmpty ? picked.name : 'comment_photo.jpg',
+        pathPrefix: 'comments',
       );
+      if (mounted) setState(() => _uploadingMedia = false);
+      await _submitComment(
+        mediaType: 'image',
+        mediaUrl: url,
+        overrideText: _commentCtrl.text.trim(),
+      );
+      if (mounted) _commentCtrl.clear();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _uploadingMedia = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Photo upload failed: ${e.toString().replaceFirst('Exception: ', '')}')),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleVoiceRecording() async {
+    if (!_ensureSignedIn('send voice comments')) return;
+    if (_isRecordingVoice) {
+      await _stopAndSendVoice();
+      return;
+    }
+
+    try {
+      final allowed = await _audioRecorder.hasPermission();
+      if (!allowed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Microphone permission is required for voice notes')),
+          );
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final outPath = '${dir.path}/ennvo_cvoice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _audioRecorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: outPath);
+      if (!mounted) return;
+      setState(() {
+        _isRecordingVoice = true;
+        _recordSec = 0;
+      });
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _recordSec += 1);
+        if (_recordSec >= 60) {
+          _stopAndSendVoice();
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _isRecordingVoice = false);
+    }
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    _recordTimer?.cancel();
+    try {
+      final path = await _audioRecorder.stop();
+      if (path != null) {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _isRecordingVoice = false);
+  }
+
+  Future<void> _stopAndSendVoice() async {
+    _recordTimer?.cancel();
+    final dur = _recordSec < 1 ? 1 : _recordSec;
+    setState(() {
+      _isRecordingVoice = false;
+      _uploadingMedia = true;
     });
-    _focusNode.requestFocus();
+    try {
+      final path = await _audioRecorder.stop();
+      if (path == null || path.isEmpty) {
+        if (mounted) setState(() => _uploadingMedia = false);
+        return;
+      }
+      final url = await EnnvoMediaUploadService.instance.uploadFilePath(
+        filePath: path,
+        filename: 'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
+        pathPrefix: 'comments/voice',
+        mimeTypeHint: 'audio/mp4',
+      );
+      if (mounted) setState(() => _uploadingMedia = false);
+      await _submitComment(
+        mediaType: 'audio',
+        mediaUrl: url,
+        audioDurationSec: dur,
+        overrideText: '🎙️ Voice note (0:${dur.toString().padLeft(2, '0')})',
+      );
+    } catch (_) {
+      if (mounted) setState(() => _uploadingMedia = false);
+    }
   }
 
   void _startReply(ReelComment target) {
@@ -299,7 +409,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                           Text(c.authorName, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg)),
                           const SizedBox(height: 2),
                           Text(
-                            commentText,
+                            commentText.isNotEmpty ? commentText : c.mediaType.toUpperCase(),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 12.5, color: muted),
@@ -320,21 +430,22 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                   _startReply(c);
                 },
               ),
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                leading: Icon(Icons.copy_rounded, color: fg.withValues(alpha: 0.8), size: 20),
-                title: const Text('Copy Text'),
-                onTap: () async {
-                  await Clipboard.setData(ClipboardData(text: commentText));
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Comment copied'), behavior: SnackBarBehavior.floating),
-                    );
-                  }
-                },
-              ),
-              if (isOwn)
+              if (commentText.isNotEmpty)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: Icon(Icons.copy_rounded, color: fg.withValues(alpha: 0.8), size: 20),
+                  title: const Text('Copy Text'),
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: commentText));
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Comment copied'), behavior: SnackBarBehavior.floating),
+                      );
+                    }
+                  },
+                ),
+              if (isOwn && c.mediaType == 'text')
                 ListTile(
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   leading: const Icon(Icons.edit_outlined, color: EnnvoColors.primaryBlue),
@@ -416,14 +527,14 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
     final bottomInset = widget.embedded ? 0.0 : keyboardInset;
-    final isExpandedComposer = _isComposerFocused || keyboardInset > 40 || _showStickers;
+    final isExpandedToolbar = _isComposerFocused || keyboardInset > 40 || _showRichDrawer;
 
-    final body = Container(
-      height: widget.embedded ? double.infinity : MediaQuery.of(context).size.height * 0.72,
+    return Container(
+      height: widget.embedded ? double.infinity : MediaQuery.of(context).size.height * 0.76,
       padding: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
         children: [
@@ -458,9 +569,9 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
               stream: ReelsService.instance.subscribeComments(widget.reel.id),
               builder: (context, snapshot) {
                 final remote = snapshot.data ?? const <ReelComment>[];
-                final remoteTexts = remote.map((c) => '${c.authorId}:${c.text}').toSet();
+                final remoteKeys = remote.map((c) => '${c.authorId}:${c.mediaType}:${c.text}:${c.mediaUrl ?? c.bigEmoji ?? ''}').toSet();
                 final stillPending = _optimisticComments
-                    .where((o) => !remoteTexts.contains('${o.authorId}:${o.text}'))
+                    .where((o) => !remoteKeys.contains('${o.authorId}:${o.mediaType}:${o.text}:${o.mediaUrl ?? o.bigEmoji ?? ''}'))
                     .toList();
                 final threads = _buildThreads([...stillPending, ...remote]);
                 _totalParentCount = threads.length;
@@ -481,7 +592,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                         const SizedBox(height: 10),
                         Text('No comments yet', style: TextStyle(fontSize: 15, color: fg)),
                         const SizedBox(height: 4),
-                        Text('Tap below to share the first thought', style: TextStyle(fontSize: 13, color: muted)),
+                        Text('Share a comment, sticker, photo, or voice note', style: TextStyle(fontSize: 13, color: muted)),
                       ],
                     ),
                   );
@@ -517,9 +628,9 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildCommentTile(p, fg: fg, muted: muted, isReply: false),
+                        _buildCommentTile(p, fg: fg, muted: muted, isDark: isDark, isReply: false),
                         for (final r in replySlice.visible)
-                          _buildCommentTile(r, fg: fg, muted: muted, isReply: true),
+                          _buildCommentTile(r, fg: fg, muted: muted, isDark: isDark, isReply: true),
                         if (thread.replies.isNotEmpty && (replySlice.hiddenCount > 0 || expanded))
                           Padding(
                             padding: const EdgeInsets.only(left: 44, bottom: 14),
@@ -540,20 +651,12 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                                   Container(width: 22, height: 1.2, color: muted.withValues(alpha: 0.4)),
                                   const SizedBox(width: 8),
                                   Text(
-                                    expanded
-                                        ? 'Hide replies'
-                                        : 'See reply (${replySlice.hiddenCount})',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: muted,
-                                    ),
+                                    expanded ? 'Hide replies' : 'See reply (${replySlice.hiddenCount})',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: muted),
                                   ),
                                   const SizedBox(width: 4),
                                   Icon(
-                                    expanded
-                                        ? Icons.keyboard_arrow_up_rounded
-                                        : Icons.keyboard_arrow_down_rounded,
+                                    expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
                                     size: 16,
                                     color: muted,
                                   ),
@@ -569,27 +672,104 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
             ),
           ),
 
-          if (_showStickers)
+          if (_showRichDrawer)
             Container(
-              height: 112,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              height: 196,
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF131926) : const Color(0xFFF8FAFC),
                 border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
               ),
-              child: GridView.builder(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 8,
-                  mainAxisSpacing: 6,
-                  crossAxisSpacing: 6,
-                ),
-                itemCount: _stickers.length,
-                itemBuilder: (_, i) => GestureDetector(
-                  onTap: () => _sendQuickSticker(_stickers[i]),
-                  child: Center(
-                    child: Text(_stickers[i], style: const TextStyle(fontSize: 24)),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                    child: Row(
+                      children: [
+                        for (final tab in [(0, 'Stickers'), (1, 'GIFs'), (2, 'Big Emoji')])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: GestureDetector(
+                              onTap: () => setState(() => _richTab = tab.$1),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: _richTab == tab.$1
+                                      ? EnnvoColors.primaryBlue
+                                      : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  tab.$2,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _richTab == tab.$1 ? Colors.white : fg,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
+                  Expanded(
+                    child: _richTab == 2
+                        ? GridView.builder(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 6,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                            ),
+                            itemCount: _bigEmojis.length,
+                            itemBuilder: (_, i) => GestureDetector(
+                              onTap: () => _submitComment(
+                                mediaType: 'big_emoji',
+                                bigEmoji: _bigEmojis[i],
+                                overrideText: _bigEmojis[i],
+                              ),
+                              child: Center(
+                                child: Text(_bigEmojis[i], style: const TextStyle(fontSize: 30)),
+                              ),
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 4,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              childAspectRatio: 1.0,
+                            ),
+                            itemCount: _richTab == 1 ? _gifs.length : _stickers.length,
+                            itemBuilder: (_, i) {
+                              final item = _richTab == 1 ? _gifs[i] : _stickers[i];
+                              return GestureDetector(
+                                onTap: () => _submitComment(
+                                  mediaType: _richTab == 1 ? 'gif' : 'sticker',
+                                  mediaUrl: item.url,
+                                  stickerType: item.type,
+                                  overrideText: item.title,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: EnnvoMediaImage(
+                                    source: item.url,
+                                    fit: BoxFit.contain,
+                                    errorWidget: (_) => Center(
+                                      child: Text(item.fallbackEmoji ?? '✨', style: const TextStyle(fontSize: 28)),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
             ),
 
@@ -617,6 +797,10 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
               ),
             ),
 
+          if (_uploadingMedia)
+            const LinearProgressIndicator(minHeight: 2.5, color: EnnvoColors.primaryBlue),
+
+          // Invariant Single-Column Composer: guarantees TextField NEVER unmounts when focused!
           SafeArea(
             top: false,
             child: Container(
@@ -624,177 +808,330 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
               ),
-              child: Row(
-                crossAxisAlignment: isExpandedComposer ? CrossAxisAlignment.end : CrossAxisAlignment.center,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(bottom: isExpandedComposer ? 4 : 0),
-                    child: EnnvoAvatar(
-                      imageUrl: widget.currentUser.avatar,
-                      fallbackName: widget.currentUser.name,
-                      radius: 19,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Container(
+              child: _isRecordingVoice
+                  ? Container(
+                      height: 48,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF3F6FB),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0),
-                        ),
+                        color: EnnvoColors.danger.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(24),
                       ),
-                      padding: isExpandedComposer
-                          ? const EdgeInsets.fromLTRB(14, 6, 10, 6)
-                          : const EdgeInsets.fromLTRB(14, 2, 10, 2),
-                      child: isExpandedComposer
-                          ? Column(
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            onTap: _cancelVoiceRecording,
+                            child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                          ),
+                          const SizedBox(width: 10),
+                          const Icon(Icons.graphic_eq_rounded, color: EnnvoColors.danger, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Recording 0:${_recordSec.toString().padLeft(2, '0')}',
+                            style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          GestureDetector(
+                            onTap: _stopAndSendVoice,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: EnnvoColors.primaryBlue,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const EnnvoSendIcon(size: 16, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: EnnvoAvatar(
+                            imageUrl: widget.currentUser.avatar,
+                            fallbackName: widget.currentUser.name,
+                            radius: 19,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF3F6FB),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            padding: const EdgeInsets.fromLTRB(14, 4, 10, 6),
+                            child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                TextField(
-                                  controller: _commentCtrl,
-                                  focusNode: _focusNode,
-                                  keyboardType: TextInputType.text,
-                                  minLines: 1,
-                                  maxLines: 3,
-                                  style: TextStyle(fontSize: 14, color: fg, height: 1.35),
-                                  textInputAction: TextInputAction.send,
-                                  onSubmitted: (_) => _submitComment(),
-                                  decoration: InputDecoration(
-                                    hintText: 'Add a comment...',
-                                    hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
                                 Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    GestureDetector(
-                                      onTap: _openPhotoUrlDialog,
-                                      behavior: HitTestBehavior.opaque,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                        child: Icon(Icons.photo_outlined, size: 20, color: muted),
-                                      ),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () => setState(() => _showStickers = !_showStickers),
-                                      behavior: HitTestBehavior.opaque,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                        child: Icon(
-                                          Icons.emoji_emotions_outlined,
-                                          size: 20,
-                                          color: _showStickers ? EnnvoColors.primaryBlue : muted,
+                                    Expanded(
+                                      child: TextField(
+                                        key: const ValueKey('comment_composer_field'),
+                                        controller: _commentCtrl,
+                                        focusNode: _focusNode,
+                                        keyboardType: TextInputType.multiline,
+                                        textCapitalization: TextCapitalization.sentences,
+                                        minLines: 1,
+                                        maxLines: 4,
+                                        style: TextStyle(fontSize: 14, color: fg, height: 1.35),
+                                        textInputAction: TextInputAction.send,
+                                        onSubmitted: (_) => _submitComment(),
+                                        decoration: InputDecoration(
+                                          hintText: 'Add a comment...',
+                                          hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
                                         ),
                                       ),
                                     ),
-                                    const Spacer(),
-                                    ValueListenableBuilder<TextEditingValue>(
-                                      valueListenable: _commentCtrl,
-                                      builder: (_, val, __) {
-                                        final hasText = val.text.trim().isNotEmpty;
-                                        return GestureDetector(
-                                          onTap: hasText ? _submitComment : _recordVoiceQuick,
-                                          behavior: HitTestBehavior.opaque,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                                            decoration: BoxDecoration(
-                                              color: hasText ? EnnvoColors.primaryBlue : Colors.transparent,
-                                              borderRadius: BorderRadius.circular(999),
-                                            ),
-                                            child: hasText
-                                                ? const EnnvoSendIcon(size: 17, color: Colors.white)
-                                                : EnnvoMicIcon(size: 19, color: muted),
+                                    if (!isExpandedToolbar) ...[
+                                      GestureDetector(
+                                        onTap: _pickAndUploadCommentPhoto,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                                          child: Icon(Icons.photo_outlined, size: 20, color: muted),
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        onTap: () => setState(() => _showRichDrawer = !_showRichDrawer),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                                          child: Icon(
+                                            Icons.emoji_emotions_outlined,
+                                            size: 20,
+                                            color: _showRichDrawer ? EnnvoColors.primaryBlue : muted,
                                           ),
-                                        );
-                                      },
-                                    ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      ValueListenableBuilder<TextEditingValue>(
+                                        valueListenable: _commentCtrl,
+                                        builder: (_, val, __) {
+                                          final hasText = val.text.trim().isNotEmpty;
+                                          return GestureDetector(
+                                            onTap: hasText ? _submitComment : _toggleVoiceRecording,
+                                            child: hasText
+                                                ? const EnnvoSendIcon(size: 19, color: EnnvoColors.primaryBlue)
+                                                : EnnvoMicIcon(size: 19, color: muted),
+                                          );
+                                        },
+                                      ),
+                                    ],
                                   ],
                                 ),
-                              ],
-                            )
-                          : Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _commentCtrl,
-                                    focusNode: _focusNode,
-                                    keyboardType: TextInputType.text,
-                                    minLines: 1,
-                                    maxLines: 3,
-                                    style: TextStyle(fontSize: 14, color: fg, height: 1.35),
-                                    textInputAction: TextInputAction.send,
-                                    onSubmitted: (_) => _submitComment(),
-                                    decoration: InputDecoration(
-                                      hintText: 'Add a comment...',
-                                      hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                                      border: InputBorder.none,
-                                      isDense: true,
-                                      contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                                    ),
+                                if (isExpandedToolbar) ...[
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      GestureDetector(
+                                        onTap: _pickAndUploadCommentPhoto,
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                          child: Icon(Icons.photo_outlined, size: 20, color: muted),
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        onTap: () => setState(() => _showRichDrawer = !_showRichDrawer),
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                          child: Icon(
+                                            Icons.emoji_emotions_outlined,
+                                            size: 20,
+                                            color: _showRichDrawer ? EnnvoColors.primaryBlue : muted,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      GestureDetector(
+                                        onTap: () {
+                                          setState(() {
+                                            _showRichDrawer = true;
+                                            _richTab = 1;
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(color: muted.withValues(alpha: 0.45)),
+                                          ),
+                                          child: Text(
+                                            'GIF',
+                                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: muted),
+                                          ),
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      ValueListenableBuilder<TextEditingValue>(
+                                        valueListenable: _commentCtrl,
+                                        builder: (_, val, __) {
+                                          final hasText = val.text.trim().isNotEmpty;
+                                          return GestureDetector(
+                                            onTap: hasText ? _submitComment : _toggleVoiceRecording,
+                                            behavior: HitTestBehavior.opaque,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: hasText ? EnnvoColors.primaryBlue : Colors.transparent,
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: hasText
+                                                  ? const EnnvoSendIcon(size: 17, color: Colors.white)
+                                                  : EnnvoMicIcon(size: 19, color: muted),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                GestureDetector(
-                                  onTap: _openPhotoUrlDialog,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                                    child: Icon(Icons.photo_outlined, size: 19, color: muted),
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: () => setState(() => _showStickers = !_showStickers),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                                    child: Icon(
-                                      Icons.emoji_emotions_outlined,
-                                      size: 19,
-                                      color: _showStickers ? EnnvoColors.primaryBlue : muted,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                ValueListenableBuilder<TextEditingValue>(
-                                  valueListenable: _commentCtrl,
-                                  builder: (_, val, __) {
-                                    final hasText = val.text.trim().isNotEmpty;
-                                    return GestureDetector(
-                                      onTap: hasText ? _submitComment : _recordVoiceQuick,
-                                      child: hasText
-                                          ? const EnnvoSendIcon(size: 19, color: EnnvoColors.primaryBlue)
-                                          : EnnvoMicIcon(size: 19, color: muted),
-                                    );
-                                  },
-                                ),
+                                ],
                               ],
                             ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
       ),
     );
+  }
 
-    return body;
+  Widget _buildCommentMediaContent(ReelComment c, Color fg, Color muted, bool isDark) {
+    final audio = EnnvoAudioPlaybackService.instance;
+
+    if (c.mediaType == 'big_emoji' && c.bigEmoji != null && c.bigEmoji!.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(c.bigEmoji!, style: const TextStyle(fontSize: 38)),
+      );
+    }
+
+    if ((c.mediaType == 'sticker' || c.mediaType == 'gif') &&
+        c.mediaUrl != null &&
+        c.mediaUrl!.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: EnnvoMediaImage(
+            source: c.mediaUrl!,
+            width: 108,
+            height: 108,
+            fit: BoxFit.contain,
+          ),
+        ),
+      );
+    }
+
+    if (c.mediaType == 'image' && c.mediaUrl != null && c.mediaUrl!.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 190, maxWidth: 220),
+                child: EnnvoMediaImage(source: c.mediaUrl!, fit: BoxFit.contain),
+              ),
+            ),
+            if (c.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(c.text, style: TextStyle(fontSize: 13.5, color: fg.withValues(alpha: 0.92))),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (c.mediaType == 'audio' && c.mediaUrl != null && c.mediaUrl!.isNotEmpty) {
+      final sec = c.audioDurationSec ?? 4;
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ValueListenableBuilder<String?>(
+          valueListenable: audio.activeUrl,
+          builder: (_, activeUrl, __) {
+            return ValueListenableBuilder<bool>(
+              valueListenable: audio.isPlaying,
+              builder: (_, isPlaying, __) {
+                final playing = activeUrl == c.mediaUrl && isPlaying;
+                return GestureDetector(
+                  onTap: () => audio.playUrl(c.mediaUrl!),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF1F5FA),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: const BoxDecoration(
+                            color: EnnvoColors.primaryBlue,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                            color: Colors.white,
+                            size: 17,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(Icons.graphic_eq_rounded, size: 18, color: EnnvoColors.primaryBlue),
+                        const SizedBox(width: 6),
+                        Text(
+                          '0:${sec.toString().padLeft(2, '0')}',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      );
+    }
+
+    final displayText = _editedTextOverrides[c.id] ?? c.text;
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Text(
+        displayText,
+        style: TextStyle(fontSize: 14, color: fg.withValues(alpha: 0.92), height: 1.35),
+      ),
+    );
   }
 
   Widget _buildCommentTile(
     ReelComment c, {
     required Color fg,
     required Color muted,
+    required bool isDark,
     required bool isReply,
   }) {
     final isCreator = c.authorId == widget.reel.authorId;
     final isLiked = _likedIds.contains(c.id);
     final displayLikes = c.likesCount + (isLiked ? 1 : 0);
-    final displayText = _editedTextOverrides[c.id] ?? c.text;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -816,6 +1153,9 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                       username: sanitizeUsername(c.authorName),
                       email: '',
                       avatar: c.authorAvatar,
+                      isVerified: c.authorVerified,
+                      isCeo: c.authorCeo,
+                      isCreator: c.authorCreator,
                     ),
                   );
                 }
@@ -838,12 +1178,14 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                           c.authorName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: fg,
-                          ),
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: fg),
                         ),
+                      ),
+                      EnnvoUserBadges(
+                        isVerified: c.authorVerified,
+                        isCeo: c.authorCeo,
+                        isCreator: c.authorCreator,
+                        size: 13,
                       ),
                       if (isCreator) ...[
                         const SizedBox(width: 6),
@@ -878,11 +1220,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
                         style: const TextStyle(fontSize: 11.5, color: EnnvoColors.primaryBlue),
                       ),
                     ),
-                  const SizedBox(height: 3),
-                  Text(
-                    displayText,
-                    style: TextStyle(fontSize: 14, color: fg.withValues(alpha: 0.92), height: 1.35),
-                  ),
+                  _buildCommentMediaContent(c, fg, muted, isDark),
                   const SizedBox(height: 4),
                   GestureDetector(
                     onTap: () => _startReply(c),

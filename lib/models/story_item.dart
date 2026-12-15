@@ -6,6 +6,8 @@ class StoryItem {
   final String authorName;
   final String authorAvatar;
   final bool authorVerified;
+  final bool authorCeo;
+  final bool authorCreator;
   final String mediaUrl;
   final String mediaType;
   final String text;
@@ -22,6 +24,8 @@ class StoryItem {
     required this.authorName,
     required this.authorAvatar,
     this.authorVerified = false,
+    this.authorCeo = false,
+    this.authorCreator = false,
     this.mediaUrl = '',
     this.mediaType = 'text',
     this.text = '',
@@ -33,6 +37,12 @@ class StoryItem {
     this.expiresAt,
   });
 
+  bool get isVideo =>
+      mediaType.toLowerCase() == 'video' ||
+      mediaUrl.toLowerCase().contains('.mp4') ||
+      mediaUrl.toLowerCase().contains('.mov') ||
+      mediaUrl.toLowerCase().contains('.webm');
+
   static DateTime? _parseTs(dynamic raw) {
     if (raw is Timestamp) return raw.toDate();
     if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
@@ -43,6 +53,14 @@ class StoryItem {
   factory StoryItem.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
     final name = (map['authorName'] ?? 'Creator').toString();
     final avatar = (map['authorAvatar'] ?? '').toString();
+    final url = (map['mediaUrl'] ?? '').toString();
+    final inferredType = url.isEmpty
+        ? 'text'
+        : (url.toLowerCase().contains('.mp4') ||
+                url.toLowerCase().contains('.mov') ||
+                url.toLowerCase().contains('.webm'))
+            ? 'video'
+            : 'image';
     return StoryItem(
       id: (map['id'] ?? fallbackId ?? '').toString(),
       authorId: (map['authorId'] ?? '').toString(),
@@ -51,8 +69,10 @@ class StoryItem {
           ? avatar
           : 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(name)}',
       authorVerified: map['authorVerified'] == true || map['isVerified'] == true,
-      mediaUrl: (map['mediaUrl'] ?? '').toString(),
-      mediaType: (map['mediaType'] ?? (map['mediaUrl'] != null && map['mediaUrl'].toString().isNotEmpty ? 'image' : 'text')).toString(),
+      authorCeo: map['authorCeo'] == true,
+      authorCreator: map['authorCreator'] == true,
+      mediaUrl: url,
+      mediaType: (map['mediaType'] ?? inferredType).toString(),
       text: (map['text'] ?? '').toString(),
       bgColor: (map['bgColor'] ?? '#2563EB').toString(),
       songTitle: map['songTitle']?.toString(),
