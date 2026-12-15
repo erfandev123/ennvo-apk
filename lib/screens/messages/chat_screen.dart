@@ -293,11 +293,12 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => _showAttachMenu = false);
     if (_uploadingMedia) return;
     try {
-      final res = await FilePicker.pickFiles(withData: false);
-      if (res == null || res.files.isEmpty || !mounted) return;
-      final file = res.files.first;
+      final file = await FilePicker.pickFile();
+      if (file == null || !mounted) return;
       final path = file.path;
       if (path == null || path.isEmpty) return;
+      final fileSize = file.lengthSync() ?? await file.length();
+      if (!mounted) return;
       setState(() => _uploadingMedia = true);
       final url = await EnnvoMediaUploadService.instance.uploadFilePath(
         filePath: path,
@@ -310,7 +311,7 @@ class _ChatScreenState extends State<ChatScreen> {
         overrideContent: file.name,
         mediaUrl: url,
         fileName: file.name,
-        fileSizeBytes: file.size,
+        fileSizeBytes: fileSize,
       );
     } catch (_) {
       if (mounted) setState(() => _uploadingMedia = false);
