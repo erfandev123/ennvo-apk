@@ -1,12 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_image_crop_editor.dart';
+import '../../widgets/ennvo_media_image.dart';
 
 class SettingsScreen extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -56,80 +59,218 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openEditProfileDialog() async {
+    final picker = ImagePicker();
     final nameCtrl = TextEditingController(text: widget.currentUser.name);
     final bioCtrl = TextEditingController(text: widget.currentUser.bio);
     final locCtrl = TextEditingController(text: widget.currentUser.location);
-    final avatarCtrl = TextEditingController(text: widget.currentUser.avatar);
+    var avatarData = widget.currentUser.avatar;
+    var bannerData = widget.currentUser.banner;
+    var saving = false;
 
     final updated = await showModalBottomSheet<EnnvoUser>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkSurface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Edit Profile', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 14),
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Full Name',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> pickAndCrop({required bool isBanner}) async {
+            final file = await picker.pickImage(
+              source: ImageSource.gallery,
+              maxWidth: isBanner ? 1200 : 800,
+              maxHeight: isBanner ? 720 : 800,
+              imageQuality: 82,
+            );
+            if (file == null || !ctx.mounted) return;
+            final bytes = await file.readAsBytes();
+            if (bytes.isEmpty || !ctx.mounted) return;
+            final cropped = await openEnnvoImageCropEditor(
+              ctx,
+              imageBytes: bytes,
+              isCircle: !isBanner,
+              aspectRatio: isBanner ? 16 / 9 : 1.0,
+              title: isBanner ? 'Crop Cover Banner' : 'Crop Profile Photo',
+            );
+            if (cropped != null && ctx.mounted) {
+              setSheetState(() {
+                if (isBanner) {
+                  bannerData = cropped;
+                } else {
+                  avatarData = cropped;
+                }
+              });
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Edit Profile', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 14),
+                  // Live Banner + Circular Avatar Preview & Crop triggers
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      GestureDetector(
+                        onTap: () => pickAndCrop(isBanner: true),
+                        child: Container(
+                          height: 100,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            gradient: const LinearGradient(
+                              colors: [EnnvoColors.royalBlue, EnnvoColors.deepRoyalBlue, EnnvoColors.skyAccent],
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (bannerData.isNotEmpty)
+                                EnnvoMediaImage(source: bannerData, fit: BoxFit.cover),
+                              Positioned(
+                                right: 10,
+                                bottom: 10,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.58),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.crop_rounded, color: Colors.white, size: 13),
+                                      SizedBox(width: 4),
+                                      Text('Edit Banner', style: TextStyle(color: Colors.white, fontSize: 11)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 14,
+                        bottom: -26,
+                        child: GestureDetector(
+                          onTap: () => pickAndCrop(isBanner: false),
+                          child: Stack(
+                            children: [
+                              EnnvoAvatar(
+                                imageUrl: avatarData,
+                                fallbackName: nameCtrl.text,
+                                radius: 32,
+                                ringColor: Colors.white,
+                                ringWidth: 3,
+                              ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: EnnvoColors.primaryBlue,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white, width: 2),
+                                  ),
+                                  child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 12),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 36),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => pickAndCrop(isBanner: false),
+                          style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                          icon: const Icon(Icons.account_circle_outlined, size: 17),
+                          label: const Text('Crop Photo', style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => pickAndCrop(isBanner: true),
+                          style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                          icon: const Icon(Icons.wallpaper_rounded, size: 17),
+                          label: const Text('Crop Banner', style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Full Name',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: bioCtrl,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Bio',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: locCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'City / Location',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ElevatedButton(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setSheetState(() => saving = true);
+                            final next = await UserService.instance.updateProfile(
+                              currentUser: widget.currentUser,
+                              name: nameCtrl.text,
+                              bio: bioCtrl.text,
+                              location: locCtrl.text,
+                              avatar: avatarData,
+                              banner: bannerData,
+                            );
+                            if (ctx.mounted) Navigator.of(ctx).pop(next);
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: EnnvoColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: saving
+                        ? const SizedBox(
+                            width: 17,
+                            height: 17,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text('Save Changes'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: bioCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Bio',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: locCtrl,
-                decoration: InputDecoration(
-                  labelText: 'City / Location',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: avatarCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Avatar Photo URL',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              const SizedBox(height: 18),
-              ElevatedButton(
-                onPressed: () async {
-                  final next = await UserService.instance.updateProfile(
-                    currentUser: widget.currentUser,
-                    name: nameCtrl.text,
-                    bio: bioCtrl.text,
-                    location: locCtrl.text,
-                    avatar: avatarCtrl.text,
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop(next);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: EnnvoColors.primaryBlue,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('Save Changes'),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
 

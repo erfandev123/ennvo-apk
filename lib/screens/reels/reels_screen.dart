@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,8 @@ class ReelsScreen extends StatefulWidget {
   final ValueChanged<EnnvoUser>? onOpenProfile;
   final VoidCallback? onOpenSettings;
   final ValueChanged<String>? onRequireAccount;
+  final ValueChanged<bool>? onCommentsSheetChanged;
+  final ValueChanged<VoidCallback?>? onRegisterCloseComments;
   final List<ReelPost>? initialReels;
   final int initialIndex;
   final bool showBackButton;
@@ -38,6 +41,8 @@ class ReelsScreen extends StatefulWidget {
     this.onOpenProfile,
     this.onOpenSettings,
     this.onRequireAccount,
+    this.onCommentsSheetChanged,
+    this.onRegisterCloseComments,
     this.initialReels,
     this.initialIndex = 0,
     this.showBackButton = false,
@@ -63,6 +68,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
   bool _anyCommentsOpen = false;
   bool _anyHoldBoost = false;
   Timer? _seenTimer;
+  VoidCallback? _activeCloseComments;
 
   @override
   void initState() {
@@ -154,7 +160,10 @@ class _ReelsScreenState extends State<ReelsScreen> {
       _activeIndex = index;
       _anyCommentsOpen = false;
       _anyHoldBoost = false;
+      _activeCloseComments = null;
     });
+    widget.onCommentsSheetChanged?.call(false);
+    widget.onRegisterCloseComments?.call(null);
     _precacheAdjacentThumbnails(index, reels);
     _seenTimer?.cancel();
     if (index >= 0 && index < reels.length) {
@@ -244,10 +253,18 @@ class _ReelsScreenState extends State<ReelsScreen> {
                     isActive: isActive,
                     isMuted: _isMuted,
                     hasFloatingGlassNav: widget.hasFloatingGlassNav,
+                    showExternalCommentBar: widget.showBackButton || widget.initialReels != null,
                     onToggleMute: () => setState(() => _isMuted = !_isMuted),
                     onCommentsVisibilityChanged: (open) {
                       if (mounted && _anyCommentsOpen != open) {
                         setState(() => _anyCommentsOpen = open);
+                      }
+                      widget.onCommentsSheetChanged?.call(open);
+                    },
+                    onRegisterCloseComments: (cb) {
+                      if (index == _activeIndex) {
+                        _activeCloseComments = cb;
+                        widget.onRegisterCloseComments?.call(() => _activeCloseComments?.call());
                       }
                     },
                     onHoldBoostChanged: (holding) {
@@ -440,8 +457,10 @@ class _ReelPlayerCard extends StatefulWidget {
   final bool isActive;
   final bool isMuted;
   final bool hasFloatingGlassNav;
+  final bool showExternalCommentBar;
   final VoidCallback onToggleMute;
   final ValueChanged<bool> onCommentsVisibilityChanged;
+  final ValueChanged<VoidCallback?>? onRegisterCloseComments;
   final ValueChanged<bool> onHoldBoostChanged;
   final ValueChanged<EnnvoUser>? onOpenProfile;
   final VoidCallback? onOpenSettings;
@@ -456,8 +475,10 @@ class _ReelPlayerCard extends StatefulWidget {
     required this.isActive,
     required this.isMuted,
     required this.hasFloatingGlassNav,
+    this.showExternalCommentBar = false,
     required this.onToggleMute,
     required this.onCommentsVisibilityChanged,
+    this.onRegisterCloseComments,
     required this.onHoldBoostChanged,
     this.onOpenProfile,
     this.onOpenSettings,
@@ -487,6 +508,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   bool _isSpeedBoost = false;
   bool _isScrubbing = false;
   bool _commentsOpen = false;
+  bool _autoFocusComments = false;
   double _scrubRatio = 0.0;
 
   late bool _liked;
@@ -537,13 +559,20 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     _initVideo();
     _loadUserInteractions();
     _loadSocialBubbles();
+    if (widget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onRegisterCloseComments?.call(_closeComments);
+      });
+    }
   }
 
   Future<void> _initVideo() async {
-    final url = widget.reel.videoUrl;
-    if (url.isEmpty) return;
+    final url = widget.reel.videoUrl.trim();
+    if (url.isEmpty || url.startsWith('data:image')) return;
 
-    final ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
+    final ctrl = (url.startsWith('http://') || url.startsWith('https://'))
+        ? VideoPlayerController.networkUrl(Uri.parse(url))
+        : VideoPlayerController.file(File(url.replaceFirst('file://', '')));
     _controller = ctrl;
     try {
       await ctrl.initialize();
@@ -585,6 +614,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   @override
   void didUpdateWidget(covariant _ReelPlayerCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onRegisterCloseComments?.call(_closeComments);
+      });
+    }
     final ctrl = _controller;
     if (ctrl != null && _initialized) {
       if (oldWidget.isMuted != widget.isMuted) {
@@ -802,13 +836,20 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     );
   }
 
-  void _openComments() {
-    setState(() => _commentsOpen = true);
+  void _openComments({bool autoFocus = false}) {
+    setState(() {
+      _autoFocusComments = autoFocus;
+      _commentsOpen = true;
+    });
     widget.onCommentsVisibilityChanged(true);
+    widget.onRegisterCloseComments?.call(_closeComments);
   }
 
   void _closeComments() {
-    setState(() => _commentsOpen = false);
+    setState(() {
+      _commentsOpen = false;
+      _autoFocusComments = false;
+    });
     widget.onCommentsVisibilityChanged(false);
   }
 
@@ -1002,11 +1043,17 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       builder: (context, constraints) {
         final viewW = constraints.maxWidth;
         final viewH = constraints.maxHeight;
-        final glassNavTop = mediaPad.bottom + 70.0;
-        final bottomClearance = widget.hasFloatingGlassNav ? glassNavTop + 6.0 : 14.0;
-        final timelineBottom = widget.hasFloatingGlassNav ? glassNavTop - 2.0 : 0.0;
+        final glassNavTop = mediaPad.bottom + 62.0;
+        final bottomClearance = widget.hasFloatingGlassNav
+            ? glassNavTop + 4.0
+            : (widget.showExternalCommentBar ? mediaPad.bottom + 60.0 : 12.0);
+        final timelineBottom = widget.hasFloatingGlassNav
+            ? glassNavTop
+            : (widget.showExternalCommentBar ? mediaPad.bottom + 56.0 : 0.0);
         final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
         final captionTokens = splitCaptionTokens(widget.reel.text);
+        final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
+            (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty);
 
         return Column(
           children: [
@@ -1047,32 +1094,44 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
-                            EnnvoMediaImage(
-                              source: widget.reel.thumbnailUrl!,
-                              fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
-                              memCacheWidth: 720,
-                              errorWidget: (_) => const ColoredBox(color: Colors.black),
-                            ),
-                          if (ctrl != null && _initialized)
-                            FittedBox(
-                              fit: _commentsOpen
-                                  ? BoxFit.contain
-                                  : (widget.reel.aspectRatioFit == 'contain' ? BoxFit.contain : BoxFit.cover),
-                              child: SizedBox(
-                                width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                child: VideoPlayer(ctrl),
+                          if (isPhotoReel && widget.reel.media.isNotEmpty)
+                            PageView.builder(
+                              itemCount: widget.reel.media.length,
+                              itemBuilder: (_, idx) => EnnvoMediaImage(
+                                source: widget.reel.media[idx],
+                                fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
+                                memCacheWidth: 900,
+                                errorWidget: (_) => const ColoredBox(color: Colors.black),
                               ),
                             )
-                          else
-                            const Center(
-                              child: SizedBox(
-                                width: 30,
-                                height: 30,
-                                child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
+                          else ...[
+                            if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
+                              EnnvoMediaImage(
+                                source: widget.reel.thumbnailUrl!,
+                                fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
+                                memCacheWidth: 720,
+                                errorWidget: (_) => const ColoredBox(color: Colors.black),
                               ),
-                            ),
+                            if (ctrl != null && _initialized)
+                              FittedBox(
+                                fit: _commentsOpen
+                                    ? BoxFit.contain
+                                    : (widget.reel.aspectRatioFit == 'contain' ? BoxFit.contain : BoxFit.cover),
+                                child: SizedBox(
+                                  width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                  height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                  child: VideoPlayer(ctrl),
+                                ),
+                              )
+                            else
+                              const Center(
+                                child: SizedBox(
+                                  width: 30,
+                                  height: 30,
+                                  child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
+                                ),
+                              ),
+                          ],
                         ],
                       ),
                     ),
@@ -1162,7 +1221,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _openComments,
-                                    icon: const EnnvoIonChatIcon(size: 33, color: Colors.white),
+                                    icon: const EnnvoIonChatIcon(size: 37, color: Colors.white),
                                     label: formatCompactCount(_commentsCount),
                                   ),
                                   const SizedBox(height: 15),
@@ -1468,6 +1527,49 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   ),
                                 ),
                               ),
+                            if (widget.showExternalCommentBar)
+                              Positioned(
+                                left: 12,
+                                right: 12,
+                                bottom: mediaPad.bottom + 8,
+                                child: GestureDetector(
+                                  onTap: () => _openComments(autoFocus: true),
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Container(
+                                    height: 42,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.62),
+                                      borderRadius: BorderRadius.circular(22),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        EnnvoAvatar(
+                                          imageUrl: widget.currentUser.avatar,
+                                          fallbackName: widget.currentUser.name,
+                                          radius: 13,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            'Add a comment...',
+                                            style: TextStyle(
+                                              color: Colors.white.withValues(alpha: 0.72),
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.emoji_emotions_outlined,
+                                          color: Colors.white.withValues(alpha: 0.72),
+                                          size: 19,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1476,27 +1578,21 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               ),
             ),
 
-            // Embedded Split Comments Sheet underneath the shrunken Reel video (always sits ABOVE Glass Nav bar when keyboard is closed)
+            // Embedded Split Comments Sheet underneath the shrunken Reel video (bottom nav is automatically hidden by AppShell)
             if (_commentsOpen)
               Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: (widget.hasFloatingGlassNav && MediaQuery.of(context).viewInsets.bottom < 40)
-                        ? glassNavTop + 4.0
-                        : 0.0,
-                  ),
-                  child: ReelCommentsSheet(
-                    reel: widget.reel.copyWith(commentsCount: _commentsCount),
-                    currentUser: widget.currentUser,
-                    embedded: true,
-                    onClose: _closeComments,
-                    onCommentAdded: () => setState(() => _commentsCount += 1),
-                    onCommentDeleted: () {
-                      setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
-                    },
-                    onOpenProfile: widget.onOpenProfile,
-                    onRequireAccount: widget.onRequireAccount,
-                  ),
+                child: ReelCommentsSheet(
+                  reel: widget.reel.copyWith(commentsCount: _commentsCount),
+                  currentUser: widget.currentUser,
+                  embedded: true,
+                  autoFocusComposer: _autoFocusComments,
+                  onClose: _closeComments,
+                  onCommentAdded: () => setState(() => _commentsCount += 1),
+                  onCommentDeleted: () {
+                    setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
+                  },
+                  onOpenProfile: widget.onOpenProfile,
+                  onRequireAccount: widget.onRequireAccount,
                 ),
               ),
           ],

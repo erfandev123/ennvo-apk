@@ -25,6 +25,11 @@ class ReelPost {
   final String aspectRatioFit;
   final String? bgColor;
   final bool isPromoted;
+  final String? location;
+  final List<String> mentions;
+  final String? feeling;
+  final bool allowComments;
+  final bool hideLikeCount;
   final DateTime? createdAt;
 
   const ReelPost({
@@ -52,6 +57,11 @@ class ReelPost {
     this.aspectRatioFit = 'cover',
     this.bgColor,
     this.isPromoted = false,
+    this.location,
+    this.mentions = const [],
+    this.feeling,
+    this.allowComments = true,
+    this.hideLikeCount = false,
     this.createdAt,
   });
 
@@ -71,6 +81,10 @@ class ReelPost {
     final rawMedia = map['media'];
     final List<String> mediaList = rawMedia is List
         ? rawMedia.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : const [];
+    final rawMentions = map['mentions'];
+    final List<String> mentionsList = rawMentions is List
+        ? rawMentions.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
         : const [];
     final aName = (map['authorName'] ?? 'Creator').toString();
     final safeAvatar = (map['authorAvatar'] ?? '').toString().isNotEmpty
@@ -103,6 +117,11 @@ class ReelPost {
       aspectRatioFit: (map['aspectRatioFit'] ?? 'cover').toString(),
       bgColor: map['bgColor']?.toString(),
       isPromoted: map['isPromoted'] == true || map['promoted'] == true,
+      location: map['location']?.toString(),
+      mentions: mentionsList,
+      feeling: map['feeling']?.toString(),
+      allowComments: map['allowComments'] != false,
+      hideLikeCount: map['hideLikeCount'] == true,
       createdAt: _parseTimestamp(map['createdAt']),
     );
   }
@@ -137,6 +156,11 @@ class ReelPost {
       'aspectRatioFit': aspectRatioFit,
       if (bgColor != null) 'bgColor': bgColor,
       'isPromoted': isPromoted,
+      if (location != null) 'location': location,
+      if (mentions.isNotEmpty) 'mentions': mentions,
+      if (feeling != null) 'feeling': feeling,
+      'allowComments': allowComments,
+      'hideLikeCount': hideLikeCount,
       'createdAt': createdAt?.millisecondsSinceEpoch,
     };
   }
@@ -174,6 +198,11 @@ class ReelPost {
       aspectRatioFit: aspectRatioFit,
       bgColor: bgColor ?? this.bgColor,
       isPromoted: isPromoted,
+      location: location,
+      mentions: mentions,
+      feeling: feeling,
+      allowComments: allowComments,
+      hideLikeCount: hideLikeCount,
       createdAt: createdAt,
     );
   }

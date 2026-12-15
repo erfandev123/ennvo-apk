@@ -167,15 +167,22 @@ class FeedService {
     required String text,
     required String type,
     List<String> mediaUrls = const [],
+    String? thumbnailUrl,
     String category = 'Trending',
     String privacy = 'public',
     String? songTitle,
+    String? songArtist,
     String? bgColor,
+    String? location,
+    List<String> mentions = const [],
+    String? feeling,
+    bool allowComments = true,
+    bool hideLikeCount = false,
   }) async {
     if (user.isDemo) return;
     final cleanText = text.trim();
     if (cleanText.isEmpty && mediaUrls.isEmpty) {
-      throw Exception('Write something or add a media photo first');
+      throw Exception('Write something or add a photo/video first');
     }
 
     await _db.collection('posts').add({
@@ -186,12 +193,18 @@ class FeedService {
       'authorVerified': user.isVerified,
       'text': cleanText,
       'media': mediaUrls,
+      if (thumbnailUrl != null && thumbnailUrl.isNotEmpty) 'thumbnailUrl': thumbnailUrl,
       'type': type,
       'category': category,
       'privacy': privacy,
       if (bgColor != null && bgColor.isNotEmpty) 'bgColor': bgColor,
       'songTitle': songTitle ?? 'Original audio - ${user.name}',
-      'songArtist': user.name,
+      'songArtist': songArtist ?? user.name,
+      if (location != null && location.trim().isNotEmpty) 'location': location.trim(),
+      if (mentions.isNotEmpty) 'mentions': mentions,
+      if (feeling != null && feeling.trim().isNotEmpty) 'feeling': feeling.trim(),
+      'allowComments': allowComments,
+      'hideLikeCount': hideLikeCount,
       'likesCount': 0,
       'commentsCount': 0,
       'repostsCount': 0,
@@ -210,11 +223,14 @@ class FeedService {
     required String text,
     String mediaUrl = '',
     String bgColor = '#0A84FF',
+    String? songTitle,
+    String? location,
+    List<String> mentions = const [],
   }) async {
     if (user.isDemo) return;
     final cleanText = text.trim();
     if (cleanText.isEmpty && mediaUrl.trim().isEmpty) {
-      throw Exception('Write a story message or add an image URL');
+      throw Exception('Add a photo, video, or caption for your story');
     }
     final expires = DateTime.now().add(const Duration(hours: 24));
     await _db.collection('stories').add({
@@ -226,6 +242,9 @@ class FeedService {
       'mediaType': mediaUrl.trim().isNotEmpty ? 'image' : 'text',
       'text': cleanText,
       'bgColor': bgColor,
+      if (songTitle != null && songTitle.trim().isNotEmpty) 'songTitle': songTitle.trim(),
+      if (location != null && location.trim().isNotEmpty) 'location': location.trim(),
+      if (mentions.isNotEmpty) 'mentions': mentions,
       'createdAt': FieldValue.serverTimestamp(),
       'expiresAt': Timestamp.fromDate(expires),
     });

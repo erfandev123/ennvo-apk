@@ -1,7 +1,7 @@
 name: ennvo_app
 description: "Ennvo - High-speed Android social app for Reels, Stories, Feed & Chat."
 publish_to: "none"
-version: 2.0.0+1
+version: 2.1.0+2
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -22,6 +22,7 @@ dependencies:
   flutter_svg: ^2.0.17
   image_picker: ^1.1.2
   http: ^1.2.2
+  camera: ^0.11.0+2
 
 dev_dependencies:
   flutter_test:

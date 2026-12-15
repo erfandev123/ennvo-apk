@@ -18,6 +18,7 @@ class ReelCommentsSheet extends StatefulWidget {
   final ValueChanged<EnnvoUser>? onOpenProfile;
   final ValueChanged<String>? onRequireAccount;
   final bool embedded;
+  final bool autoFocusComposer;
 
   const ReelCommentsSheet({
     super.key,
@@ -29,6 +30,7 @@ class ReelCommentsSheet extends StatefulWidget {
     this.onOpenProfile,
     this.onRequireAccount,
     this.embedded = false,
+    this.autoFocusComposer = false,
   });
 
   @override
@@ -74,6 +76,11 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> with WidgetsBindi
     WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(_handleFocusChange);
     _scrollCtrl.addListener(_handleScroll);
+    if (widget.autoFocusComposer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
   }
 
   @override

@@ -541,3 +541,81 @@ class EnnvoIonShareIcon extends StatelessWidget {
     return EnnvoSvgIcon('share.svg', size: size, color: color);
   }
 }
+
+/// Crisp vector Ennvo symbol mark matching the rounded cursive "E" + double eyebrow arches.
+class EnnvoSymbolMark extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const EnnvoSymbolMark({
+    super.key,
+    this.size = 86,
+    this.color = Colors.white,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _EnnvoSymbolPainter(color: color),
+    );
+  }
+}
+
+class _EnnvoSymbolPainter extends CustomPainter {
+  final Color color;
+
+  const _EnnvoSymbolPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 100.0;
+
+    // Left eyebrow arch
+    final browPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.4 * s
+      ..strokeCap = StrokeCap.round;
+
+    final leftBrow = Path()
+      ..moveTo(36.0 * s, 21.5 * s)
+      ..quadraticBezierTo(40.0 * s, 14.2 * s, 45.2 * s, 19.6 * s);
+    canvas.drawPath(leftBrow, browPaint);
+
+    // Right eyebrow arch
+    final rightBrow = Path()
+      ..moveTo(57.2 * s, 17.8 * s)
+      ..quadraticBezierTo(62.2 * s, 11.4 * s, 67.2 * s, 17.4 * s);
+    canvas.drawPath(rightBrow, browPaint);
+
+    // Outer smooth curved E body
+    final bodyPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final body = Path()
+      // Top arm rounded cap right -> outer left curve -> bottom arm rounded cap right
+      ..moveTo(71.5 * s, 25.0 * s)
+      ..cubicTo(78.2 * s, 25.0 * s, 81.2 * s, 30.2 * s, 79.4 * s, 36.2 * s)
+      ..cubicTo(77.6 * s, 41.2 * s, 72.5 * s, 42.6 * s, 63.0 * s, 42.4 * s)
+      ..cubicTo(48.5 * s, 42.2 * s, 39.2 * s, 46.2 * s, 34.4 * s, 56.5 * s)
+      // Inner sweep connecting middle bar
+      ..cubicTo(39.0 * s, 49.0 * s, 47.0 * s, 46.2 * s, 59.5 * s, 46.4 * s)
+      ..cubicTo(70.5 * s, 46.6 * s, 75.0 * s, 50.2 * s, 74.2 * s, 55.8 * s)
+      ..cubicTo(73.4 * s, 61.2 * s, 67.8 * s, 63.0 * s, 56.8 * s, 62.5 * s)
+      ..cubicTo(47.2 * s, 62.1 * s, 43.2 * s, 64.4 * s, 44.2 * s, 69.2 * s)
+      ..cubicTo(45.4 * s, 74.6 * s, 53.0 * s, 76.2 * s, 67.2 * s, 74.2 * s)
+      ..cubicTo(78.5 * s, 72.6 * s, 85.4 * s, 75.8 * s, 84.5 * s, 82.8 * s)
+      ..cubicTo(83.6 * s, 89.2 * s, 74.0 * s, 93.2 * s, 58.2 * s, 93.2 * s)
+      ..cubicTo(33.2 * s, 93.2 * s, 20.5 * s, 78.8 * s, 20.5 * s, 57.5 * s)
+      ..cubicTo(20.5 * s, 35.8 * s, 36.8 * s, 25.0 * s, 62.0 * s, 25.0 * s)
+      ..close();
+
+    canvas.drawPath(body, bodyPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _EnnvoSymbolPainter old) => old.color != color;
+}
+

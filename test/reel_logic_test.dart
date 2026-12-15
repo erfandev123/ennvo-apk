@@ -319,4 +319,41 @@ void main() {
       'Dhaka, Bangladesh',
     );
   });
+
+  test('resolveBackNavigationAction handles comments, non-home tabs, and double-back exit', () {
+    expect(
+      resolveBackNavigationAction(
+        currentTabIndex: 0,
+        reelsCommentsOpen: true,
+        nowMs: 1000,
+      ),
+      BackNavigationAction.closeComments,
+    );
+    expect(
+      resolveBackNavigationAction(
+        currentTabIndex: 1,
+        reelsCommentsOpen: false,
+        nowMs: 1000,
+      ),
+      BackNavigationAction.goHome,
+    );
+    expect(
+      resolveBackNavigationAction(
+        currentTabIndex: 0,
+        reelsCommentsOpen: false,
+        nowMs: 5000,
+        lastBackPressMs: null,
+      ),
+      BackNavigationAction.warnExit,
+    );
+    expect(
+      resolveBackNavigationAction(
+        currentTabIndex: 0,
+        reelsCommentsOpen: false,
+        nowMs: 6200,
+        lastBackPressMs: 5000,
+      ),
+      BackNavigationAction.exitApp,
+    );
+  });
 }

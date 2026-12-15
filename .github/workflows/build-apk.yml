@@ -40,6 +40,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      - name: Cache persistent APK signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ennvo-android-debug-keystore-v1
+
+      - name: Ensure persistent APK signing keystore exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Ennvo Android,O=Ennvo,C=BD"
+          fi
+
       - name: Generate Android Gradle scaffold & configure Firebase
         run: |
           rm -rf /tmp/ennvo_android_tpl android
@@ -158,7 +174,10 @@ jobs:
               "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
+              "<uses-permission android:name=\"android.permission.CAMERA\"/>",
+              "<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\"/>",
               "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>"
             ].filter((p) => !manifest.includes(p.match(/name="([^"]+)"/)[1]));
 

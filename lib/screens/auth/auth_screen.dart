@@ -12,6 +12,7 @@ import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
 
 enum _AuthScreenMode { signIn, landing, signUp, forgot, googleSetup, congrats }
@@ -247,19 +248,26 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       final XFile? file = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: isBanner ? 1080 : 520,
-        maxHeight: isBanner ? 640 : 520,
-        imageQuality: 76,
+        maxWidth: isBanner ? 1200 : 800,
+        maxHeight: isBanner ? 720 : 800,
+        imageQuality: 82,
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty || !mounted) return;
-      final encoded = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      final cropped = await openEnnvoImageCropEditor(
+        context,
+        imageBytes: bytes,
+        isCircle: !isBanner,
+        aspectRatio: isBanner ? 16 / 9 : 1.0,
+        title: isBanner ? 'Crop Cover Banner' : 'Crop Profile Photo',
+      );
+      if (cropped == null || !mounted) return;
       setState(() {
         if (isBanner) {
-          _bannerDataUri = encoded;
+          _bannerDataUri = cropped;
         } else {
-          _avatarDataUri = encoded;
+          _avatarDataUri = cropped;
         }
       });
     } catch (_) {
@@ -598,41 +606,56 @@ class _AuthScreenState extends State<AuthScreen> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
       child: Scaffold(
-        backgroundColor: Colors.white,
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _EnnvoCleanAuthHeader(
-                  kicker: kicker,
-                  title: title,
-                  subtitle: subtitle,
-                  showBack: showBack,
-                  onBack: () {
-                    if (_mode == _AuthScreenMode.signUp) {
-                      if (_signUpStep > 0) {
-                        setState(() {
-                          _error = null;
-                          _signUpStep -= 1;
-                        });
-                      } else {
-                        _switchMode(_AuthScreenMode.landing);
-                      }
-                    } else {
-                      _switchMode(_AuthScreenMode.signIn);
-                    }
-                  },
-                ),
-                const SizedBox(height: 22),
-                if (_error != null) _StatusBanner(message: _error!, isError: true),
-                if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0.0, 0.24, 0.56, 1.0],
+              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+            ),
+          ),
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 44),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _EnnvoCleanAuthHeader(
+                        kicker: kicker,
+                        title: title,
+                        subtitle: subtitle,
+                        showBack: showBack,
+                        onBack: () {
+                          if (_mode == _AuthScreenMode.signUp) {
+                            if (_signUpStep > 0) {
+                              setState(() {
+                                _error = null;
+                                _signUpStep -= 1;
+                              });
+                            } else {
+                              _switchMode(_AuthScreenMode.landing);
+                            }
+                          } else {
+                            _switchMode(_AuthScreenMode.signIn);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 22),
+                      if (_error != null) _StatusBanner(message: _error!, isError: true),
+                      if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
 
-                if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
-                if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
-                if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
-              ],
+                      if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
+                      if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
+                      if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1098,74 +1121,88 @@ class _AuthScreenState extends State<AuthScreen> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
       child: Scaffold(
-        backgroundColor: Colors.white,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _EnnvoCleanAuthHeader(
-                  kicker: 'Ennvo',
-                  title: 'Create your account',
-                  subtitle: "Join friends, discover Reels, and share your moments.",
-                  showBack: true,
-                  onBack: () => _switchMode(_AuthScreenMode.signIn),
-                ),
-                const SizedBox(height: 28),
-                if (_error != null) _StatusBanner(message: _error!, isError: true),
-                _PillGoogleButton(
-                  isLoading: _isLoading,
-                  onPressed: _handleGoogleSignIn,
-                ),
-                const SizedBox(height: 12),
-                _PillFacebookButton(
-                  isLoading: _isLoading,
-                  onPressed: _handleFacebookSignUpOption,
-                ),
-                const SizedBox(height: 18),
-                const Row(
-                  children: [
-                    Expanded(child: Divider(color: Color(0xFFE2E8F0))),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        'OR',
-                        style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8), letterSpacing: 1),
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0.0, 0.24, 0.56, 1.0],
+              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+            ),
+          ),
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 40),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _EnnvoCleanAuthHeader(
+                        kicker: 'Ennvo',
+                        title: 'Create your account',
+                        subtitle: 'Join friends, discover Reels, and share your moments.',
+                        showBack: true,
+                        onBack: () => _switchMode(_AuthScreenMode.signIn),
                       ),
-                    ),
-                    Expanded(child: Divider(color: Color(0xFFE2E8F0))),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                _PillBlueButton(
-                  label: 'Use Email or Password',
-                  isLoading: false,
-                  onPressed: () => _switchMode(_AuthScreenMode.signUp),
-                ),
-                const Spacer(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'Already have an account? ',
-                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                    ),
-                    GestureDetector(
-                      onTap: () => _switchMode(_AuthScreenMode.signIn),
-                      child: const Text(
-                        'Login',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: EnnvoColors.royalBlue,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      const SizedBox(height: 28),
+                      if (_error != null) _StatusBanner(message: _error!, isError: true),
+                      _PillGoogleButton(
+                        isLoading: _isLoading,
+                        onPressed: _handleGoogleSignIn,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      _PillFacebookButton(
+                        isLoading: _isLoading,
+                        onPressed: _handleFacebookSignUpOption,
+                      ),
+                      const SizedBox(height: 18),
+                      const Row(
+                        children: [
+                          Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              'OR',
+                              style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8), letterSpacing: 1),
+                            ),
+                          ),
+                          Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      _PillBlueButton(
+                        label: 'Use Email or Password',
+                        isLoading: false,
+                        onPressed: () => _switchMode(_AuthScreenMode.signUp),
+                      ),
+                      const SizedBox(height: 30),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text(
+                            'Already have an account? ',
+                            style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                          ),
+                          GestureDetector(
+                            onTap: () => _switchMode(_AuthScreenMode.signIn),
+                            child: const Text(
+                              'Login',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: EnnvoColors.royalBlue,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-              ],
+              ),
             ),
           ),
         ),
@@ -1178,56 +1215,70 @@ class _AuthScreenState extends State<AuthScreen> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
       child: Scaffold(
-        backgroundColor: Colors.white,
-        body: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 10),
-                Center(
-                  child: EnnvoAvatar(
-                    imageUrl: pending.photoUrl ?? '',
-                    fallbackName: pending.displayName,
-                    radius: 34,
-                    ringColor: EnnvoColors.royalBlue,
-                    ringWidth: 2,
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0.0, 0.24, 0.56, 1.0],
+              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+            ),
+          ),
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 48),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: EnnvoAvatar(
+                          imageUrl: pending.photoUrl ?? '',
+                          fallbackName: pending.displayName,
+                          radius: 34,
+                          ringColor: EnnvoColors.royalBlue,
+                          ringWidth: 2,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Almost there!',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Choose your unique username and confirm your area.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                      ),
+                      const SizedBox(height: 24),
+                      if (_error != null) _StatusBanner(message: _error!, isError: true),
+                      _PillAuthField(
+                        controller: _googleUsernameCtrl,
+                        label: 'Choose Username',
+                        hint: 'ritaakter',
+                        prefixText: '@',
+                      ),
+                      const SizedBox(height: 16),
+                      _PillLocationBlock(
+                        controller: _locationCtrl,
+                        detecting: _detectingLocation,
+                        onDetect: _detectGpsLocation,
+                      ),
+                      const SizedBox(height: 22),
+                      _PillBlueButton(
+                        label: 'Complete Setup',
+                        isLoading: _isLoading,
+                        onPressed: _handleCompleteGoogleSetup,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Almost there!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Choose your unique username and confirm your area.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                ),
-                const SizedBox(height: 24),
-                if (_error != null) _StatusBanner(message: _error!, isError: true),
-                _PillAuthField(
-                  controller: _googleUsernameCtrl,
-                  label: 'Choose Username',
-                  hint: 'ritaakter',
-                  prefixText: '@',
-                ),
-                const SizedBox(height: 16),
-                _PillLocationBlock(
-                  controller: _locationCtrl,
-                  detecting: _detectingLocation,
-                  onDetect: _detectGpsLocation,
-                ),
-                const SizedBox(height: 22),
-                _PillBlueButton(
-                  label: 'Complete Setup',
-                  isLoading: _isLoading,
-                  onPressed: _handleCompleteGoogleSetup,
-                ),
-              ],
+              ),
             ),
           ),
         ),

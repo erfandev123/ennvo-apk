@@ -11,7 +11,8 @@ import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/feed_post_card.dart';
-import '../create/create_screen.dart';
+import '../create/post_maker_screen.dart';
+import '../create/reel_story_studio_screen.dart';
 import 'story_viewer_screen.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -96,11 +97,21 @@ class _FeedScreenState extends State<FeedScreen> {
       widget.onRequireAccount?.call('create posts and stories');
       return;
     }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CreateContentSheet(currentUser: widget.currentUser, initialMode: mode),
+    if (mode == 'story') {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ReelStoryStudioScreen(
+            currentUser: widget.currentUser,
+            initialMode: 'Story',
+          ),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PostMakerScreen(currentUser: widget.currentUser),
+      ),
     );
   }
 
@@ -151,8 +162,8 @@ class _FeedScreenState extends State<FeedScreen> {
                       onPressed: widget.onOpenSearch,
                       tooltip: 'Search',
                       icon: Container(
-                        width: 36,
-                        height: 36,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
                           color: isDark
                               ? Colors.white.withValues(alpha: 0.1)
@@ -160,7 +171,7 @@ class _FeedScreenState extends State<FeedScreen> {
                           shape: BoxShape.circle,
                         ),
                         alignment: Alignment.center,
-                        child: EnnvoSearchIcon(size: 18, color: fg),
+                        child: EnnvoSearchIcon(size: 23, color: fg, bold: true),
                       ),
                     ),
                   ),

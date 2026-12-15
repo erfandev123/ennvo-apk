@@ -52,7 +52,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final incoming = widget.targetUser ?? widget.currentUser;
-    if (incoming.uid != _profile.uid || incoming.name != _profile.name || incoming.avatar != _profile.avatar) {
+    if (incoming.uid != _profile.uid ||
+        incoming.name != _profile.name ||
+        incoming.avatar != _profile.avatar ||
+        incoming.banner != _profile.banner ||
+        incoming.bio != _profile.bio ||
+        incoming.location != _profile.location) {
       _profile = incoming;
       _load();
     }

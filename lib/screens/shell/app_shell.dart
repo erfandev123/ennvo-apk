@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../main.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
@@ -11,7 +12,7 @@ import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
-import '../create/create_screen.dart';
+import '../create/reel_story_studio_screen.dart';
 import '../feed/feed_screen.dart';
 import '../messages/messages_screen.dart';
 import '../profile/profile_screen.dart';
@@ -24,6 +25,7 @@ class EnnvoAppShell extends StatefulWidget {
   final ThemeMode themeMode;
   final String navStyle;
   final bool dataSaver;
+  final int initialTabIndex;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final ValueChanged<String> onNavStyleChanged;
   final ValueChanged<bool> onDataSaverChanged;
@@ -36,6 +38,7 @@ class EnnvoAppShell extends StatefulWidget {
     required this.themeMode,
     required this.navStyle,
     required this.dataSaver,
+    this.initialTabIndex = 0,
     required this.onThemeModeChanged,
     required this.onNavStyleChanged,
     required this.onDataSaverChanged,
@@ -47,11 +50,15 @@ class EnnvoAppShell extends StatefulWidget {
   State<EnnvoAppShell> createState() => _EnnvoAppShellState();
 }
 
-class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
+class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsBindingObserver {
   // Exact Web Ennvo mobile order:
-  // 0: Home (Reels), 1: Feed, (Create modal button in center), 2: Inbox, 3: Profile
-  int _tabIndex = 0;
+  // 0: Home (Reels), 1: Feed, (Create button in center), 2: Inbox, 3: Profile
+  late int _tabIndex;
   bool _coveringRouteOpen = false;
+  bool _appInBackground = false;
+  bool _reelsCommentsOpen = false;
+  VoidCallback? _closeReelsComments;
+  int? _lastBackPressMs;
   late EnnvoUser _user;
   int _unreadMessages = 0;
   StreamSubscription<List<ChatConversation>>? _convSub;
@@ -59,7 +66,11 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _user = widget.currentUser;
+    _tabIndex = isDemoSectionAllowed(_user, _sectionForTab(widget.initialTabIndex))
+        ? widget.initialTabIndex.clamp(0, 3)
+        : 0;
     _convSub = ChatService.instance.subscribeConversations(_user.uid).listen((list) {
       var total = 0;
       for (final c in list) {
@@ -69,6 +80,38 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
         setState(() => _unreadMessages = total);
       }
     });
+  }
+
+  String _sectionForTab(int idx) => switch (idx) {
+        0 => 'reels',
+        1 => 'feed',
+        2 => 'messages',
+        3 => 'profile',
+        _ => 'reels',
+      };
+
+  Future<void> _persistTabIndex(int idx) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('ennvo_last_tab_index_v1', idx);
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final bg = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    if (bg) {
+      _persistTabIndex(_tabIndex);
+      if (mounted && !_appInBackground) {
+        setState(() => _appInBackground = true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (mounted && _appInBackground) {
+        setState(() => _appInBackground = false);
+      }
+    }
   }
 
   @override
@@ -96,6 +139,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ennvoRouteObserver.unsubscribe(this);
     _convSub?.cancel();
     super.dispose();
@@ -173,19 +217,14 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
   }
 
   void _selectTab(int idx) {
-    final section = switch (idx) {
-      0 => 'reels',
-      1 => 'feed',
-      2 => 'messages',
-      3 => 'profile',
-      _ => 'reels',
-    };
+    final section = _sectionForTab(idx);
     if (!isDemoSectionAllowed(_user, section)) {
       _showDemoCreateAccountPrompt(idx == 2 ? 'send messages and chat with friends' : 'view and manage your profile');
       return;
     }
     if (idx != _tabIndex) {
       setState(() => _tabIndex = idx);
+      _persistTabIndex(idx);
     }
   }
 
@@ -206,7 +245,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
       return;
     }
     if (target.uid == _user.uid) {
-      setState(() => _tabIndex = 3);
+      _selectTab(3);
       return;
     }
     Navigator.of(context).push(
@@ -221,16 +260,15 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
 
   void _openCreateModal() {
     if (!isDemoSectionAllowed(_user, 'create')) {
-      _showDemoCreateAccountPrompt('create posts, reels, and stories');
+      _showDemoCreateAccountPrompt('create reels and stories');
       return;
     }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => CreateContentSheet(
-        currentUser: _user,
-        initialMode: _tabIndex == 0 ? 'reel' : 'post',
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReelStoryStudioScreen(
+          currentUser: _user,
+          initialMode: _tabIndex == 1 ? 'Story' : 'Reel',
+        ),
       ),
     );
   }
@@ -256,67 +294,118 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
     );
   }
 
+  void _handleSystemBack() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final action = resolveBackNavigationAction(
+      currentTabIndex: _tabIndex,
+      reelsCommentsOpen: _reelsCommentsOpen,
+      nowMs: nowMs,
+      lastBackPressMs: _lastBackPressMs,
+    );
+
+    switch (action) {
+      case BackNavigationAction.closeComments:
+        _closeReelsComments?.call();
+        return;
+      case BackNavigationAction.goHome:
+        _lastBackPressMs = null;
+        _selectTab(0);
+        return;
+      case BackNavigationAction.warnExit:
+        _lastBackPressMs = nowMs;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Press back again to exit Ennvo'),
+              duration: Duration(milliseconds: 1800),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      case BackNavigationAction.exitApp:
+        SystemNavigator.pop();
+        return;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isReels = _tabIndex == 0;
     final isDarkNav = isReels || Theme.of(context).brightness == Brightness.dark;
     final isGlass = widget.navStyle == 'glass';
+    final hideBottomNav = isReels && _reelsCommentsOpen;
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
-      child: Scaffold(
-        extendBody: isGlass,
-        backgroundColor: isReels
-            ? Colors.black
-            : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
-        body: IndexedStack(
-          index: _tabIndex,
-          children: [
-            ReelsScreen(
-              currentUser: _user,
-              isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen,
-              hasFloatingGlassNav: isGlass,
-              onOpenSearch: _openSearch,
-              onOpenProfile: _openUserProfile,
-              onOpenSettings: _openSettings,
-              onRequireAccount: _showDemoCreateAccountPrompt,
-            ),
-            FeedScreen(
-              currentUser: _user,
-              onOpenSearch: _openSearch,
-              onOpenProfile: _openUserProfile,
-              onOpenSettings: _openSettings,
-              onRequireAccount: _showDemoCreateAccountPrompt,
-            ),
-            MessagesScreen(
-              currentUser: _user,
-              onOpenProfile: _openUserProfile,
-            ),
-            ProfileScreen(
-              currentUser: _user,
-              onOpenSettings: _openSettings,
-              onUserUpdated: (updated) => setState(() => _user = updated),
-            ),
-          ],
-        ),
-        bottomNavigationBar: isGlass
-            ? _FloatingGlassNavBar(
-                tabIndex: _tabIndex,
-                isDarkNav: isDarkNav,
-                user: _user,
-                unreadBadge: _unreadMessages,
-                onSelectTab: _selectTab,
-                onCreateTap: _openCreateModal,
-              )
-            : _ClassicBottomNavBar(
-                tabIndex: _tabIndex,
-                isReels: isReels,
-                isDarkNav: isDarkNav,
-                user: _user,
-                unreadBadge: _unreadMessages,
-                onSelectTab: _selectTab,
-                onCreateTap: _openCreateModal,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleSystemBack();
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
+        child: Scaffold(
+          extendBody: isGlass && !hideBottomNav,
+          backgroundColor: isReels
+              ? Colors.black
+              : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
+          body: IndexedStack(
+            index: _tabIndex,
+            children: [
+              ReelsScreen(
+                currentUser: _user,
+                isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
+                hasFloatingGlassNav: isGlass && !hideBottomNav,
+                onOpenSearch: _openSearch,
+                onOpenProfile: _openUserProfile,
+                onOpenSettings: _openSettings,
+                onRequireAccount: _showDemoCreateAccountPrompt,
+                onCommentsSheetChanged: (open) {
+                  if (mounted && _reelsCommentsOpen != open) {
+                    setState(() => _reelsCommentsOpen = open);
+                  }
+                },
+                onRegisterCloseComments: (cb) => _closeReelsComments = cb,
               ),
+              FeedScreen(
+                currentUser: _user,
+                onOpenSearch: _openSearch,
+                onOpenProfile: _openUserProfile,
+                onOpenSettings: _openSettings,
+                onRequireAccount: _showDemoCreateAccountPrompt,
+              ),
+              MessagesScreen(
+                currentUser: _user,
+                onOpenProfile: _openUserProfile,
+              ),
+              ProfileScreen(
+                currentUser: _user,
+                onOpenSettings: _openSettings,
+                onUserUpdated: (updated) => setState(() => _user = updated),
+              ),
+            ],
+          ),
+          bottomNavigationBar: hideBottomNav
+              ? null
+              : (isGlass
+                  ? _FloatingGlassNavBar(
+                      tabIndex: _tabIndex,
+                      isDarkNav: isDarkNav,
+                      user: _user,
+                      unreadBadge: _unreadMessages,
+                      onSelectTab: _selectTab,
+                      onCreateTap: _openCreateModal,
+                    )
+                  : _ClassicBottomNavBar(
+                      tabIndex: _tabIndex,
+                      isReels: isReels,
+                      isDarkNav: isDarkNav,
+                      user: _user,
+                      unreadBadge: _unreadMessages,
+                      onSelectTab: _selectTab,
+                      onCreateTap: _openCreateModal,
+                    )),
+        ),
       ),
     );
   }
@@ -563,7 +652,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Center(
           heightFactor: 1,
           child: GestureDetector(
@@ -577,7 +666,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                 filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                 child: Container(
                   width: _pillWidth,
-                  height: 58,
+                  height: 54,
                   padding: const EdgeInsets.all(_pillPad),
                   decoration: BoxDecoration(
                     color: pillBg,

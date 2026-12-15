@@ -48,16 +48,18 @@ class EnnvoAvatar extends StatelessWidget {
       height: diameter,
       child: ClipOval(
         child: imageUrl.trim().isNotEmpty
-            ? EnnvoMediaImage(
-                source: imageUrl,
-                width: diameter,
-                height: diameter,
-                fit: BoxFit.cover,
-                alignment: Alignment.center,
-                memCacheWidth: cachePx,
-                memCacheHeight: cachePx,
-                placeholder: fallbackWidget,
-                errorWidget: fallbackWidget,
+            ? Transform.scale(
+                scale: 1.04,
+                child: EnnvoMediaImage(
+                  source: imageUrl,
+                  width: diameter,
+                  height: diameter,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  memCacheWidth: cachePx,
+                  placeholder: fallbackWidget,
+                  errorWidget: fallbackWidget,
+                ),
               )
             : fallbackWidget(context),
       ),

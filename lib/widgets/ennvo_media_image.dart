@@ -68,7 +68,6 @@ class EnnvoMediaImage extends StatelessWidget {
         alignment: alignment,
         gaplessPlayback: true,
         cacheWidth: memCacheWidth,
-        cacheHeight: memCacheHeight,
         errorBuilder: (ctx, _, __) => errorWidget?.call(ctx) ?? const SizedBox.shrink(),
       );
     }

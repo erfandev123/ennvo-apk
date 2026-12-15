@@ -78,12 +78,14 @@ class UserService {
     required String bio,
     required String location,
     String? avatar,
+    String? banner,
   }) async {
     final updated = currentUser.copyWith(
       name: name.trim().isNotEmpty ? name.trim() : currentUser.name,
       bio: bio.trim(),
       location: location.trim().isNotEmpty ? location.trim() : currentUser.location,
       avatar: avatar != null && avatar.trim().isNotEmpty ? avatar.trim() : currentUser.avatar,
+      banner: banner != null ? banner.trim() : currentUser.banner,
     );
     if (!currentUser.isDemo) {
       await _db.collection('users').doc(currentUser.uid).set({
@@ -91,6 +93,7 @@ class UserService {
         'bio': updated.bio,
         'location': updated.location,
         'avatar': updated.avatar,
+        'banner': updated.banner,
       }, SetOptions(merge: true));
     }
     await AuthService.instance.saveCachedUser(updated);

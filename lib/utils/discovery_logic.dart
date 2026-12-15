@@ -210,3 +210,30 @@ String formatReverseGeocodedLocation({
   }
   return parts.isEmpty ? 'Dhaka, Bangladesh' : parts.join(', ');
 }
+
+enum BackNavigationAction {
+  closeComments,
+  goHome,
+  warnExit,
+  exitApp,
+}
+
+BackNavigationAction resolveBackNavigationAction({
+  required int currentTabIndex,
+  required bool reelsCommentsOpen,
+  required int nowMs,
+  int? lastBackPressMs,
+  int doubleBackWindowMs = 2000,
+}) {
+  if (currentTabIndex == 0 && reelsCommentsOpen) {
+    return BackNavigationAction.closeComments;
+  }
+  if (currentTabIndex != 0) {
+    return BackNavigationAction.goHome;
+  }
+  if (lastBackPressMs != null && (nowMs - lastBackPressMs) <= doubleBackWindowMs) {
+    return BackNavigationAction.exitApp;
+  }
+  return BackNavigationAction.warnExit;
+}
+

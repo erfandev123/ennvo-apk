@@ -10,15 +10,21 @@ import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
 import 'theme/ennvo_theme.dart';
 import 'utils/discovery_logic.dart';
+import 'widgets/ennvo_icons.dart';
 
 const String _kWelcomeSeenKey = 'ennvo_welcome_seen_v1';
+const String _kLastTabIndexKey = 'ennvo_last_tab_index_v1';
 
 final RouteObserver<PageRoute<dynamic>> ennvoRouteObserver = RouteObserver<PageRoute<dynamic>>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(ennvoSystemOverlayStyle(isDarkSurface: false));
+  SystemChrome.setSystemUIOverlayStyle(ennvoSystemOverlayStyle(isDarkSurface: true));
+
+  // Keep memory footprint sleek on low-RAM Android devices so background minimization doesn't evict state
+  PaintingBinding.instance.imageCache.maximumSize = 90;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
 
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -35,9 +41,10 @@ Future<void> main() async {
   final isDark = prefs.getBool('ennvo_dark_mode') ?? false;
   final navStyle = prefs.getString('ennvo_nav_style') ?? 'classic';
   final dataSaver = prefs.getBool('ennvo_data_saver') ?? false;
+  final lastTab = (prefs.getInt(_kLastTabIndexKey) ?? 0).clamp(0, 3);
   final welcomeSeen = prefs.getBool(_kWelcomeSeenKey) ?? false;
-  final showWelcomeSplash = shouldShowWelcomeSplash(welcomeSeen: welcomeSeen);
-  if (showWelcomeSplash) {
+  final isFirstLaunch = shouldShowWelcomeSplash(welcomeSeen: welcomeSeen);
+  if (isFirstLaunch) {
     await prefs.setBool(_kWelcomeSeenKey, true);
   }
 
@@ -47,7 +54,8 @@ Future<void> main() async {
       initialThemeMode: isDark ? ThemeMode.dark : ThemeMode.light,
       initialNavStyle: navStyle,
       initialDataSaver: dataSaver,
-      initialShowSplash: showWelcomeSplash,
+      initialTabIndex: lastTab,
+      isFirstLaunch: isFirstLaunch,
     ),
   );
 }
@@ -57,7 +65,8 @@ class EnnvoAndroidApp extends StatefulWidget {
   final ThemeMode initialThemeMode;
   final String initialNavStyle;
   final bool initialDataSaver;
-  final bool initialShowSplash;
+  final int initialTabIndex;
+  final bool isFirstLaunch;
 
   const EnnvoAndroidApp({
     super.key,
@@ -65,7 +74,8 @@ class EnnvoAndroidApp extends StatefulWidget {
     this.initialThemeMode = ThemeMode.light,
     this.initialNavStyle = 'classic',
     this.initialDataSaver = false,
-    this.initialShowSplash = false,
+    this.initialTabIndex = 0,
+    this.isFirstLaunch = false,
   });
 
   @override
@@ -77,7 +87,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
   late ThemeMode _themeMode;
   late String _navStyle;
   late bool _dataSaver;
-  late bool _showSplash;
+  bool _showSplash = true;
 
   @override
   void initState() {
@@ -86,7 +96,6 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
     _themeMode = widget.initialThemeMode;
     _navStyle = widget.initialNavStyle;
     _dataSaver = widget.initialDataSaver;
-    _showSplash = widget.initialShowSplash;
   }
 
   Future<void> _setThemeMode(ThemeMode mode) async {
@@ -123,6 +132,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
             themeMode: _themeMode,
             navStyle: _navStyle,
             dataSaver: _dataSaver,
+            initialTabIndex: widget.initialTabIndex,
             onThemeModeChanged: _setThemeMode,
             onNavStyleChanged: _setNavStyle,
             onDataSaverChanged: _setDataSaver,
@@ -138,13 +148,14 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
       themeMode: _themeMode,
       navigatorObservers: [ennvoRouteObserver],
       home: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: ennvoSystemOverlayStyle(isDarkSurface: _themeMode == ThemeMode.dark),
+        value: ennvoSystemOverlayStyle(isDarkSurface: _showSplash || _themeMode == ThemeMode.dark),
         child: Stack(
           fit: StackFit.expand,
           children: [
             mainContent,
             if (_showSplash)
-              _EnnvoIntroSplash(
+              _EnnvoSymbolLaunchSplash(
+                showWelcomeCaption: widget.isFirstLaunch,
                 onCompleted: () {
                   if (mounted) setState(() => _showSplash = false);
                 },
@@ -156,20 +167,24 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
   }
 }
 
-class _EnnvoIntroSplash extends StatefulWidget {
+class _EnnvoSymbolLaunchSplash extends StatefulWidget {
+  final bool showWelcomeCaption;
   final VoidCallback onCompleted;
 
-  const _EnnvoIntroSplash({required this.onCompleted});
+  const _EnnvoSymbolLaunchSplash({
+    required this.showWelcomeCaption,
+    required this.onCompleted,
+  });
 
   @override
-  State<_EnnvoIntroSplash> createState() => _EnnvoIntroSplashState();
+  State<_EnnvoSymbolLaunchSplash> createState() => _EnnvoSymbolLaunchSplashState();
 }
 
-class _EnnvoIntroSplashState extends State<_EnnvoIntroSplash> with SingleTickerProviderStateMixin {
+class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
+    with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
-  late Animation<double> _textOpacity;
-  late Animation<double> _textScale;
-  late Animation<Offset> _textSlide;
+  late Animation<double> _logoOpacity;
+  late Animation<double> _logoScale;
   late Animation<double> _screenFade;
 
   @override
@@ -177,20 +192,17 @@ class _EnnvoIntroSplashState extends State<_EnnvoIntroSplash> with SingleTickerP
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1650),
+      duration: Duration(milliseconds: widget.showWelcomeCaption ? 1150 : 620),
     );
-    _textOpacity = CurvedAnimation(
+    _logoOpacity = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.08, 0.52, curve: Curves.easeOut),
+      curve: const Interval(0.0, 0.35, curve: Curves.easeOut),
     );
-    _textScale = Tween<double>(begin: 0.88, end: 1.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.08, 0.62, curve: Curves.easeOutCubic)),
-    );
-    _textSlide = Tween<Offset>(begin: const Offset(0, 0.25), end: Offset.zero).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.08, 0.56, curve: Curves.easeOutCubic)),
+    _logoScale = Tween<double>(begin: 0.86, end: 1.0).animate(
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic)),
     );
     _screenFade = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.76, 1.0, curve: Curves.easeInOut)),
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.72, 1.0, curve: Curves.easeInOut)),
     );
 
     _ctrl.addStatusListener((status) {
@@ -217,41 +229,27 @@ class _EnnvoIntroSplashState extends State<_EnnvoIntroSplash> with SingleTickerP
           child: Material(
             color: Colors.black,
             child: Center(
-              child: SlideTransition(
-                position: _textSlide,
-                child: ScaleTransition(
-                  scale: _textScale,
-                  child: FadeTransition(
-                    opacity: _textOpacity,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
+              child: ScaleTransition(
+                scale: _logoScale,
+                child: FadeTransition(
+                  opacity: _logoOpacity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const EnnvoSymbolMark(size: 88, color: Colors.white),
+                      if (widget.showWelcomeCaption) ...[
+                        const SizedBox(height: 18),
                         const Text(
-                          'Welcome to',
+                          'Welcome to Ennvo',
                           style: TextStyle(
-                            color: Color(0xFF93C5FD),
+                            color: Colors.white70,
                             fontSize: 15,
-                            fontWeight: FontWeight.w400,
-                            letterSpacing: 2.2,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        ShaderMask(
-                          shaderCallback: (bounds) => const LinearGradient(
-                            colors: [Colors.white, Color(0xFF60A5FA), Color(0xFF38BDF8)],
-                          ).createShader(bounds),
-                          child: const Text(
-                            'Ennvo',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 40,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.8,
-                            ),
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.6,
                           ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
