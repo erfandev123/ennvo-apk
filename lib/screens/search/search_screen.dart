@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/feed_service.dart';
@@ -11,6 +11,7 @@ import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/feed_post_card.dart';
 import '../reels/reels_screen.dart';
 
@@ -136,7 +137,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final onlyReels = filteredPosts.where((p) => p.type == 'reel').toList();
     final onlyFeed = filteredPosts.where((p) => p.type != 'reel').toList();
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+      child: Scaffold(
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -420,11 +423,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                           fit: StackFit.expand,
                                           children: [
                                             if (r.thumbnailUrl != null && r.thumbnailUrl!.isNotEmpty)
-                                              CachedNetworkImage(
-                                                imageUrl: r.thumbnailUrl!,
+                                              EnnvoMediaImage(
+                                                url: r.thumbnailUrl!,
                                                 fit: BoxFit.cover,
                                                 memCacheWidth: 420,
-                                                errorWidget: (_, __, ___) => const ColoredBox(color: Color(0xFF0F172A)),
+                                                errorWidget: const ColoredBox(color: Color(0xFF0F172A)),
                                               )
                                             else
                                               const ColoredBox(color: Color(0xFF0F172A)),
@@ -518,6 +521,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

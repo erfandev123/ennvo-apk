@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../main.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
@@ -45,10 +47,11 @@ class EnnvoAppShell extends StatefulWidget {
   State<EnnvoAppShell> createState() => _EnnvoAppShellState();
 }
 
-class _EnnvoAppShellState extends State<EnnvoAppShell> {
+class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware {
   // Exact Web Ennvo mobile order:
   // 0: Home (Reels), 1: Feed, (Create modal button in center), 2: Inbox, 3: Profile
   int _tabIndex = 0;
+  bool _coveringRouteOpen = false;
   late EnnvoUser _user;
   int _unreadMessages = 0;
   StreamSubscription<List<ChatConversation>>? _convSub;
@@ -69,7 +72,31 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) {
+      ennvoRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    if (mounted && !_coveringRouteOpen) {
+      setState(() => _coveringRouteOpen = true);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    if (mounted && _coveringRouteOpen) {
+      setState(() => _coveringRouteOpen = false);
+    }
+  }
+
+  @override
   void dispose() {
+    ennvoRouteObserver.unsubscribe(this);
     _convSub?.cancel();
     super.dispose();
   }
@@ -235,58 +262,62 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> {
     final isDarkNav = isReels || Theme.of(context).brightness == Brightness.dark;
     final isGlass = widget.navStyle == 'glass';
 
-    return Scaffold(
-      extendBody: isGlass,
-      backgroundColor: isReels
-          ? Colors.black
-          : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          ReelsScreen(
-            currentUser: _user,
-            isScreenVisible: _tabIndex == 0,
-            hasFloatingGlassNav: isGlass,
-            onOpenSearch: _openSearch,
-            onOpenProfile: _openUserProfile,
-            onOpenSettings: _openSettings,
-            onRequireAccount: _showDemoCreateAccountPrompt,
-          ),
-          FeedScreen(
-            currentUser: _user,
-            onOpenSearch: _openSearch,
-            onOpenProfile: _openUserProfile,
-            onRequireAccount: _showDemoCreateAccountPrompt,
-          ),
-          MessagesScreen(
-            currentUser: _user,
-            onOpenProfile: _openUserProfile,
-          ),
-          ProfileScreen(
-            currentUser: _user,
-            onOpenSettings: _openSettings,
-            onUserUpdated: (updated) => setState(() => _user = updated),
-          ),
-        ],
-      ),
-      bottomNavigationBar: isGlass
-          ? _FloatingGlassNavBar(
-              tabIndex: _tabIndex,
-              isDarkNav: isDarkNav,
-              user: _user,
-              unreadBadge: _unreadMessages,
-              onSelectTab: _selectTab,
-              onCreateTap: _openCreateModal,
-            )
-          : _ClassicBottomNavBar(
-              tabIndex: _tabIndex,
-              isReels: isReels,
-              isDarkNav: isDarkNav,
-              user: _user,
-              unreadBadge: _unreadMessages,
-              onSelectTab: _selectTab,
-              onCreateTap: _openCreateModal,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
+      child: Scaffold(
+        extendBody: isGlass,
+        backgroundColor: isReels
+            ? Colors.black
+            : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
+        body: IndexedStack(
+          index: _tabIndex,
+          children: [
+            ReelsScreen(
+              currentUser: _user,
+              isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen,
+              hasFloatingGlassNav: isGlass,
+              onOpenSearch: _openSearch,
+              onOpenProfile: _openUserProfile,
+              onOpenSettings: _openSettings,
+              onRequireAccount: _showDemoCreateAccountPrompt,
             ),
+            FeedScreen(
+              currentUser: _user,
+              onOpenSearch: _openSearch,
+              onOpenProfile: _openUserProfile,
+              onOpenSettings: _openSettings,
+              onRequireAccount: _showDemoCreateAccountPrompt,
+            ),
+            MessagesScreen(
+              currentUser: _user,
+              onOpenProfile: _openUserProfile,
+            ),
+            ProfileScreen(
+              currentUser: _user,
+              onOpenSettings: _openSettings,
+              onUserUpdated: (updated) => setState(() => _user = updated),
+            ),
+          ],
+        ),
+        bottomNavigationBar: isGlass
+            ? _FloatingGlassNavBar(
+                tabIndex: _tabIndex,
+                isDarkNav: isDarkNav,
+                user: _user,
+                unreadBadge: _unreadMessages,
+                onSelectTab: _selectTab,
+                onCreateTap: _openCreateModal,
+              )
+            : _ClassicBottomNavBar(
+                tabIndex: _tabIndex,
+                isReels: isReels,
+                isDarkNav: isDarkNav,
+                user: _user,
+                unreadBadge: _unreadMessages,
+                onSelectTab: _selectTab,
+                onCreateTap: _openCreateModal,
+              ),
+      ),
     );
   }
 }
@@ -390,7 +421,7 @@ class _ClassicBottomNavBar extends StatelessWidget {
                       clipBehavior: Clip.none,
                       children: [
                         EnnvoNavMessageIcon(
-                          size: 23.5,
+                          size: 25.5,
                           filled: tabIndex == 2,
                           color: iconColor(tabIndex == 2),
                         ),
@@ -641,7 +672,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                               clipBehavior: Clip.none,
                               children: [
                                 EnnvoNavMessageIcon(
-                                  size: 21,
+                                  size: 24,
                                   filled: widget.tabIndex == 2,
                                   color: iconColor(widget.tabIndex == 2),
                                 ),

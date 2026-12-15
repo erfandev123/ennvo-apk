@@ -8,6 +8,9 @@ class ChatService {
   static final ChatService instance = ChatService._();
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  List<String> _cachedRecentPeerIds = const [];
+
+  List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
 
   static final List<ChatConversation> demoConversations = [
     ChatConversation(
@@ -44,8 +47,21 @@ class ChatService {
     ),
   ];
 
+  void _recordRecentPeers(List<ChatConversation> convs, String myUid) {
+    final ids = <String>[];
+    for (final c in convs) {
+      for (final pid in c.participantIds) {
+        if (pid.isNotEmpty && pid != myUid && !ids.contains(pid)) {
+          ids.add(pid);
+        }
+      }
+    }
+    _cachedRecentPeerIds = ids;
+  }
+
   Stream<List<ChatConversation>> subscribeConversations(String userId) {
     if (userId.isEmpty || userId.startsWith('demo-')) {
+      _recordRecentPeers(demoConversations, userId);
       return Stream.value(demoConversations);
     }
     return _db
@@ -59,6 +75,7 @@ class ChatService {
         final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
         return tb.compareTo(ta);
       });
+      _recordRecentPeers(list, userId);
       return list;
     });
   }

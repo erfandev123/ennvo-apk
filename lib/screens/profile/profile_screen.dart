@@ -1,5 +1,5 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
@@ -10,6 +10,7 @@ import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 import '../messages/chat_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -174,7 +175,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final reelPosts = _posts.where((p) => p.type == 'reel').toList();
     final activeList = _tab == 0 ? feedPosts : (_tab == 1 ? reelPosts : _saved);
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+      child: Scaffold(
       backgroundColor: bg,
       body: RefreshIndicator(
         color: EnnvoColors.primaryBlue,
@@ -197,8 +200,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                     child: _profile.banner.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: _profile.banner,
+                        ? EnnvoMediaImage(
+                            url: _profile.banner,
                             fit: BoxFit.cover,
                             memCacheWidth: 900,
                           )
@@ -430,11 +433,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ? Stack(
                               fit: StackFit.expand,
                               children: [
-                                CachedNetworkImage(
-                                  imageUrl: thumb,
+                                EnnvoMediaImage(
+                                  url: thumb,
                                   fit: BoxFit.cover,
                                   memCacheWidth: 320,
-                                  errorWidget: (_, __, ___) => Container(color: EnnvoColors.softBlueWash),
+                                  errorWidget: Container(color: EnnvoColors.softBlueWash),
                                 ),
                                 if (item.type == 'reel')
                                   const Positioned(
@@ -462,6 +465,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }

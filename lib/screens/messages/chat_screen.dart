@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/chat_models.dart';
@@ -9,6 +8,7 @@ import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 
 class ChatScreen extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -158,7 +158,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final peerName = _peerUser?.name ?? widget.conversation.displayTitle(widget.currentUser.uid);
     final peerAvatar = _peerUser?.avatar ?? widget.conversation.displayAvatar(widget.currentUser.uid);
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+      child: Scaffold(
       backgroundColor: bg,
       appBar: AppBar(
         backgroundColor: surface,
@@ -342,8 +344,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               if (m.postId != null && m.mediaUrl != null && m.mediaUrl!.isNotEmpty) ...[
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
-                                  child: CachedNetworkImage(
-                                    imageUrl: m.mediaUrl!,
+                                  child: EnnvoMediaImage(
+                                    url: m.mediaUrl!,
                                     width: 190,
                                     height: 120,
                                     fit: BoxFit.cover,
@@ -450,6 +452,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

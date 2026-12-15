@@ -23,6 +23,7 @@ class ReelPost {
   final String? category;
   final String privacy;
   final String aspectRatioFit;
+  final String? bgColor;
   final bool isPromoted;
   final DateTime? createdAt;
 
@@ -49,6 +50,7 @@ class ReelPost {
     this.category,
     this.privacy = 'public',
     this.aspectRatioFit = 'cover',
+    this.bgColor,
     this.isPromoted = false,
     this.createdAt,
   });
@@ -99,6 +101,7 @@ class ReelPost {
       category: map['category']?.toString(),
       privacy: (map['privacy'] ?? 'public').toString(),
       aspectRatioFit: (map['aspectRatioFit'] ?? 'cover').toString(),
+      bgColor: map['bgColor']?.toString(),
       isPromoted: map['isPromoted'] == true || map['promoted'] == true,
       createdAt: _parseTimestamp(map['createdAt']),
     );
@@ -132,6 +135,7 @@ class ReelPost {
       'category': category,
       'privacy': privacy,
       'aspectRatioFit': aspectRatioFit,
+      if (bgColor != null) 'bgColor': bgColor,
       'isPromoted': isPromoted,
       'createdAt': createdAt?.millisecondsSinceEpoch,
     };
@@ -143,6 +147,7 @@ class ReelPost {
     int? repostsCount,
     int? favoritesCount,
     int? viewsCount,
+    String? bgColor,
   }) {
     return ReelPost(
       id: id,
@@ -167,6 +172,7 @@ class ReelPost {
       category: category,
       privacy: privacy,
       aspectRatioFit: aspectRatioFit,
+      bgColor: bgColor ?? this.bgColor,
       isPromoted: isPromoted,
       createdAt: createdAt,
     );

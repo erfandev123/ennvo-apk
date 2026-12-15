@@ -57,6 +57,7 @@ class FeedService {
       type: 'post',
       text: 'Late night acoustic session vibes. Sometimes a simple melody is all you need.',
       media: const [],
+      bgColor: '#2563EB',
       likesCount: 194,
       commentsCount: 19,
       repostsCount: 8,
@@ -169,11 +170,12 @@ class FeedService {
     String category = 'Trending',
     String privacy = 'public',
     String? songTitle,
+    String? bgColor,
   }) async {
     if (user.isDemo) return;
     final cleanText = text.trim();
     if (cleanText.isEmpty && mediaUrls.isEmpty) {
-      throw Exception('Write something or add a media URL first');
+      throw Exception('Write something or add a media photo first');
     }
 
     await _db.collection('posts').add({
@@ -187,6 +189,7 @@ class FeedService {
       'type': type,
       'category': category,
       'privacy': privacy,
+      if (bgColor != null && bgColor.isNotEmpty) 'bgColor': bgColor,
       'songTitle': songTitle ?? 'Original audio - ${user.name}',
       'songArtist': user.name,
       'likesCount': 0,

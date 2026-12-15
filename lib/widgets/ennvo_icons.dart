@@ -40,21 +40,71 @@ class EnnvoBookmarkIcon extends StatelessWidget {
   final double size;
   final Color color;
   final bool filled;
+  final bool glow;
 
   const EnnvoBookmarkIcon({
     super.key,
-    this.size = 25,
+    this.size = 27,
     required this.color,
     this.filled = false,
+    this.glow = true,
   });
 
   @override
   Widget build(BuildContext context) {
     if (filled) {
-      return Icon(Icons.bookmark_rounded, size: size + 2, color: color);
+      return CustomPaint(
+        size: Size.square(size),
+        painter: _FilledBookmarkPainter(color: color, glow: glow),
+      );
     }
     return EnnvoSvgIcon('bookmark.svg', size: size, color: color);
   }
+}
+
+class _FilledBookmarkPainter extends CustomPainter {
+  final Color color;
+  final bool glow;
+
+  const _FilledBookmarkPainter({required this.color, required this.glow});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Matches assets/svg/bookmark.svg outer rounded contour (1024x1024 viewBox)
+    final s = size.width / 1024.0;
+    final path = Path()
+      ..moveTo(512 * s, 53.33 * s)
+      ..cubicTo(645 * s, 53.33 * s, 705 * s, 56.32 * s, 751.36 * s, 80.09 * s)
+      ..cubicTo(797 * s, 103 * s, 835 * s, 141 * s, 858.58 * s, 187.31 * s)
+      ..cubicTo(882.3 * s, 234 * s, 885.33 * s, 294 * s, 885.33 * s, 425.22 * s)
+      ..lineTo(885.33 * s, 938.67 * s)
+      ..cubicTo(885.33 * s, 962.5 * s, 860.0 * s, 978.0 * s, 839.04 * s, 967.25 * s)
+      ..lineTo(741.93 * s, 918.74 * s)
+      ..cubicTo(650.71 * s, 873.13 * s, 610.56 * s, 853.38 * s, 569.05 * s, 845.61 * s)
+      ..cubicTo(531.0 * s, 838.5 * s, 493.0 * s, 838.5 * s, 454.95 * s, 845.61 * s)
+      ..cubicTo(413.44 * s, 853.38 * s, 373.29 * s, 873.13 * s, 282.07 * s, 918.74 * s)
+      ..lineTo(184.96 * s, 967.30 * s)
+      ..cubicTo(164.0 * s, 978.0 * s, 138.67 * s, 962.5 * s, 138.67 * s, 938.67 * s)
+      ..lineTo(138.67 * s, 425.22 * s)
+      ..cubicTo(138.67 * s, 294 * s, 141.7 * s, 234 * s, 165.42 * s, 187.31 * s)
+      ..cubicTo(189 * s, 141 * s, 227 * s, 103 * s, 272.64 * s, 80.09 * s)
+      ..cubicTo(319 * s, 56.32 * s, 379 * s, 53.33 * s, 512 * s, 53.33 * s)
+      ..close();
+
+    if (glow) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withValues(alpha: 0.42)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7.5),
+      );
+    }
+    canvas.drawPath(path, Paint()..color = color..style = PaintingStyle.fill);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FilledBookmarkPainter old) =>
+      old.color != color || old.glow != glow;
 }
 
 class EnnvoBrowseIcon extends StatelessWidget {
@@ -111,21 +161,154 @@ class EnnvoHeartIcon extends StatelessWidget {
   final double size;
   final Color color;
   final bool filled;
+  final bool glow;
 
   const EnnvoHeartIcon({
     super.key,
-    this.size = 27,
+    this.size = 29,
     required this.color,
     this.filled = false,
+    this.glow = true,
   });
 
   @override
   Widget build(BuildContext context) {
     if (filled) {
-      return Icon(Icons.favorite_rounded, size: size + 2, color: color);
+      return CustomPaint(
+        size: Size.square(size),
+        painter: _FilledHeartPainter(color: color, glow: glow),
+      );
     }
     return EnnvoSvgIcon('heart.svg', size: size, color: color);
   }
+}
+
+class _FilledHeartPainter extends CustomPainter {
+  final Color color;
+  final bool glow;
+
+  const _FilledHeartPainter({required this.color, required this.glow});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Matches assets/svg/heart.svg outer rounded contour (1024x1024 viewBox)
+    final s = size.width / 1024.0;
+    final path = Path()
+      ..moveTo(511.91 * s, 162.56 * s)
+      ..cubicTo(560.13 * s, 112.85 * s, 622.85 * s, 95.15 * s, 683.14 * s, 96.0 * s)
+      ..cubicTo(826.28 * s, 98.13 * s, 970.67 * s, 215.0 * s, 970.67 * s, 384.0 * s)
+      ..cubicTo(970.67 * s, 547.07 * s, 866.35 * s, 683.09 * s, 762.67 * s, 775.85 * s)
+      ..cubicTo(715.0 * s, 818.5 * s, 664.0 * s, 855.6 * s, 612.91 * s, 885.59 * s)
+      ..cubicTo(591.06 * s, 898.39 * s, 571.43 * s, 908.50 * s, 555.48 * s, 915.54 * s)
+      ..cubicTo(547.50 * s, 919.04 * s, 540.12 * s, 921.94 * s, 533.50 * s, 924.07 * s)
+      ..cubicTo(527.70 * s, 925.87 * s, 519.85 * s, 928.0 * s, 512.0 * s, 928.0 * s)
+      ..cubicTo(504.19 * s, 928.0 * s, 496.30 * s, 925.87 * s, 490.50 * s, 924.03 * s)
+      ..cubicTo(483.88 * s, 921.90 * s, 476.50 * s, 919.0 * s, 468.52 * s, 915.54 * s)
+      ..cubicTo(452.57 * s, 908.50 * s, 432.94 * s, 898.39 * s, 411.14 * s, 885.59 * s)
+      ..cubicTo(360.0 * s, 855.6 * s, 309.0 * s, 818.5 * s, 261.33 * s, 775.85 * s)
+      ..cubicTo(157.65 * s, 683.09 * s, 53.33 * s, 547.07 * s, 53.33 * s, 384.0 * s)
+      ..cubicTo(53.33 * s, 215.34 * s, 197.42 * s, 96.0 * s, 341.33 * s, 96.0 * s)
+      ..cubicTo(400.0 * s, 96.0 * s, 463.36 * s, 112.94 * s, 511.91 * s, 162.56 * s)
+      ..close();
+
+    if (glow) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withValues(alpha: 0.44)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7.5),
+      );
+    }
+    canvas.drawPath(path, Paint()..color = color..style = PaintingStyle.fill);
+  }
+
+  @override
+  bool shouldRepaint(covariant _FilledHeartPainter old) =>
+      old.color != color || old.glow != glow;
+}
+
+class EnnvoRepostIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final bool active;
+
+  const EnnvoRepostIcon({
+    super.key,
+    this.size = 27,
+    required this.color,
+    this.active = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _RoundedRepostPainter(color: color, active: active),
+    );
+  }
+}
+
+class _RoundedRepostPainter extends CustomPainter {
+  final Color color;
+  final bool active;
+
+  const _RoundedRepostPainter({required this.color, required this.active});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (active ? 2.35 : 2.1) * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (active) {
+      final glowPaint = Paint()
+        ..color = color.withValues(alpha: 0.35)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.2 * s
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5);
+      _drawArrows(canvas, s, glowPaint);
+    }
+    _drawArrows(canvas, s, paint);
+  }
+
+  void _drawArrows(Canvas canvas, double s, Paint paint) {
+    // Top smooth loop going right + rounded arrowhead
+    final top = Path()
+      ..moveTo(4.2 * s, 11.4 * s)
+      ..lineTo(4.2 * s, 9.6 * s)
+      ..cubicTo(4.2 * s, 6.9 * s, 6.2 * s, 5.4 * s, 9.2 * s, 5.4 * s)
+      ..lineTo(18.6 * s, 5.4 * s);
+    canvas.drawPath(top, paint);
+
+    final topHead = Path()
+      ..moveTo(15.9 * s, 2.9 * s)
+      ..lineTo(19.0 * s, 5.4 * s)
+      ..lineTo(15.9 * s, 7.9 * s);
+    canvas.drawPath(topHead, paint);
+
+    // Bottom smooth loop going left + rounded arrowhead
+    final bottom = Path()
+      ..moveTo(19.8 * s, 12.6 * s)
+      ..lineTo(19.8 * s, 14.4 * s)
+      ..cubicTo(19.8 * s, 17.1 * s, 17.8 * s, 18.6 * s, 14.8 * s, 18.6 * s)
+      ..lineTo(5.4 * s, 18.6 * s);
+    canvas.drawPath(bottom, paint);
+
+    final bottomHead = Path()
+      ..moveTo(8.1 * s, 21.1 * s)
+      ..lineTo(5.0 * s, 18.6 * s)
+      ..lineTo(8.1 * s, 16.1 * s);
+    canvas.drawPath(bottomHead, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoundedRepostPainter old) =>
+      old.color != color || old.active != active;
 }
 
 class EnnvoMicIcon extends StatelessWidget {

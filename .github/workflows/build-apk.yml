@@ -49,9 +49,11 @@ jobs:
 
           cp android_config/google-services.json android/app/google-services.json
 
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
           for dir in android/app/src/main/res/mipmap-*; do
             if [ -d "$dir" ]; then
               cp assets/images/ennvo_icon_512.png "$dir/ic_launcher.png"
+              cp assets/images/ennvo_icon_512.png "$dir/ic_launcher_round.png"
             fi
           done
 
@@ -155,7 +157,9 @@ jobs:
               "<uses-permission android:name=\"android.permission.INTERNET\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>",
-              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>"
+              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
+              "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>"
             ].filter((p) => !manifest.includes(p.match(/name="([^"]+)"/)[1]));
 
             if (perms.length > 0) {

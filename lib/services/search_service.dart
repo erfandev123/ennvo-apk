@@ -7,6 +7,9 @@ class SearchService {
   static final SearchService instance = SearchService._();
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  List<EnnvoUser> _cachedUsers = const [];
+
+  List<EnnvoUser> get cachedUsers => _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
 
   static const List<EnnvoUser> fallbackCreators = [
     EnnvoUser(
@@ -72,9 +75,11 @@ class SearchService {
     try {
       final snap = await _db.collection('users').limit(limitCount).get();
       final list = snap.docs.map(EnnvoUser.fromDoc).toList();
-      return list.isEmpty ? fallbackCreators : list;
+      final resolved = list.isEmpty ? fallbackCreators : list;
+      _cachedUsers = resolved;
+      return resolved;
     } catch (_) {
-      return fallbackCreators;
+      return _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
     }
   }
 

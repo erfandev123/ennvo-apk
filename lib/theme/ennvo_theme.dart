@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class EnnvoColors {
   static const Color primaryBlue = Color(0xFF0A84FF);
@@ -24,10 +25,22 @@ class EnnvoColors {
   static const Color darkTextPrimary = Color(0xFFF8FAFC);
   static const Color darkTextMuted = Color(0xFF94A3B8);
 
-  static const Color goldBookmark = Color(0xFFFFD700);
+  static const Color goldBookmark = Color(0xFFFACC15);
   static const Color unreadRed = Color(0xFFFE2C55);
   static const Color danger = Color(0xFFE11D48);
   static const Color success = Color(0xFF10B981);
+}
+
+SystemUiOverlayStyle ennvoSystemOverlayStyle({required bool isDarkSurface}) {
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: isDarkSurface ? Brightness.light : Brightness.dark,
+    statusBarBrightness: isDarkSurface ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: isDarkSurface ? Colors.black : Colors.white,
+    systemNavigationBarDividerColor: isDarkSurface ? Colors.transparent : const Color(0xFFF1F5F9),
+    systemNavigationBarIconBrightness: isDarkSurface ? Brightness.light : Brightness.dark,
+    systemNavigationBarContrastEnforced: false,
+  );
 }
 
 class EnnvoTheme {

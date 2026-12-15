@@ -1,6 +1,6 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../theme/ennvo_theme.dart';
+import 'ennvo_media_image.dart';
 
 class EnnvoAvatar extends StatelessWidget {
   final String imageUrl;
@@ -25,56 +25,68 @@ class EnnvoAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final initial = fallbackName.trim().isNotEmpty ? fallbackName.trim()[0].toUpperCase() : 'E';
-    final cachePx = (radius * 4).clamp(72, 240).toInt();
+    final diameter = radius * 2;
+    final cachePx = (radius * 4).clamp(80, 260).toInt();
 
-    Widget circle = Container(
-      width: radius * 2,
-      height: radius * 2,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: EnnvoColors.softBlueWash,
-        border: ringColor != null ? Border.all(color: ringColor!, width: ringWidth) : null,
-      ),
+    Widget fallbackWidget(BuildContext _) => Container(
+          width: diameter,
+          height: diameter,
+          color: EnnvoColors.softBlueWash,
+          alignment: Alignment.center,
+          child: Text(
+            initial,
+            style: TextStyle(
+              color: EnnvoColors.royalBlue,
+              fontWeight: FontWeight.w600,
+              fontSize: radius * 0.72,
+            ),
+          ),
+        );
+
+    final Widget innerPhoto = SizedBox(
+      width: diameter,
+      height: diameter,
       child: ClipOval(
         child: imageUrl.trim().isNotEmpty
-            ? CachedNetworkImage(
-                imageUrl: imageUrl,
+            ? EnnvoMediaImage(
+                source: imageUrl,
+                width: diameter,
+                height: diameter,
                 fit: BoxFit.cover,
+                alignment: Alignment.center,
                 memCacheWidth: cachePx,
                 memCacheHeight: cachePx,
-                placeholder: (_, __) => Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      color: EnnvoColors.royalBlue,
-                      fontWeight: FontWeight.w600,
-                      fontSize: radius * 0.72,
-                    ),
-                  ),
-                ),
-                errorWidget: (_, __, ___) => Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      color: EnnvoColors.royalBlue,
-                      fontWeight: FontWeight.w600,
-                      fontSize: radius * 0.72,
-                    ),
-                  ),
-                ),
+                placeholder: fallbackWidget,
+                errorWidget: fallbackWidget,
               )
-            : Center(
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: EnnvoColors.royalBlue,
-                    fontWeight: FontWeight.w600,
-                    fontSize: radius * 0.72,
-                  ),
-                ),
-              ),
+            : fallbackWidget(context),
       ),
     );
+
+    final Widget circle = ringColor == null
+        ? innerPhoto
+        : SizedBox(
+            width: diameter,
+            height: diameter,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                innerPhoto,
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: ringColor!,
+                        width: ringWidth,
+                        strokeAlign: BorderSide.strokeAlignInside,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
 
     if (!showOnlineDot || !isOnline) return circle;
 
@@ -86,8 +98,8 @@ class EnnvoAvatar extends StatelessWidget {
           right: -1,
           bottom: -1,
           child: Container(
-            width: radius * 0.56,
-            height: radius * 0.56,
+            width: radius * 0.54,
+            height: radius * 0.54,
             decoration: BoxDecoration(
               color: EnnvoColors.success,
               shape: BoxShape.circle,

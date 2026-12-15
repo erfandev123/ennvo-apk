@@ -258,4 +258,65 @@ void main() {
     expect(tokens.where((t) => t.isHashtag).map((t) => t.text).toList(), ['#ennvo', '#music']);
     expect(tokens.map((t) => t.text).join(), 'Morning vibes #ennvo #music Dhaka');
   });
+
+  test('orderShareFriends prioritizes recent Messages peers and excludes self', () {
+    const friends = [
+      EnnvoUser(uid: 'me', name: 'Me', username: 'me', email: '', avatar: ''),
+      EnnvoUser(uid: 'u1', name: 'Maya', username: 'maya', email: '', avatar: ''),
+      EnnvoUser(uid: 'u2', name: 'Rafi', username: 'rafi', email: '', avatar: ''),
+      EnnvoUser(uid: 'u3', name: 'Sara', username: 'sara', email: '', avatar: ''),
+    ];
+
+    final ordered = orderShareFriends(friends, ['u3', 'u2'], excludeUid: 'me');
+    expect(ordered.map((u) => u.uid).toList(), ['u3', 'u2', 'u1']);
+  });
+
+  test('filterVisibleCommentReplies shows only creator replies inline unless expanded', () {
+    const replies = [
+      ReelComment(id: 'c1', authorId: 'other1', authorName: 'A', authorAvatar: '', text: 'Nice'),
+      ReelComment(id: 'c2', authorId: 'creator1', authorName: 'Host', authorAvatar: '', text: 'Thank you!'),
+      ReelComment(id: 'c3', authorId: 'other2', authorName: 'B', authorAvatar: '', text: 'Agree'),
+    ];
+
+    final collapsed = filterVisibleCommentReplies(
+      replies: replies,
+      creatorId: 'creator1',
+      expanded: false,
+    );
+    expect(collapsed.visible.map((c) => c.id).toList(), ['c2']);
+    expect(collapsed.hiddenCount, 2);
+
+    final expanded = filterVisibleCommentReplies(
+      replies: replies,
+      creatorId: 'creator1',
+      expanded: true,
+    );
+    expect(expanded.visible.length, 3);
+    expect(expanded.hiddenCount, 0);
+  });
+
+  test('shouldScrollMarqueeText, buildAutoUsername, and formatReverseGeocodedLocation behave cleanly', () {
+    expect(shouldScrollMarqueeText(textWidth: 140, maxWidth: 160), false);
+    expect(shouldScrollMarqueeText(textWidth: 210, maxWidth: 160), true);
+
+    expect(buildAutoUsername('Rita', 'Akter'), 'ritaakter');
+    expect(buildAutoUsername('Md. Rafiul', 'Islam 99'), 'mdrafiulislam99');
+
+    expect(
+      formatReverseGeocodedLocation(
+        villageOrArea: 'Dhanmondi',
+        districtOrCity: 'Dhaka',
+        country: 'Bangladesh',
+      ),
+      'Dhanmondi, Dhaka, Bangladesh',
+    );
+    expect(
+      formatReverseGeocodedLocation(
+        villageOrArea: 'Dhaka',
+        districtOrCity: 'Dhaka',
+        country: 'Bangladesh',
+      ),
+      'Dhaka, Bangladesh',
+    );
+  });
 }

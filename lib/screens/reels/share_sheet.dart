@@ -7,6 +7,7 @@ import '../../services/chat_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 
@@ -40,8 +41,10 @@ class ReelShareSheet extends StatefulWidget {
 
 class _ReelShareSheetState extends State<ReelShareSheet> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _friendsScrollCtrl = ScrollController();
   final Set<String> _selectedFriendIds = {};
   List<EnnvoUser> _friends = [];
+  int _visibleFriendLimit = 15;
   String _query = '';
   bool _sending = false;
 
@@ -51,19 +54,40 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   @override
   void initState() {
     super.initState();
-    _loadFriends();
+    _friends = orderShareFriends(
+      SearchService.instance.cachedUsers,
+      ChatService.instance.cachedRecentPeerIds,
+      excludeUid: widget.currentUser.uid,
+    );
+    _friendsScrollCtrl.addListener(_onFriendsScroll);
+    _refreshFriends();
   }
 
-  Future<void> _loadFriends() async {
-    final all = await SearchService.instance.fetchUsersDirectory(limitCount: 30);
+  void _onFriendsScroll() {
+    if (!_friendsScrollCtrl.hasClients) return;
+    if (_friendsScrollCtrl.position.extentAfter < 180) {
+      if (_visibleFriendLimit < _friends.length) {
+        setState(() => _visibleFriendLimit += 15);
+      }
+    }
+  }
+
+  Future<void> _refreshFriends() async {
+    final all = await SearchService.instance.fetchUsersDirectory(limitCount: 60);
     if (!mounted) return;
     setState(() {
-      _friends = all.where((u) => u.uid != widget.currentUser.uid).toList();
+      _friends = orderShareFriends(
+        all,
+        ChatService.instance.cachedRecentPeerIds,
+        excludeUid: widget.currentUser.uid,
+      );
     });
   }
 
   @override
   void dispose() {
+    _friendsScrollCtrl.removeListener(_onFriendsScroll);
+    _friendsScrollCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -126,11 +150,12 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
     final isOwner = widget.reel.authorId == widget.currentUser.uid;
     final hasSelection = _selectedFriendIds.isNotEmpty;
 
-    final visibleFriends = _query.trim().isEmpty
+    final filteredFriends = _query.trim().isEmpty
         ? _friends
         : _friends
             .where((u) => '${u.name} ${u.username}'.toLowerCase().contains(_query.trim().toLowerCase()))
             .toList();
+    final visibleFriends = filteredFriends.take(_visibleFriendLimit).toList();
 
     return Container(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -157,7 +182,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
             ),
             const SizedBox(height: 14),
 
-            // Top Search Bar (no copy link or reel preview box above it)
+            // Top Search Bar
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18),
               child: TextField(
@@ -185,11 +210,12 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
             ),
             const SizedBox(height: 14),
 
-            // Selectable Friends Row
-            if (visibleFriends.isNotEmpty)
+            // Selectable Friends Row (paginated 15 at a time, recent Messages friends first, NO divider below)
+            if (visibleFriends.isNotEmpty) ...[
               SizedBox(
-                height: 94,
+                height: 92,
                 child: ListView.separated(
+                  controller: _friendsScrollCtrl,
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   scrollDirection: Axis.horizontal,
                   itemCount: visibleFriends.length,
@@ -254,13 +280,13 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                   },
                 ),
               ),
-
-            const Divider(height: 18),
+              const SizedBox(height: 10),
+            ],
 
             // If friend(s) selected -> show fast Send button; otherwise show action circles
             if (hasSelection)
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+                padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton.icon(
@@ -318,7 +344,11 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                     ),
                     const SizedBox(width: 14),
                     _ShareActionCircle(
-                      iconBuilder: (tint) => Icon(Icons.repeat_rounded, color: tint, size: 22),
+                      iconBuilder: (tint) => EnnvoRepostIcon(
+                        size: 22,
+                        color: tint,
+                        active: widget.isReposted,
+                      ),
                       label: widget.isReposted ? 'Reposted' : 'Repost',
                       active: widget.isReposted,
                       onTap: () {

@@ -1,9 +1,11 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/feed_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_media_image.dart';
 
 class CreateContentSheet extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -21,9 +23,19 @@ class CreateContentSheet extends StatefulWidget {
 
 class _CreateContentSheetState extends State<CreateContentSheet> {
   static const List<String> _categories = ['Trending', 'Music', 'Comedy', 'Gaming', 'Tech', 'Lifestyle'];
+  static const List<({String hex, Color start, Color end})> _bgSwatches = [
+    (hex: '', start: Color(0xFFF1F5F9), end: Color(0xFFE2E8F0)),
+    (hex: '#2563EB', start: Color(0xFF2563EB), end: Color(0xFF38BDF8)),
+    (hex: '#7C3AED', start: Color(0xFF7C3AED), end: Color(0xFFEC4899)),
+    (hex: '#0F172A', start: Color(0xFF0F172A), end: Color(0xFF1E40AF)),
+    (hex: '#059669', start: Color(0xFF059669), end: Color(0xFF0EA5E9)),
+    (hex: '#EA580C', start: Color(0xFFEA580C), end: Color(0xFFF43F5E)),
+  ];
 
+  final ImagePicker _picker = ImagePicker();
   late String _mode;
   String _category = 'Trending';
+  String _selectedBgColor = '';
   bool _publishing = false;
   String? _error;
 
@@ -45,6 +57,27 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
     super.dispose();
   }
 
+  Future<void> _pickGalleryPhoto() async {
+    try {
+      final XFile? file = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1080,
+        maxHeight: 1350,
+        imageQuality: 78,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty || !mounted) return;
+      setState(() {
+        _mediaUrlCtrl.text = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not pick photo from gallery.');
+      }
+    }
+  }
+
   Future<void> _publish() async {
     if (_publishing) return;
     setState(() {
@@ -58,6 +91,7 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
           user: widget.currentUser,
           text: _captionCtrl.text,
           mediaUrl: media,
+          bgColor: _selectedBgColor.isNotEmpty ? _selectedBgColor : '#0A84FF',
         );
       } else {
         await FeedService.instance.createPost(
@@ -67,6 +101,7 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
           mediaUrls: media.isNotEmpty ? [media] : const [],
           category: _category,
           songTitle: _songCtrl.text.trim().isNotEmpty ? _songCtrl.text.trim() : null,
+          bgColor: media.isEmpty && _selectedBgColor.isNotEmpty ? _selectedBgColor : null,
         );
       }
       if (mounted) {
@@ -94,9 +129,14 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final hasMedia = _mediaUrlCtrl.text.trim().isNotEmpty;
+    final activeSwatch = _bgSwatches.firstWhere(
+      (s) => s.hex == _selectedBgColor,
+      orElse: () => _bgSwatches.first,
+    );
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
+      height: MediaQuery.of(context).size.height * 0.86,
       padding: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
         color: bg,
@@ -150,7 +190,6 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Mode switcher (Post / Reel / Story)
                   Row(
                     children: [
                       _ModePill(label: 'Post', selected: _mode == 'post', onTap: () => setState(() => _mode = 'post')),
@@ -171,37 +210,120 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
                       ),
                       child: Text(_error!, style: const TextStyle(color: Color(0xFFBE123C), fontSize: 12.5)),
                     ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      EnnvoAvatar(imageUrl: widget.currentUser.avatar, fallbackName: widget.currentUser.name, radius: 20),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _captionCtrl,
-                          maxLines: 5,
-                          minLines: 3,
-                          style: TextStyle(fontSize: 15, color: fg),
-                          decoration: InputDecoration(
-                            hintText: _mode == 'story'
-                                ? 'Share a quick story update...'
-                                : _mode == 'reel'
-                                    ? 'Describe your reel with #hashtags...'
-                                    : "What's on your mind?",
-                            hintStyle: TextStyle(color: muted, fontSize: 15),
-                            border: InputBorder.none,
-                          ),
+                  if (_selectedBgColor.isNotEmpty && !hasMedia && _mode != 'reel')
+                    Container(
+                      height: 190,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [activeSwatch.start, activeSwatch.end],
+                        ),
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      alignment: Alignment.center,
+                      child: TextField(
+                        controller: _captionCtrl,
+                        textAlign: TextAlign.center,
+                        maxLines: 4,
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white),
+                        decoration: InputDecoration(
+                          hintText: 'Write your highlight...',
+                          hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 19),
+                          border: InputBorder.none,
                         ),
                       ),
-                    ],
-                  ),
+                    )
+                  else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        EnnvoAvatar(imageUrl: widget.currentUser.avatar, fallbackName: widget.currentUser.name, radius: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _captionCtrl,
+                            maxLines: 5,
+                            minLines: 3,
+                            style: TextStyle(fontSize: 15, color: fg),
+                            decoration: InputDecoration(
+                              hintText: _mode == 'story'
+                                  ? 'Share a quick story update...'
+                                  : _mode == 'reel'
+                                      ? 'Describe your reel with #hashtags...'
+                                      : "What's on your mind?",
+                              hintStyle: TextStyle(color: muted, fontSize: 15),
+                              border: InputBorder.none,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (_mode != 'reel' && !hasMedia) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: _bgSwatches.map((sw) {
+                        final selected = _selectedBgColor == sw.hex;
+                        return GestureDetector(
+                          onTap: () => setState(() => _selectedBgColor = sw.hex),
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            margin: const EdgeInsets.only(right: 10),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(colors: [sw.start, sw.end]),
+                              border: Border.all(
+                                color: selected ? EnnvoColors.primaryBlue : Colors.grey.withValues(alpha: 0.3),
+                                width: selected ? 2.5 : 1,
+                              ),
+                            ),
+                            child: sw.hex.isEmpty
+                                ? const Icon(Icons.format_clear_rounded, size: 14, color: Color(0xFF475569))
+                                : null,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
                   const SizedBox(height: 14),
+                  if (_mode != 'reel') ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _pickGalleryPhoto,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: EnnvoColors.primaryBlue,
+                              side: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                            icon: const Icon(Icons.photo_library_outlined, size: 19),
+                            label: Text(
+                              hasMedia ? 'Change Gallery Photo' : 'Pick Photo from Gallery',
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ),
+                        if (hasMedia) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            onPressed: () => setState(() => _mediaUrlCtrl.clear()),
+                            icon: const Icon(Icons.close_rounded, color: EnnvoColors.danger),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   TextField(
                     controller: _mediaUrlCtrl,
                     onChanged: (_) => setState(() {}),
                     style: TextStyle(fontSize: 13.5, color: fg),
                     decoration: InputDecoration(
-                      labelText: _mode == 'reel' ? 'Video URL (.mp4)' : 'Photo / Media URL (optional)',
+                      labelText: _mode == 'reel' ? 'Video URL (.mp4)' : 'Or paste Photo URL (optional)',
                       labelStyle: TextStyle(color: muted, fontSize: 13),
                       prefixIcon: const Icon(Icons.link_rounded, color: EnnvoColors.primaryBlue, size: 19),
                       filled: true,
@@ -216,17 +338,17 @@ class _CreateContentSheetState extends State<CreateContentSheet> {
                       ),
                     ),
                   ),
-                  if (_mediaUrlCtrl.text.trim().isNotEmpty && _mode != 'reel') ...[
+                  if (hasMedia && _mode != 'reel') ...[
                     const SizedBox(height: 12),
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: CachedNetworkImage(
-                        imageUrl: _mediaUrlCtrl.text.trim(),
-                        height: 180,
+                      borderRadius: BorderRadius.circular(24),
+                      child: EnnvoMediaImage(
+                        source: _mediaUrlCtrl.text.trim(),
+                        height: 190,
                         width: double.infinity,
                         fit: BoxFit.cover,
                         memCacheWidth: 720,
-                        errorWidget: (_, __, ___) => Container(
+                        errorWidget: (_) => Container(
                           height: 90,
                           color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
                           alignment: Alignment.center,

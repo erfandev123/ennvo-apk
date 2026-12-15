@@ -137,3 +137,76 @@ List<({String text, bool isHashtag})> splitCaptionTokens(String text) {
   return out;
 }
 
+/// Orders Share Sheet friends so people at the top of Messages conversations appear first.
+List<EnnvoUser> orderShareFriends(
+  List<EnnvoUser> friends,
+  List<String> recentPeerIds, {
+  String excludeUid = '',
+}) {
+  final seen = <String>{};
+  final byId = <String, EnnvoUser>{};
+  final rest = <EnnvoUser>[];
+
+  for (final u in friends) {
+    if (u.uid.isEmpty || u.uid == excludeUid || !seen.add(u.uid)) continue;
+    byId[u.uid] = u;
+    rest.add(u);
+  }
+
+  final ordered = <EnnvoUser>[];
+  final placed = <String>{};
+  for (final pid in recentPeerIds) {
+    final match = byId[pid];
+    if (match != null && placed.add(pid)) {
+      ordered.add(match);
+    }
+  }
+  for (final u in rest) {
+    if (placed.add(u.uid)) {
+      ordered.add(u);
+    }
+  }
+  return ordered;
+}
+
+/// By default shows ONLY creator replies inline; non-creator replies stay hidden behind "See replies (N)".
+({List<ReelComment> visible, int hiddenCount}) filterVisibleCommentReplies({
+  required List<ReelComment> replies,
+  required String creatorId,
+  required bool expanded,
+}) {
+  if (expanded) {
+    return (visible: replies, hiddenCount: 0);
+  }
+  final creatorOnly = replies.where((r) => creatorId.isNotEmpty && r.authorId == creatorId).toList();
+  return (
+    visible: creatorOnly,
+    hiddenCount: replies.length - creatorOnly.length,
+  );
+}
+
+bool shouldScrollMarqueeText({required double textWidth, required double maxWidth}) {
+  return textWidth > maxWidth + 2.0;
+}
+
+String buildAutoUsername(String firstName, String lastName) {
+  final combined = '${firstName.trim()}${lastName.trim()}';
+  final cleaned = combined.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+  if (cleaned.length < 2) return cleaned;
+  return cleaned.length > 18 ? cleaned.substring(0, 18) : cleaned;
+}
+
+String formatReverseGeocodedLocation({
+  String? villageOrArea,
+  String? districtOrCity,
+  String? country,
+}) {
+  final parts = <String>[];
+  for (final raw in [villageOrArea, districtOrCity, country]) {
+    final clean = (raw ?? '').trim();
+    if (clean.isEmpty) continue;
+    final duplicate = parts.any((p) => p.toLowerCase() == clean.toLowerCase());
+    if (!duplicate) parts.add(clean);
+  }
+  return parts.isEmpty ? 'Dhaka, Bangladesh' : parts.join(', ');
+}

@@ -13,15 +13,12 @@ import 'utils/discovery_logic.dart';
 
 const String _kWelcomeSeenKey = 'ennvo_welcome_seen_v1';
 
+final RouteObserver<PageRoute<dynamic>> ennvoRouteObserver = RouteObserver<PageRoute<dynamic>>();
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: Colors.transparent,
-    ),
-  );
+  SystemChrome.setSystemUIOverlayStyle(ennvoSystemOverlayStyle(isDarkSurface: false));
 
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -139,17 +136,21 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
       theme: EnnvoTheme.light(),
       darkTheme: EnnvoTheme.dark(),
       themeMode: _themeMode,
-      home: Stack(
-        fit: StackFit.expand,
-        children: [
-          mainContent,
-          if (_showSplash)
-            _EnnvoIntroSplash(
-              onCompleted: () {
-                if (mounted) setState(() => _showSplash = false);
-              },
-            ),
-        ],
+      navigatorObservers: [ennvoRouteObserver],
+      home: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: ennvoSystemOverlayStyle(isDarkSurface: _themeMode == ThemeMode.dark),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            mainContent,
+            if (_showSplash)
+              _EnnvoIntroSplash(
+                onCompleted: () {
+                  if (mounted) setState(() => _showSplash = false);
+                },
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/user_service.dart';
@@ -193,7 +194,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+      child: Scaffold(
       backgroundColor: bg,
       appBar: AppBar(
         backgroundColor: bg,
@@ -353,6 +356,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
         ],
+      ),
       ),
     );
   }

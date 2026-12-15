@@ -7,11 +7,13 @@ import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
+import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 import 'comments_sheet.dart';
 import 'share_sheet.dart';
 
@@ -71,10 +73,14 @@ class _ReelsScreenState extends State<ReelsScreen> {
   }
 
   Future<void> _bootstrapReels() async {
+    // Pre-warm friends directory so Share Sheet opens instantaneously
+    SearchService.instance.fetchUsersDirectory(limitCount: 40);
+
     if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
       setState(() {
         _rawReels = widget.initialReels!;
       });
+      _precacheAdjacentThumbnails(_activeIndex, widget.initialReels!);
       _followingSub = ReelsService.instance
           .subscribeFollowingIds(widget.currentUser.uid)
           .listen((ids) {
@@ -92,11 +98,13 @@ class _ReelsScreenState extends State<ReelsScreen> {
         _seenIds = seen;
         _notInterestedIds = notInterested;
       });
+      _precacheAdjacentThumbnails(_activeIndex, _filteredReels);
     }
 
     _reelsSub = ReelsService.instance.subscribeReels().listen((fetched) {
       if (!mounted) return;
       setState(() => _rawReels = fetched);
+      _precacheAdjacentThumbnails(_activeIndex, _filteredReels);
     });
 
     _followingSub = ReelsService.instance
@@ -105,6 +113,17 @@ class _ReelsScreenState extends State<ReelsScreen> {
       if (!mounted) return;
       setState(() => _followingIds = ids);
     });
+  }
+
+  void _precacheAdjacentThumbnails(int idx, List<ReelPost> reels) {
+    if (!mounted || reels.isEmpty) return;
+    for (var i = idx - 1; i <= idx + 2; i++) {
+      if (i < 0 || i >= reels.length) continue;
+      final url = reels[i].thumbnailUrl?.trim() ?? '';
+      if (url.startsWith('http')) {
+        precacheImage(CachedNetworkImageProvider(url), context);
+      }
+    }
   }
 
   @override
@@ -136,6 +155,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
       _anyCommentsOpen = false;
       _anyHoldBoost = false;
     });
+    _precacheAdjacentThumbnails(index, reels);
     _seenTimer?.cancel();
     if (index >= 0 && index < reels.length) {
       final reel = reels[index];
@@ -324,18 +344,18 @@ class _ReelsScreenState extends State<ReelsScreen> {
                         onTap: widget.onOpenSearch,
                         behavior: HitTestBehavior.opaque,
                         child: Container(
-                          width: 36,
-                          height: 36,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.34),
                             shape: BoxShape.circle,
                           ),
                           alignment: Alignment.center,
-                          child: const EnnvoSearchIcon(size: 19, color: Colors.white),
+                          child: const EnnvoSearchIcon(size: 21.5, color: Colors.white, bold: true),
                         ),
                       )
                     else
-                      const SizedBox(width: 36),
+                      const SizedBox(width: 38),
                   ],
                 ),
               ),
@@ -450,7 +470,7 @@ class _ReelPlayerCard extends StatefulWidget {
   State<_ReelPlayerCard> createState() => _ReelPlayerCardState();
 }
 
-class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProviderStateMixin {
+class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderStateMixin {
   static const List<Color> _heartColors = [
     EnnvoColors.primaryBlue,
     Color(0xFFEF4444), // Red
@@ -492,6 +512,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
   bool _holdTriggeredThisPress = false;
 
   late AnimationController _discController;
+  late AnimationController _floatCtrl;
 
   @override
   void initState() {
@@ -508,6 +529,10 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
       vsync: this,
       duration: const Duration(seconds: 7),
     );
+    _floatCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    )..repeat(reverse: true);
 
     _initVideo();
     _loadUserInteractions();
@@ -579,6 +604,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
 
   @override
   void dispose() {
+    _floatCtrl.dispose();
     _discController.dispose();
     _controller?.dispose();
     super.dispose();
@@ -874,11 +900,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
           leading: EnnvoAvatar(imageUrl: a.avatar, fallbackName: a.name, radius: 19),
           title: Text(a.name, style: const TextStyle(fontWeight: FontWeight.w500)),
           subtitle: Text(a.type == 'repost' ? 'Reposted this reel' : 'Liked this reel'),
-          trailing: Icon(
-            a.type == 'repost' ? Icons.repeat_rounded : Icons.favorite_rounded,
-            size: 18,
-            color: EnnvoColors.primaryBlue,
-          ),
+          trailing: a.type == 'repost'
+              ? const EnnvoRepostIcon(size: 19, color: EnnvoColors.primaryBlue, active: true)
+              : const EnnvoHeartIcon(size: 18, filled: true, color: EnnvoColors.primaryBlue, glow: false),
           onTap: () {
             Navigator.of(ctx).pop();
             widget.onOpenProfile?.call(
@@ -915,10 +939,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                   border: Border.all(color: EnnvoColors.primaryBlue, width: 2),
                 ),
                 child: ClipOval(
-                  child: CachedNetworkImage(
-                    imageUrl: widget.reel.authorAvatar,
+                  child: EnnvoMediaImage(
+                    source: widget.reel.authorAvatar,
                     fit: BoxFit.cover,
                     memCacheWidth: 140,
+                    errorWidget: (_) => const Icon(Icons.music_note, color: Colors.white),
                   ),
                 ),
               ),
@@ -977,10 +1002,10 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
       builder: (context, constraints) {
         final viewW = constraints.maxWidth;
         final viewH = constraints.maxHeight;
-        final glassNavHeight = mediaPad.bottom + 76.0;
-        final bottomClearance = widget.hasFloatingGlassNav ? glassNavHeight + 12.0 : 14.0;
-        final timelineBottom = widget.hasFloatingGlassNav ? glassNavHeight : 0.0;
-        final splitVideoHeight = (viewH * 0.34).clamp(190.0, 290.0);
+        final glassNavTop = mediaPad.bottom + 70.0;
+        final bottomClearance = widget.hasFloatingGlassNav ? glassNavTop + 6.0 : 14.0;
+        final timelineBottom = widget.hasFloatingGlassNav ? glassNavTop - 2.0 : 0.0;
+        final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
         final captionTokens = splitCaptionTokens(widget.reel.text);
 
         return Column(
@@ -1023,11 +1048,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                         fit: StackFit.expand,
                         children: [
                           if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
-                            CachedNetworkImage(
-                              imageUrl: widget.reel.thumbnailUrl!,
+                            EnnvoMediaImage(
+                              source: widget.reel.thumbnailUrl!,
                               fit: _commentsOpen ? BoxFit.contain : BoxFit.cover,
                               memCacheWidth: 720,
-                              errorWidget: (_, __, ___) => const ColoredBox(color: Colors.black),
+                              errorWidget: (_) => const ColoredBox(color: Colors.black),
                             ),
                           if (ctrl != null && _initialized)
                             FittedBox(
@@ -1128,7 +1153,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                   _ReelRailButton(
                                     onTap: _toggleLike,
                                     icon: EnnvoHeartIcon(
-                                      size: 28,
+                                      size: 31,
                                       filled: _liked,
                                       color: _liked ? EnnvoColors.primaryBlue : Colors.white,
                                     ),
@@ -1137,34 +1162,33 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _openComments,
-                                    icon: const EnnvoIonChatIcon(size: 27, color: Colors.white),
+                                    icon: const EnnvoIonChatIcon(size: 33, color: Colors.white),
                                     label: formatCompactCount(_commentsCount),
                                   ),
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _toggleSave,
                                     icon: EnnvoBookmarkIcon(
-                                      size: 26,
+                                      size: 29,
                                       filled: _saved,
-                                      color: _saved ? EnnvoColors.primaryBlue : Colors.white,
+                                      color: _saved ? EnnvoColors.goldBookmark : Colors.white,
                                     ),
                                     label: formatCompactCount(_savesCount),
                                   ),
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _toggleRepost,
-                                    icon: Icon(
-                                      Icons.repeat_rounded,
+                                    icon: EnnvoRepostIcon(
+                                      size: 29.5,
+                                      active: _reposted,
                                       color: _reposted ? EnnvoColors.skyAccent : Colors.white,
-                                      size: 27,
-                                      shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
                                     ),
                                     label: formatCompactCount(_repostsCount),
                                   ),
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _openShare,
-                                    icon: const EnnvoIonShareIcon(size: 27, color: Colors.white),
+                                    icon: const EnnvoIonShareIcon(size: 29.5, color: Colors.white),
                                     label: 'Share',
                                   ),
                                   const SizedBox(height: 14),
@@ -1177,8 +1201,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                         child: child,
                                       ),
                                       child: Container(
-                                        width: 38,
-                                        height: 38,
+                                        width: 39,
+                                        height: 39,
                                         padding: const EdgeInsets.all(5),
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
@@ -1191,11 +1215,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                           ),
                                         ),
                                         child: ClipOval(
-                                          child: CachedNetworkImage(
-                                            imageUrl: widget.reel.authorAvatar,
+                                          child: EnnvoMediaImage(
+                                            source: widget.reel.authorAvatar,
                                             fit: BoxFit.cover,
                                             memCacheWidth: 100,
-                                            errorWidget: (_, __, ___) =>
+                                            errorWidget: (_) =>
                                                 const Icon(Icons.music_note, color: Colors.white, size: 15),
                                           ),
                                         ),
@@ -1206,10 +1230,10 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                               ),
                             ),
 
-                            // Bottom-Left Bare Floating Friend Avatars + Creator Row + Title/Hashtags + Song
+                            // Bottom-Left Triangular Floating Friend Cluster + Creator Row + Title/Hashtags + Marquee Song
                             Positioned(
                               left: 14,
-                              right: 78,
+                              right: 80,
                               bottom: bottomClearance,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1219,32 +1243,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                     GestureDetector(
                                       onTap: _openSocialActorsSheet,
                                       behavior: HitTestBehavior.opaque,
-                                      child: AnimatedBuilder(
-                                        animation: _discController,
-                                        builder: (_, child) {
-                                          final dy = math.sin(_discController.value * 2 * math.pi) * 2.2;
-                                          return Transform.translate(offset: Offset(0, dy), child: child);
-                                        },
-                                        // Directly on screen (NO enclosing box), touching/overlapping side-by-side
-                                        child: SizedBox(
-                                          width: 28.0 + (socialBubbles.length - 1) * 18.0,
-                                          height: 28,
-                                          child: Stack(
-                                            children: [
-                                              for (var i = 0; i < socialBubbles.length; i++)
-                                                Positioned(
-                                                  left: i * 18.0,
-                                                  child: EnnvoAvatar(
-                                                    imageUrl: socialBubbles[i].avatar,
-                                                    fallbackName: socialBubbles[i].name,
-                                                    radius: 13.5,
-                                                    ringColor: Colors.white,
-                                                    ringWidth: 1.6,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
+                                      child: _SocialTriangleCluster(
+                                        actors: socialBubbles,
+                                        floatAnimation: _floatCtrl,
                                       ),
                                     ),
                                     const SizedBox(height: 10),
@@ -1361,28 +1362,28 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
                                   const SizedBox(height: 8),
                                   GestureDetector(
                                     onTap: _openAudioSheet,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(alpha: 0.36),
-                                        borderRadius: BorderRadius.circular(999),
-                                        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.music_note_rounded,
-                                              size: 13, color: EnnvoColors.skyAccent),
-                                          const SizedBox(width: 5),
-                                          Flexible(
-                                            child: Text(
-                                              '${widget.reel.songTitle} · ${widget.reel.songArtist}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(color: Colors.white, fontSize: 11.5),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(maxWidth: viewW * 0.56),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.36),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.music_note_rounded,
+                                                size: 13, color: EnnvoColors.skyAccent),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: _MarqueeSongLabel(
+                                                text: '${widget.reel.songTitle} · ${widget.reel.songArtist}',
+                                              ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1475,20 +1476,27 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with SingleTickerProvi
               ),
             ),
 
-            // Embedded Split Comments Sheet underneath the shrunken Reel video
+            // Embedded Split Comments Sheet underneath the shrunken Reel video (always sits ABOVE Glass Nav bar when keyboard is closed)
             if (_commentsOpen)
               Expanded(
-                child: ReelCommentsSheet(
-                  reel: widget.reel.copyWith(commentsCount: _commentsCount),
-                  currentUser: widget.currentUser,
-                  embedded: true,
-                  onClose: _closeComments,
-                  onCommentAdded: () => setState(() => _commentsCount += 1),
-                  onCommentDeleted: () {
-                    setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
-                  },
-                  onOpenProfile: widget.onOpenProfile,
-                  onRequireAccount: widget.onRequireAccount,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: (widget.hasFloatingGlassNav && MediaQuery.of(context).viewInsets.bottom < 40)
+                        ? glassNavTop + 4.0
+                        : 0.0,
+                  ),
+                  child: ReelCommentsSheet(
+                    reel: widget.reel.copyWith(commentsCount: _commentsCount),
+                    currentUser: widget.currentUser,
+                    embedded: true,
+                    onClose: _closeComments,
+                    onCommentAdded: () => setState(() => _commentsCount += 1),
+                    onCommentDeleted: () {
+                      setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
+                    },
+                    onOpenProfile: widget.onOpenProfile,
+                    onRequireAccount: widget.onRequireAccount,
+                  ),
                 ),
               ),
           ],
@@ -1590,6 +1598,182 @@ class _AnimatedFloatingHeartState extends State<_AnimatedFloatingHeart>
           Shadow(color: widget.particle.color.withValues(alpha: 0.45), blurRadius: 16),
         ],
       ),
+    );
+  }
+}
+
+class _SocialTriangleCluster extends StatelessWidget {
+  final List<ReelInteractionActor> actors;
+  final Animation<double> floatAnimation;
+
+  const _SocialTriangleCluster({
+    required this.actors,
+    required this.floatAnimation,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final count = actors.length.clamp(0, 3);
+    if (count == 0) return const SizedBox.shrink();
+
+    // Triangular coordinates (Left, Top-Center, Right) without any enclosing container
+    final List<Offset> positions = switch (count) {
+      1 => const [Offset(2, 6)],
+      2 => const [Offset(0, 10), Offset(28, 0)],
+      _ => const [Offset(0, 18), Offset(20, 0), Offset(38, 20)],
+    };
+
+    final double boxW = switch (count) {
+      1 => 42,
+      2 => 68,
+      _ => 78,
+    };
+    final double boxH = switch (count) {
+      1 => 44,
+      2 => 50,
+      _ => 60,
+    };
+
+    return SizedBox(
+      width: boxW,
+      height: boxH,
+      child: AnimatedBuilder(
+        animation: floatAnimation,
+        builder: (_, __) {
+          final phase = floatAnimation.value * 2 * math.pi;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (var i = 0; i < count; i++)
+                _buildActorNode(
+                  actors[i],
+                  positions[i],
+                  dx: math.cos(phase + i * 1.4) * 1.4,
+                  dy: math.sin(phase + i * 1.1) * 2.2,
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildActorNode(
+    ReelInteractionActor actor,
+    Offset base, {
+    required double dx,
+    required double dy,
+  }) {
+    final isRepost = actor.type == 'repost';
+    return Positioned(
+      left: base.dx + dx,
+      top: base.dy + dy,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          EnnvoAvatar(
+            imageUrl: actor.avatar,
+            fallbackName: actor.name,
+            radius: 17,
+            ringColor: Colors.white,
+            ringWidth: 1.8,
+          ),
+          Positioned(
+            right: -3,
+            bottom: -3,
+            child: Container(
+              width: 17,
+              height: 17,
+              decoration: BoxDecoration(
+                color: isRepost ? const Color(0xFF0EA5E9) : EnnvoColors.primaryBlue,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.4),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black38, blurRadius: 4),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: isRepost
+                  ? const EnnvoRepostIcon(size: 10.5, color: Colors.white)
+                  : const EnnvoHeartIcon(size: 10.5, color: Colors.white, filled: true, glow: false),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MarqueeSongLabel extends StatefulWidget {
+  final String text;
+  const _MarqueeSongLabel({required this.text});
+
+  @override
+  State<_MarqueeSongLabel> createState() => _MarqueeSongLabelState();
+}
+
+class _MarqueeSongLabelState extends State<_MarqueeSongLabel> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 5600),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(color: Colors.white, fontSize: 11.5);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: 1,
+          textDirection: TextDirection.ltr,
+        )..layout();
+
+        final textW = painter.width;
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : textW;
+        final shouldScroll = shouldScrollMarqueeText(textWidth: textW, maxWidth: maxW);
+
+        if (!shouldScroll) {
+          return Text(
+            widget.text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+        }
+
+        final overflowPx = textW - maxW + 10.0;
+        return ClipRect(
+          child: AnimatedBuilder(
+            animation: _ctrl,
+            builder: (_, child) {
+              final t = Curves.easeInOutSine.transform(_ctrl.value);
+              return Transform.translate(
+                offset: Offset(-overflowPx * t, 0),
+                child: child,
+              );
+            },
+            child: Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              style: style,
+            ),
+          ),
+        );
+      },
     );
   }
 }

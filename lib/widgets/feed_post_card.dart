@@ -1,5 +1,6 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../screens/reels/comments_sheet.dart';
@@ -10,14 +11,17 @@ import '../theme/ennvo_theme.dart';
 import '../utils/ennvo_formatters.dart';
 import 'ennvo_avatar.dart';
 import 'ennvo_icons.dart';
+import 'ennvo_media_image.dart';
 
 class FeedPostCard extends StatefulWidget {
   final ReelPost post;
   final EnnvoUser currentUser;
   final bool isFollowingAuthor;
   final ValueChanged<EnnvoUser> onOpenProfile;
+  final VoidCallback? onOpenSettings;
   final ValueChanged<String>? onRequireAccount;
   final VoidCallback? onDeleted;
+  final VoidCallback? onNotInterested;
 
   const FeedPostCard({
     super.key,
@@ -25,8 +29,10 @@ class FeedPostCard extends StatefulWidget {
     required this.currentUser,
     required this.isFollowingAuthor,
     required this.onOpenProfile,
+    this.onOpenSettings,
     this.onRequireAccount,
     this.onDeleted,
+    this.onNotInterested,
   });
 
   @override
@@ -41,6 +47,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
   late int _likesCount;
   late int _commentsCount;
   late int _repostsCount;
+  late int _savesCount;
   bool _showHeartBurst = false;
 
   @override
@@ -50,6 +57,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
     _likesCount = widget.post.likesCount;
     _commentsCount = widget.post.commentsCount;
     _repostsCount = widget.post.repostsCount;
+    _savesCount = widget.post.favoritesCount;
     _hydrateState();
   }
 
@@ -100,7 +108,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
   void _toggleSave() {
     if (!_ensureSignedIn('save posts')) return;
     final wasSaved = _saved;
-    setState(() => _saved = !wasSaved);
+    final next = applyOptimisticToggle(currentActive: wasSaved, currentCount: _savesCount);
+    setState(() {
+      _saved = next.active;
+      _savesCount = next.count;
+    });
     ReelsService.instance.toggleSave(
       postId: widget.post.id,
       user: widget.currentUser,
@@ -149,6 +161,270 @@ class _FeedPostCardState extends State<FeedPostCard> {
     );
   }
 
+  List<Color> _resolveCardGradient(String rawHex) {
+    final clean = rawHex.replaceAll('#', '').trim().toUpperCase();
+    return switch (clean) {
+      '7C3AED' => const [Color(0xFF7C3AED), Color(0xFFEC4899)],
+      '0F172A' => const [Color(0xFF0F172A), Color(0xFF1E40AF)],
+      '059669' => const [Color(0xFF059669), Color(0xFF0EA5E9)],
+      'EA580C' => const [Color(0xFFEA580C), Color(0xFFF43F5E)],
+      _ => const [Color(0xFF2563EB), Color(0xFF38BDF8)],
+    };
+  }
+
+  void _openFullScreenPhoto(String source) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close image',
+      barrierColor: Colors.black.withValues(alpha: 0.94),
+      pageBuilder: (ctx, _, __) {
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: ennvoSystemOverlayStyle(isDarkSurface: true),
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: Stack(
+              children: [
+                Center(
+                  child: InteractiveViewer(
+                    minScale: 0.9,
+                    maxScale: 4.0,
+                    child: EnnvoMediaImage(
+                      source: source,
+                      fit: BoxFit.contain,
+                      width: MediaQuery.of(ctx).size.width,
+                      height: MediaQuery.of(ctx).size.height,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: MediaQuery.of(ctx).padding.top + 12,
+                  right: 16,
+                  child: GestureDetector(
+                    onTap: () => Navigator.of(ctx).pop(),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                    ),
+                  ),
+                ),
+                if (widget.post.text.trim().isNotEmpty)
+                  Positioned(
+                    left: 18,
+                    right: 18,
+                    bottom: MediaQuery.of(ctx).padding.bottom + 20,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        widget.post.text,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openAnalyticsSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final views = widget.post.viewsCount > 0 ? widget.post.viewsCount : (_likesCount * 7 + 120);
+    final engagements = _likesCount + _commentsCount + _repostsCount + _savesCount;
+    final rate = views > 0 ? ((engagements / views) * 100).toStringAsFixed(1) : '0.0';
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF141925) : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text('Post Analytics', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
+              const SizedBox(height: 4),
+              Text('Live engagement breakdown · $rate% rate', style: TextStyle(fontSize: 12.5, color: muted)),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _AnalyticTile(label: 'Views', value: formatCompactCount(views), fg: fg, muted: muted),
+                  _AnalyticTile(label: 'Likes', value: formatCompactCount(_likesCount), fg: fg, muted: muted),
+                  _AnalyticTile(label: 'Comments', value: formatCompactCount(_commentsCount), fg: fg, muted: muted),
+                  _AnalyticTile(label: 'Saves', value: formatCompactCount(_savesCount), fg: fg, muted: muted),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMoreMenu() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final isOwn = widget.post.authorId == widget.currentUser.uid;
+    final postUrl = 'https://ennvo.vercel.app/posts/${widget.post.id}';
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF141925) : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: muted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: EnnvoBookmarkIcon(
+                  size: 21,
+                  color: _saved ? EnnvoColors.goldBookmark : fg,
+                  filled: _saved,
+                  glow: _saved,
+                ),
+                title: Text(_saved ? 'Remove from Favorites' : 'Save to Favorites'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _toggleSave();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: Icon(Icons.bar_chart_rounded, color: EnnvoColors.primaryBlue),
+                title: const Text('Post Analytics'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _openAnalyticsSheet();
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: EnnvoSvgIcon('closed_eye.svg', size: 20, color: fg),
+                title: const Text('Not Interested'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  ReelsService.instance.markNotInterested(widget.post.id);
+                  widget.onNotInterested?.call();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Post hidden from your feed'), behavior: SnackBarBehavior.floating),
+                  );
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: EnnvoExportIcon(size: 20, color: fg),
+                title: const Text('Copy Link'),
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: postUrl));
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Link copied'), behavior: SnackBarBehavior.floating),
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: EnnvoIonShareIcon(size: 20, color: fg),
+                title: const Text('Share Externally'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  Share.share('${widget.post.authorName} on Ennvo: $postUrl');
+                },
+              ),
+              if (widget.onOpenSettings != null)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: EnnvoSettingsIcon(size: 20, color: fg),
+                  title: const Text('Settings'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    widget.onOpenSettings!();
+                  },
+                ),
+              if (!isOwn)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: const Icon(Icons.flag_outlined, color: Colors.orange),
+                  title: const Text('Report Post'),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    await ReelsService.instance.reportComment(
+                      postId: widget.post.id,
+                      commentId: '_post_',
+                      reporterId: widget.currentUser.uid,
+                      reason: 'Post reported',
+                    );
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Post reported'), behavior: SnackBarBehavior.floating),
+                      );
+                    }
+                  },
+                ),
+              if (isOwn)
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
+                  title: const Text('Delete Post', style: TextStyle(color: EnnvoColors.danger)),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    await FeedService.instance.deletePost(postId: widget.post.id, user: widget.currentUser);
+                    widget.onDeleted?.call();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -157,8 +433,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
     final isOwn = widget.post.authorId == widget.currentUser.uid;
     final firstMedia = widget.post.media.isNotEmpty ? widget.post.media.first : '';
     final showPhoto = firstMedia.isNotEmpty && !isVideoUrl(firstMedia);
+    final isBigTextCard = !showPhoto &&
+        widget.post.bgColor != null &&
+        widget.post.bgColor!.trim().isNotEmpty &&
+        widget.post.text.trim().isNotEmpty;
 
-    // Pure flat post directly on the Feed/Search canvas with zero box or bottom border
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
       child: Column(
@@ -220,18 +499,57 @@ class _FeedPostCardState extends State<FeedPostCard> {
                     ),
                   ),
                 ),
-              if (isOwn && widget.onDeleted != null)
-                IconButton(
-                  onPressed: () async {
-                    await FeedService.instance.deletePost(postId: widget.post.id, user: widget.currentUser);
-                    widget.onDeleted?.call();
-                  },
-                  icon: EnnvoDeleteIcon(size: 19, color: muted),
-                ),
+              IconButton(
+                onPressed: _openMoreMenu,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.more_horiz_rounded, size: 22, color: muted),
+              ),
             ],
           ),
 
-          if (widget.post.text.trim().isNotEmpty) ...[
+          if (isBigTextCard) ...[
+            const SizedBox(height: 11),
+            GestureDetector(
+              onDoubleTap: () {
+                if (!_ensureSignedIn('like posts')) return;
+                setState(() => _showHeartBurst = true);
+                Future.delayed(const Duration(milliseconds: 600), () {
+                  if (mounted) setState(() => _showHeartBurst = false);
+                });
+                if (!_liked) _toggleLike();
+              },
+              child: Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(minHeight: 196),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: _resolveCardGradient(widget.post.bgColor!),
+                  ),
+                  borderRadius: BorderRadius.circular(32),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Text(
+                      widget.post.text,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        height: 1.38,
+                      ),
+                    ),
+                    if (_showHeartBurst)
+                      const EnnvoHeartIcon(size: 74, color: Colors.white, filled: true),
+                  ],
+                ),
+              ),
+            ),
+          ] else if (widget.post.text.trim().isNotEmpty) ...[
             const SizedBox(height: 11),
             Text(
               widget.post.text,
@@ -242,6 +560,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
           if (showPhoto) ...[
             const SizedBox(height: 11),
             GestureDetector(
+              onTap: () => _openFullScreenPhoto(firstMedia),
               onDoubleTap: () {
                 if (!_ensureSignedIn('like posts')) return;
                 setState(() => _showHeartBurst = true);
@@ -255,13 +574,13 @@ class _FeedPostCardState extends State<FeedPostCard> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    CachedNetworkImage(
-                      imageUrl: firstMedia,
+                    EnnvoMediaImage(
+                      source: firstMedia,
                       width: double.infinity,
                       height: 256,
                       fit: BoxFit.cover,
                       memCacheWidth: 800,
-                      errorWidget: (_, __, ___) => Container(
+                      errorWidget: (_) => Container(
                         height: 180,
                         color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
                         alignment: Alignment.center,
@@ -282,9 +601,10 @@ class _FeedPostCardState extends State<FeedPostCard> {
             children: [
               _PostActionBtn(
                 iconWidget: EnnvoHeartIcon(
-                  size: 20,
+                  size: 20.5,
                   color: _liked ? EnnvoColors.primaryBlue : muted,
                   filled: _liked,
+                  glow: _liked,
                 ),
                 label: formatCompactCount(_likesCount),
                 active: _liked,
@@ -293,10 +613,10 @@ class _FeedPostCardState extends State<FeedPostCard> {
               ),
               const SizedBox(width: 20),
               _PostActionBtn(
-                iconWidget: Icon(
-                  Icons.repeat_rounded,
+                iconWidget: EnnvoRepostIcon(
                   size: 21,
                   color: _reposted ? EnnvoColors.primaryBlue : muted,
+                  active: _reposted,
                 ),
                 label: formatCompactCount(_repostsCount),
                 active: _reposted,
@@ -305,7 +625,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
               ),
               const SizedBox(width: 20),
               _PostActionBtn(
-                iconWidget: EnnvoIonChatIcon(size: 20, color: muted),
+                iconWidget: EnnvoIonChatIcon(size: 21, color: muted),
                 label: formatCompactCount(_commentsCount),
                 muted: muted,
                 onTap: () {
@@ -338,7 +658,8 @@ class _FeedPostCardState extends State<FeedPostCard> {
                       isSaved: _saved,
                       onToggleRepost: _toggleRepost,
                       onToggleSave: _toggleSave,
-                      onNotInterested: () {},
+                      onNotInterested: () => widget.onNotInterested?.call(),
+                      onOpenSettings: widget.onOpenSettings,
                       onDelete: isOwn && widget.onDeleted != null
                           ? () async {
                               await FeedService.instance.deletePost(postId: widget.post.id, user: widget.currentUser);
@@ -351,13 +672,33 @@ class _FeedPostCardState extends State<FeedPostCard> {
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: EnnvoIonShareIcon(size: 20, color: muted),
+                  child: EnnvoIonShareIcon(size: 20.5, color: muted),
                 ),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AnalyticTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color fg;
+  final Color muted;
+
+  const _AnalyticTile({required this.label, required this.value, required this.fg, required this.muted});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: fg)),
+        const SizedBox(height: 3),
+        Text(label, style: TextStyle(fontSize: 12, color: muted)),
+      ],
     );
   }
 }

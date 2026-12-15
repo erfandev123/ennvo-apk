@@ -1,12 +1,18 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
+import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 
 enum _AuthScreenMode { signIn, landing, signUp, forgot, googleSetup, congrats }
 
@@ -20,27 +26,21 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  static const List<String> _presetAvatars = [
-    'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=240&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=240&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=240&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=240&auto=format&fit=crop',
-  ];
-
-  static const List<String> _presetBanners = [
-    'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=900&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1519681393784-d120267933ba?w=900&auto=format&fit=crop',
-    'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=900&auto=format&fit=crop',
-  ];
+  final ImagePicker _picker = ImagePicker();
 
   _AuthScreenMode _mode = _AuthScreenMode.signIn;
-  int _signUpStep = 0; // 0: Name+Username, 1: Contact+Location, 2: Passwords, 3: Avatar+Banner
+  int _signUpStep = 0; // 0: Name+Username, 1: Contact+Location, 2: Passwords, 3: Device Photo & Profile Preview
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
   bool _rememberMe = true;
   bool _agreeTerms = true;
   bool _detectingLocation = false;
+  bool _usernameEditedManually = false;
+  bool _checkingUsername = false;
+  bool? _usernameAvailable;
+  String? _suggestedUsername;
+  Timer? _usernameDebounce;
   String? _error;
   String? _successMsg;
 
@@ -54,13 +54,13 @@ class _AuthScreenState extends State<AuthScreen> {
   final TextEditingController _usernameCtrl = TextEditingController();
   final TextEditingController _contactCtrl = TextEditingController();
   final TextEditingController _confirmPasswordCtrl = TextEditingController();
-  final TextEditingController _locationCtrl = TextEditingController(text: 'Dhaka, Bangladesh');
-  final TextEditingController _avatarUrlCtrl = TextEditingController();
-  final TextEditingController _bannerUrlCtrl = TextEditingController();
+  final TextEditingController _locationCtrl = TextEditingController();
   final TextEditingController _googleUsernameCtrl = TextEditingController();
 
-  double? _lat = 23.8103;
-  double? _lng = 90.4125;
+  String _avatarDataUri = '';
+  String _bannerDataUri = '';
+  double? _lat;
+  double? _lng;
   GoogleSignInPendingOnboarding? _pendingGoogle;
   EnnvoUser? _newlyCreatedUser;
 
@@ -79,6 +79,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
+    _usernameDebounce?.cancel();
     _identifierCtrl.dispose();
     _passwordCtrl.dispose();
     _firstNameCtrl.dispose();
@@ -87,8 +88,6 @@ class _AuthScreenState extends State<AuthScreen> {
     _contactCtrl.dispose();
     _confirmPasswordCtrl.dispose();
     _locationCtrl.dispose();
-    _avatarUrlCtrl.dispose();
-    _bannerUrlCtrl.dispose();
     _googleUsernameCtrl.dispose();
     super.dispose();
   }
@@ -104,34 +103,169 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
+  void _onNameFieldChanged() {
+    if (_usernameEditedManually) return;
+    final generated = buildAutoUsername(_firstNameCtrl.text, _lastNameCtrl.text);
+    _usernameCtrl.value = TextEditingValue(
+      text: generated,
+      selection: TextSelection.collapsed(offset: generated.length),
+    );
+    _scheduleUsernameCheck(generated);
+  }
+
+  void _scheduleUsernameCheck(String raw) {
+    _usernameDebounce?.cancel();
+    final clean = raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    if (clean.length < 3) {
+      setState(() {
+        _checkingUsername = false;
+        _usernameAvailable = null;
+        _suggestedUsername = null;
+      });
+      return;
+    }
+    setState(() {
+      _checkingUsername = true;
+      _suggestedUsername = null;
+    });
+    _usernameDebounce = Timer(const Duration(milliseconds: 360), () async {
+      try {
+        final unique = await AuthService.instance.isUsernameUnique(clean);
+        String? alt;
+        if (!unique) {
+          final suffix = (DateTime.now().millisecond % 90 + 10).toString();
+          final candidate = '${clean.length > 14 ? clean.substring(0, 14) : clean}$suffix';
+          final altOk = await AuthService.instance.isUsernameUnique(candidate);
+          alt = altOk ? candidate : '${clean}_env';
+        }
+        if (!mounted) return;
+        final latestClean = _usernameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+        if (latestClean != clean) return;
+        setState(() {
+          _checkingUsername = false;
+          _usernameAvailable = unique;
+          _suggestedUsername = alt;
+        });
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _checkingUsername = false;
+            _usernameAvailable = null;
+          });
+        }
+      }
+    });
+  }
+
   Future<void> _detectGpsLocation() async {
     if (_detectingLocation) return;
-    setState(() => _detectingLocation = true);
+    setState(() {
+      _detectingLocation = true;
+      _error = null;
+    });
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
       }
-      if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.medium,
-            timeLimit: Duration(seconds: 6),
-          ),
-        );
+      if (perm == LocationPermission.deniedForever || perm == LocationPermission.denied) {
         if (mounted) {
-          setState(() {
-            _lat = double.parse(pos.latitude.toStringAsFixed(4));
-            _lng = double.parse(pos.longitude.toStringAsFixed(4));
-            if (_locationCtrl.text.trim().isEmpty) {
-              _locationCtrl.text = 'Dhaka, Bangladesh';
-            }
-          });
+          setState(() => _error = 'Allow location access to auto-fill your village, district, and country.');
         }
+        return;
       }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+
+      final lat = double.parse(pos.latitude.toStringAsFixed(4));
+      final lng = double.parse(pos.longitude.toStringAsFixed(4));
+      String? resolvedLabel;
+
+      try {
+        final uri = Uri.parse(
+          'https://api.bigdatacloud.net/data/reverse-geocode-client'
+          '?latitude=${pos.latitude}&longitude=${pos.longitude}&localityLanguage=en',
+        );
+        final res = await http.get(uri).timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final jsonMap = jsonDecode(res.body) as Map<String, dynamic>;
+          final locality = (jsonMap['locality'] as String?) ?? '';
+          final city = (jsonMap['city'] as String?) ?? (jsonMap['principalSubdivision'] as String?) ?? '';
+          final country = (jsonMap['countryName'] as String?) ?? '';
+          resolvedLabel = formatReverseGeocodedLocation(
+            villageOrArea: locality,
+            districtOrCity: city,
+            country: country,
+          );
+        }
+      } catch (_) {}
+
+      if (resolvedLabel == null || resolvedLabel.isEmpty) {
+        try {
+          final nomUri = Uri.parse(
+            'https://nominatim.openstreetmap.org/reverse?format=jsonv2'
+            '&lat=${pos.latitude}&lon=${pos.longitude}',
+          );
+          final nomRes = await http
+              .get(nomUri, headers: {'User-Agent': 'EnnvoAndroidApp/1.0'})
+              .timeout(const Duration(seconds: 6));
+          if (nomRes.statusCode == 200) {
+            final map = jsonDecode(nomRes.body) as Map<String, dynamic>;
+            final addr = (map['address'] as Map<String, dynamic>?) ?? const {};
+            resolvedLabel = formatReverseGeocodedLocation(
+              villageOrArea: (addr['village'] ?? addr['suburb'] ?? addr['town'])?.toString(),
+              districtOrCity: (addr['state_district'] ?? addr['city'] ?? addr['county'])?.toString(),
+              country: addr['country']?.toString(),
+            );
+          }
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _lat = lat;
+        _lng = lng;
+        if (resolvedLabel != null && resolvedLabel.isNotEmpty) {
+          _locationCtrl.text = resolvedLabel;
+        }
+      });
     } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not detect GPS location. You can type your area manually.');
+      }
     } finally {
       if (mounted) setState(() => _detectingLocation = false);
+    }
+  }
+
+  Future<void> _pickDeviceImage({required bool isBanner}) async {
+    try {
+      final XFile? file = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: isBanner ? 1080 : 520,
+        maxHeight: isBanner ? 640 : 520,
+        imageQuality: 76,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty || !mounted) return;
+      final encoded = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      setState(() {
+        if (isBanner) {
+          _bannerDataUri = encoded;
+        } else {
+          _avatarDataUri = encoded;
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Unable to pick photo from gallery. Please check storage permissions.');
+      }
     }
   }
 
@@ -157,7 +291,7 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  void _nextSignUpStep() {
+  Future<void> _nextSignUpStep() async {
     final err = validateSignUpStep(
       step: _signUpStep,
       firstName: _firstNameCtrl.text,
@@ -172,6 +306,26 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() => _error = err);
       return;
     }
+
+    if (_signUpStep == 0) {
+      final cleanUser = _usernameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+      setState(() => _checkingUsername = true);
+      try {
+        final unique = await AuthService.instance.isUsernameUnique(cleanUser);
+        if (!mounted) return;
+        setState(() {
+          _checkingUsername = false;
+          _usernameAvailable = unique;
+        });
+        if (!unique) {
+          setState(() => _error = 'Username @$cleanUser is already taken. Please pick another one.');
+          return;
+        }
+      } catch (_) {
+        if (mounted) setState(() => _checkingUsername = false);
+      }
+    }
+
     setState(() {
       _error = null;
       if (_signUpStep < 3) {
@@ -191,10 +345,10 @@ class _AuthScreenState extends State<AuthScreen> {
         name: fullName,
         email: _contactCtrl.text.trim(),
         password: _passwordCtrl.text,
-        location: _locationCtrl.text,
+        location: _locationCtrl.text.trim().isEmpty ? 'Dhaka, Bangladesh' : _locationCtrl.text.trim(),
         username: _usernameCtrl.text.trim(),
-        avatarUrl: _avatarUrlCtrl.text.trim(),
-        bannerUrl: _bannerUrlCtrl.text.trim(),
+        avatarUrl: _avatarDataUri,
+        bannerUrl: _bannerDataUri,
         lat: _lat,
         lng: _lng,
       );
@@ -254,7 +408,7 @@ class _AuthScreenState extends State<AuthScreen> {
       final user = await AuthService.instance.completeGoogleOnboarding(
         pending: pending,
         username: _googleUsernameCtrl.text,
-        location: _locationCtrl.text,
+        location: _locationCtrl.text.trim().isEmpty ? 'Dhaka, Bangladesh' : _locationCtrl.text.trim(),
         lat: _lat,
         lng: _lng,
       );
@@ -318,12 +472,12 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'You can create your Ennvo account in seconds using your Phone/Email or Google account—and sync your profile name, photo, and location instantly.',
+                'Create your Ennvo account quickly with your Email/Phone or Google account and set up your profile in seconds.',
                 style: TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
               ),
               const SizedBox(height: 18),
               _PillBlueButton(
-                label: 'Quick Sign Up with Email / Phone',
+                label: 'Sign Up with Email / Phone',
                 isLoading: false,
                 onPressed: () {
                   Navigator.of(context).pop();
@@ -401,7 +555,7 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Your city/location coordinates are stored with your Ennvo profile to power Nearby Friends discovery and local Reels recommendations. You can update or hide your visibility anytime in Settings.',
+                'Your city/area coordinates are stored with your Ennvo profile to power Nearby Friends discovery and local Reels recommendations. You can update or hide your visibility anytime in Settings.',
                 style: TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
               ),
               const SizedBox(height: 16),
@@ -432,45 +586,55 @@ class _AuthScreenState extends State<AuthScreen> {
       return _buildGoogleSetupScreen(context);
     }
 
-    final (subtitle, title) = switch (_mode) {
-      _AuthScreenMode.signIn => ('Welcome Back,', 'Log In!'),
-      _AuthScreenMode.signUp => ('Hello,', 'Sign Up!'),
-      _AuthScreenMode.forgot => ('Account Help,', 'Reset Pass!'),
-      _ => ('Welcome Back,', 'Log In!'),
+    final (kicker, title, subtitle) = switch (_mode) {
+      _AuthScreenMode.signIn => ('Ennvo', 'Log in to your space', 'Enter your email or username to continue.'),
+      _AuthScreenMode.signUp => ('Step ${_signUpStep + 1} of 4', 'Create your account', 'Set up your profile cleanly in a few quick steps.'),
+      _AuthScreenMode.forgot => ('Account Recovery', 'Reset your password', 'We will email you a secure password reset link.'),
+      _ => ('Ennvo', 'Log in', ''),
     };
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            _EnnvoLiquidWaveHeader(
-              subtitle: subtitle,
-              title: title,
-              showBack: _mode == _AuthScreenMode.signUp && _signUpStep > 0,
-              onBack: () => setState(() {
-                _error = null;
-                _signUpStep -= 1;
-              }),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_error != null) _StatusBanner(message: _error!, isError: true),
-                    if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
+    final showBack = _mode != _AuthScreenMode.signIn;
 
-                    if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
-                    if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
-                    if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
-                  ],
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: false),
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _EnnvoCleanAuthHeader(
+                  kicker: kicker,
+                  title: title,
+                  subtitle: subtitle,
+                  showBack: showBack,
+                  onBack: () {
+                    if (_mode == _AuthScreenMode.signUp) {
+                      if (_signUpStep > 0) {
+                        setState(() {
+                          _error = null;
+                          _signUpStep -= 1;
+                        });
+                      } else {
+                        _switchMode(_AuthScreenMode.landing);
+                      }
+                    } else {
+                      _switchMode(_AuthScreenMode.signIn);
+                    }
+                  },
                 ),
-              ),
+                const SizedBox(height: 22),
+                if (_error != null) _StatusBanner(message: _error!, isError: true),
+                if (_successMsg != null) _StatusBanner(message: _successMsg!, isError: false),
+
+                if (_mode == _AuthScreenMode.signIn) ..._buildSignInContent(),
+                if (_mode == _AuthScreenMode.signUp) ..._buildSignUpWizardContent(),
+                if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -481,10 +645,10 @@ class _AuthScreenState extends State<AuthScreen> {
       _PillAuthField(
         controller: _identifierCtrl,
         label: 'Email or Username',
-        hint: 'name@gmail.com',
+        hint: 'rita.akter@gmail.com',
         keyboardType: TextInputType.emailAddress,
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 15),
       _PillAuthField(
         controller: _passwordCtrl,
         label: 'Password',
@@ -583,7 +747,6 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _buildSignUpWizardContent() {
     return [
-      // Facebook-style clean 4-step progress indicator (instant crisp swap, no animation)
       Row(
         children: List.generate(4, (i) {
           final active = i <= _signUpStep;
@@ -599,7 +762,7 @@ class _AuthScreenState extends State<AuthScreen> {
           );
         }),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 18),
 
       if (_signUpStep == 0) ...[
         const Text(
@@ -608,7 +771,7 @@ class _AuthScreenState extends State<AuthScreen> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Enter your first name, last name, and unique Ennvo handle.',
+          'Enter your name and claim a unique Ennvo username.',
           style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
         ),
         const SizedBox(height: 18),
@@ -618,12 +781,8 @@ class _AuthScreenState extends State<AuthScreen> {
               child: _PillAuthField(
                 controller: _firstNameCtrl,
                 label: 'First Name',
-                hint: 'Alex',
-                onChanged: (_) {
-                  if (_usernameCtrl.text.isEmpty && _firstNameCtrl.text.trim().length >= 2) {
-                    _usernameCtrl.text = sanitizeUsername('${_firstNameCtrl.text}${_lastNameCtrl.text}');
-                  }
-                },
+                hint: 'Rita',
+                onChanged: (_) => _onNameFieldChanged(),
               ),
             ),
             const SizedBox(width: 10),
@@ -631,7 +790,8 @@ class _AuthScreenState extends State<AuthScreen> {
               child: _PillAuthField(
                 controller: _lastNameCtrl,
                 label: 'Last Name',
-                hint: 'Morgan',
+                hint: 'Akter',
+                onChanged: (_) => _onNameFieldChanged(),
               ),
             ),
           ],
@@ -640,13 +800,73 @@ class _AuthScreenState extends State<AuthScreen> {
         _PillAuthField(
           controller: _usernameCtrl,
           label: 'Username',
-          hint: 'alexmorgan',
+          hint: 'ritaakter',
           prefixText: '@',
+          onChanged: (v) {
+            _usernameEditedManually = v.trim().isNotEmpty;
+            _scheduleUsernameCheck(v);
+          },
+          suffix: _checkingUsername
+              ? const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: EnnvoColors.royalBlue),
+                  ),
+                )
+              : (_usernameAvailable == true
+                  ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.success, size: 20)
+                  : _usernameAvailable == false
+                      ? const Icon(Icons.error_rounded, color: EnnvoColors.danger, size: 20)
+                      : null),
         ),
+        if (_usernameAvailable == true)
+          const Padding(
+            padding: EdgeInsets.only(top: 6, left: 12),
+            child: Text(
+              'Username is available',
+              style: TextStyle(fontSize: 12, color: EnnvoColors.success, fontWeight: FontWeight.w500),
+            ),
+          )
+        else if (_usernameAvailable == false)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 12),
+            child: Row(
+              children: [
+                const Text(
+                  'Already taken.',
+                  style: TextStyle(fontSize: 12, color: EnnvoColors.danger, fontWeight: FontWeight.w500),
+                ),
+                if (_suggestedUsername != null) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      final s = _suggestedUsername!;
+                      _usernameCtrl.value = TextEditingValue(
+                        text: s,
+                        selection: TextSelection.collapsed(offset: s.length),
+                      );
+                      _usernameEditedManually = true;
+                      _scheduleUsernameCheck(s);
+                    },
+                    child: Text(
+                      'Use @$_suggestedUsername',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: EnnvoColors.royalBlue,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         const SizedBox(height: 22),
         _PillBlueButton(
           label: 'Next',
-          isLoading: false,
+          isLoading: _checkingUsername,
           onPressed: _nextSignUpStep,
         ),
       ] else if (_signUpStep == 1) ...[
@@ -656,14 +876,14 @@ class _AuthScreenState extends State<AuthScreen> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Add your email or phone number and city to find friends nearby.',
+          'Add your email or phone number and detect your exact area via GPS.',
           style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
         ),
         const SizedBox(height: 18),
         _PillAuthField(
           controller: _contactCtrl,
           label: 'Email or Phone Number',
-          hint: 'alex@gmail.com or +8801...',
+          hint: 'rita.akter@gmail.com or +8801...',
           keyboardType: TextInputType.emailAddress,
         ),
         const SizedBox(height: 16),
@@ -671,13 +891,6 @@ class _AuthScreenState extends State<AuthScreen> {
           controller: _locationCtrl,
           detecting: _detectingLocation,
           onDetect: _detectGpsLocation,
-          onPresetSelected: (preset) {
-            setState(() {
-              _locationCtrl.text = preset.label;
-              _lat = preset.lat;
-              _lng = preset.lng;
-            });
-          },
         ),
         const SizedBox(height: 22),
         _PillBlueButton(
@@ -767,147 +980,56 @@ class _AuthScreenState extends State<AuthScreen> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Pick a style or paste your own photo URLs (optional).',
+          'Choose photos from your device and preview your live Ennvo profile.',
           style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
         ),
         const SizedBox(height: 14),
-        // Mini Live Preview Card
-        ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      height: 76,
-                      width: double.infinity,
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [EnnvoColors.royalBlue, EnnvoColors.skyAccent],
-                        ),
-                      ),
-                      child: _bannerUrlCtrl.text.trim().isNotEmpty
-                          ? CachedNetworkImage(imageUrl: _bannerUrlCtrl.text.trim(), fit: BoxFit.cover)
-                          : null,
-                    ),
-                    Positioned(
-                      bottom: -24,
-                      left: 16,
-                      child: Container(
-                        width: 54,
-                        height: 54,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: EnnvoColors.softBlueWash,
-                          border: Border.all(color: Colors.white, width: 3),
-                        ),
-                        child: ClipOval(
-                          child: _avatarUrlCtrl.text.trim().isNotEmpty
-                              ? CachedNetworkImage(imageUrl: _avatarUrlCtrl.text.trim(), fit: BoxFit.cover)
-                              : const Icon(Icons.person_rounded, color: EnnvoColors.royalBlue, size: 28),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(80, 8, 14, 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim(),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
-                        ),
-                        Text(
-                          '@${sanitizeUsername(_usernameCtrl.text)} · ${_locationCtrl.text.trim()}',
-                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        _FullProfileLivePreviewCard(
+          name: '${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim(),
+          username: sanitizeUsername(_usernameCtrl.text),
+          location: _locationCtrl.text.trim().isEmpty ? 'Dhaka, Bangladesh' : _locationCtrl.text.trim(),
+          avatarUri: _avatarDataUri,
+          bannerUri: _bannerDataUri,
+          onTapAvatar: () => _pickDeviceImage(isBanner: false),
+          onTapBanner: () => _pickDeviceImage(isBanner: true),
         ),
-        const SizedBox(height: 14),
-        const Text(
-          'AVATAR PRESETS',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, letterSpacing: 0.8, color: Color(0xFF64748B)),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Row(
-          children: _presetAvatars.map((url) {
-            final selected = _avatarUrlCtrl.text.trim() == url;
-            return GestureDetector(
-              onTap: () => setState(() => _avatarUrlCtrl.text = url),
-              child: Container(
-                margin: const EdgeInsets.only(right: 10),
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? EnnvoColors.royalBlue : Colors.transparent,
-                    width: 2.2,
-                  ),
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickDeviceImage(isBanner: false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: EnnvoColors.royalBlue,
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
-                child: ClipOval(
-                  child: CachedNetworkImage(imageUrl: url, width: 42, height: 42, fit: BoxFit.cover),
+                icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                label: Text(
+                  _avatarDataUri.isEmpty ? 'Profile Photo' : 'Change Photo',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                 ),
               ),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 14),
-        _PillAuthField(
-          controller: _avatarUrlCtrl,
-          label: 'Profile Photo URL (Optional)',
-          hint: 'https://...',
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'BANNER PRESETS',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, letterSpacing: 0.8, color: Color(0xFF64748B)),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 44,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _presetBanners.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, idx) {
-              final url = _presetBanners[idx];
-              final selected = _bannerUrlCtrl.text.trim() == url;
-              return GestureDetector(
-                onTap: () => setState(() => _bannerUrlCtrl.text = url),
-                child: Container(
-                  width: 86,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: selected ? EnnvoColors.royalBlue : const Color(0xFFE2E8F0),
-                      width: selected ? 2.2 : 1,
-                    ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: CachedNetworkImage(imageUrl: url, fit: BoxFit.cover),
-                  ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickDeviceImage(isBanner: true),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: EnnvoColors.royalBlue,
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
-              );
-            },
-          ),
+                icon: const Icon(Icons.wallpaper_rounded, size: 18),
+                label: Text(
+                  _bannerDataUri.isEmpty ? 'Cover Banner' : 'Change Banner',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 22),
         _PillBlueButton(
@@ -943,16 +1065,10 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _buildForgotContent() {
     return [
-      const SizedBox(height: 4),
-      const Text(
-        'Enter the email address or username linked to your account. We will send you a secure reset link right away.',
-        style: TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
-      ),
-      const SizedBox(height: 18),
       _PillAuthField(
         controller: _identifierCtrl,
         label: 'Your Email or Username',
-        hint: 'name@gmail.com',
+        hint: 'rita.akter@gmail.com',
         keyboardType: TextInputType.emailAddress,
       ),
       const SizedBox(height: 20),
@@ -979,84 +1095,79 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _buildLandingScreen(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            const _EnnvoLiquidWaveHeader(
-              subtitle: 'Join Ennvo,',
-              title: 'Create Account',
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: false),
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _EnnvoCleanAuthHeader(
+                  kicker: 'Ennvo',
+                  title: 'Create your account',
+                  subtitle: "Join friends, discover Reels, and share your moments.",
+                  showBack: true,
+                  onBack: () => _switchMode(_AuthScreenMode.signIn),
+                ),
+                const SizedBox(height: 28),
+                if (_error != null) _StatusBanner(message: _error!, isError: true),
+                _PillGoogleButton(
+                  isLoading: _isLoading,
+                  onPressed: _handleGoogleSignIn,
+                ),
+                const SizedBox(height: 12),
+                _PillFacebookButton(
+                  isLoading: _isLoading,
+                  onPressed: _handleFacebookSignUpOption,
+                ),
+                const SizedBox(height: 18),
+                const Row(
                   children: [
-                    const Text(
-                      "It's easier to sign up now",
-                      style: TextStyle(fontSize: 14.5, color: Color(0xFF475569)),
+                    Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        'OR',
+                        style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8), letterSpacing: 1),
+                      ),
                     ),
-                    const SizedBox(height: 24),
-                    if (_error != null) _StatusBanner(message: _error!, isError: true),
-                    _PillGoogleButton(
-                      isLoading: _isLoading,
-                      onPressed: _handleGoogleSignIn,
-                    ),
-                    const SizedBox(height: 12),
-                    _PillFacebookButton(
-                      isLoading: _isLoading,
-                      onPressed: _handleFacebookSignUpOption,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Text(
-                            'OR',
-                            style: TextStyle(fontSize: 11.5, color: const Color(0xFF94A3B8), letterSpacing: 1),
-                          ),
-                        ),
-                        const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    _PillBlueButton(
-                      label: 'Use Email or Password',
-                      isLoading: false,
-                      onPressed: () => _switchMode(_AuthScreenMode.signUp),
-                    ),
-                    const Spacer(),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text(
-                          'Already have an account? ',
-                          style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                        ),
-                        GestureDetector(
-                          onTap: () => _switchMode(_AuthScreenMode.signIn),
-                          child: const Text(
-                            'Login',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: EnnvoColors.royalBlue,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
+                    Expanded(child: Divider(color: Color(0xFFE2E8F0))),
                   ],
                 ),
-              ),
+                const SizedBox(height: 18),
+                _PillBlueButton(
+                  label: 'Use Email or Password',
+                  isLoading: false,
+                  onPressed: () => _switchMode(_AuthScreenMode.signUp),
+                ),
+                const Spacer(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text(
+                      'Already have an account? ',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                    ),
+                    GestureDetector(
+                      onTap: () => _switchMode(_AuthScreenMode.signIn),
+                      child: const Text(
+                        'Login',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: EnnvoColors.royalBlue,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1064,77 +1175,255 @@ class _AuthScreenState extends State<AuthScreen> {
 
   Widget _buildGoogleSetupScreen(BuildContext context) {
     final pending = _pendingGoogle!;
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 14),
-              Center(
-                child: Container(
-                  width: 68,
-                  height: 68,
-                  padding: const EdgeInsets.all(2.5),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: EnnvoColors.royalBlue, width: 2),
-                  ),
-                  child: ClipOval(
-                    child: pending.photoUrl != null && pending.photoUrl!.isNotEmpty
-                        ? Image.network(pending.photoUrl!, fit: BoxFit.cover)
-                        : const CircleAvatar(
-                            backgroundColor: EnnvoColors.softBlueWash,
-                            child: Icon(Icons.person_rounded, color: EnnvoColors.royalBlue),
-                          ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: false),
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 10),
+                Center(
+                  child: EnnvoAvatar(
+                    imageUrl: pending.photoUrl ?? '',
+                    fallbackName: pending.displayName,
+                    radius: 34,
+                    ringColor: EnnvoColors.royalBlue,
+                    ringWidth: 2,
                   ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Almost there!',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w500, color: Color(0xFF0F172A)),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Choose your unique username to complete setup.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-              ),
-              const SizedBox(height: 26),
-              if (_error != null) _StatusBanner(message: _error!, isError: true),
-              _PillAuthField(
-                controller: _googleUsernameCtrl,
-                label: 'Choose Username',
-                hint: 'username',
-                prefixText: '@',
-              ),
-              const SizedBox(height: 16),
-              _PillLocationBlock(
-                controller: _locationCtrl,
-                detecting: _detectingLocation,
-                onDetect: _detectGpsLocation,
-                onPresetSelected: (preset) {
-                  setState(() {
-                    _locationCtrl.text = preset.label;
-                    _lat = preset.lat;
-                    _lng = preset.lng;
-                  });
-                },
-              ),
-              const SizedBox(height: 22),
-              _PillBlueButton(
-                label: 'Complete Setup',
-                isLoading: _isLoading,
-                onPressed: _handleCompleteGoogleSetup,
-              ),
-            ],
+                const SizedBox(height: 14),
+                const Text(
+                  'Almost there!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Choose your unique username and confirm your area.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 24),
+                if (_error != null) _StatusBanner(message: _error!, isError: true),
+                _PillAuthField(
+                  controller: _googleUsernameCtrl,
+                  label: 'Choose Username',
+                  hint: 'ritaakter',
+                  prefixText: '@',
+                ),
+                const SizedBox(height: 16),
+                _PillLocationBlock(
+                  controller: _locationCtrl,
+                  detecting: _detectingLocation,
+                  onDetect: _detectGpsLocation,
+                ),
+                const SizedBox(height: 22),
+                _PillBlueButton(
+                  label: 'Complete Setup',
+                  isLoading: _isLoading,
+                  onPressed: _handleCompleteGoogleSetup,
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FullProfileLivePreviewCard extends StatelessWidget {
+  final String name;
+  final String username;
+  final String location;
+  final String avatarUri;
+  final String bannerUri;
+  final VoidCallback onTapAvatar;
+  final VoidCallback onTapBanner;
+
+  const _FullProfileLivePreviewCard({
+    required this.name,
+    required this.username,
+    required this.location,
+    required this.avatarUri,
+    required this.bannerUri,
+    required this.onTapAvatar,
+    required this.onTapBanner,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final displayName = name.isNotEmpty ? name : 'Your Name';
+    final displayHandle = username.isNotEmpty ? '@$username' : '@username';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              GestureDetector(
+                onTap: onTapBanner,
+                child: Container(
+                  height: 92,
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0xFFE0F2FE), Color(0xFFDBEAFE), Color(0xFFEFF6FF)],
+                    ),
+                  ),
+                  child: bannerUri.isNotEmpty
+                      ? EnnvoMediaImage(source: bannerUri, fit: BoxFit.cover)
+                      : Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add_photo_alternate_outlined,
+                                  size: 16, color: EnnvoColors.royalBlue.withValues(alpha: 0.7)),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Tap to pick cover banner',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: EnnvoColors.royalBlue.withValues(alpha: 0.8),
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
+              Positioned(
+                bottom: -28,
+                left: 16,
+                child: GestureDetector(
+                  onTap: onTapAvatar,
+                  child: Stack(
+                    children: [
+                      EnnvoAvatar(
+                        imageUrl: avatarUri,
+                        fallbackName: displayName,
+                        radius: 30,
+                        ringColor: Colors.white,
+                        ringWidth: 3.2,
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.royalBlue,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.8),
+                          ),
+                          child: const Icon(Icons.camera_alt_rounded, size: 11, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 34),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  displayName,
+                  style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  displayHandle,
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(Icons.location_on_outlined, size: 13.5, color: EnnvoColors.royalBlue),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        location,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Row(
+                  children: [
+                    _PreviewStat(count: '0', label: 'Posts'),
+                    SizedBox(width: 18),
+                    _PreviewStat(count: '0', label: 'Followers'),
+                    SizedBox(width: 18),
+                    _PreviewStat(count: '0', label: 'Following'),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Text('Posts', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: EnnvoColors.royalBlue)),
+                      Text('Reels', style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8))),
+                      Text('Saved', style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8))),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PreviewStat extends StatelessWidget {
+  final String count;
+  final String label;
+  const _PreviewStat({required this.count, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text(count, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+        const SizedBox(width: 4),
+        Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+      ],
     );
   }
 }
@@ -1177,85 +1466,88 @@ class _CongratsWelcomeScreenState extends State<_CongratsWelcomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF060B18), Color(0xFF0F2758), Color(0xFF1D4ED8)],
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: true),
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF060B18), Color(0xFF0F2758), Color(0xFF1D4ED8)],
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-            child: Column(
-              children: [
-                const Spacer(),
-                ScaleTransition(
-                  scale: CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack),
-                  child: Container(
-                    width: 96,
-                    height: 96,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.12),
-                      border: Border.all(color: EnnvoColors.skyAccent, width: 2),
-                    ),
-                    child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 46),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                FadeTransition(
-                  opacity: CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
-                  child: Column(
-                    children: [
-                      Text(
-                        'Hello, ${widget.user.name}!',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.5,
-                        ),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+              child: Column(
+                children: [
+                  const Spacer(),
+                  ScaleTransition(
+                    scale: CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack),
+                    child: Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.12),
+                        border: Border.all(color: EnnvoColors.skyAccent, width: 2),
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Your Ennvo space is ready.\nDiscover trending Reels, connect nearby, and share your moments.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.84),
-                          fontSize: 15,
-                          height: 1.48,
+                      child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 46),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  FadeTransition(
+                    opacity: CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Hello, ${widget.user.name}!',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.5,
+                          ),
                         ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Your Ennvo space is ready.\nDiscover trending Reels, connect nearby, and share your moments.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.84),
+                            fontSize: 15,
+                            height: 1.48,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        if (_navigated) return;
+                        _navigated = true;
+                        widget.onContinue();
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: EnnvoColors.deepRoyalBlue,
+                        shape: const StadiumBorder(),
+                        elevation: 0,
                       ),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      if (_navigated) return;
-                      _navigated = true;
-                      widget.onContinue();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: EnnvoColors.deepRoyalBlue,
-                      shape: const StadiumBorder(),
-                      elevation: 0,
-                    ),
-                    child: const Text(
-                      'Start Exploring Reels',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      child: const Text(
+                        'Start Exploring Reels',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1264,124 +1556,75 @@ class _CongratsWelcomeScreenState extends State<_CongratsWelcomeScreen>
   }
 }
 
-class _EnnvoLiquidWaveHeader extends StatelessWidget {
-  final String subtitle;
+class _EnnvoCleanAuthHeader extends StatelessWidget {
+  final String kicker;
   final String title;
+  final String subtitle;
   final bool showBack;
   final VoidCallback? onBack;
 
-  const _EnnvoLiquidWaveHeader({
-    required this.subtitle,
+  const _EnnvoCleanAuthHeader({
+    required this.kicker,
     required this.title,
+    required this.subtitle,
     this.showBack = false,
     this.onBack,
   });
 
   @override
   Widget build(BuildContext context) {
-    final topPad = MediaQuery.of(context).padding.top;
-    return Container(
-      height: 158 + topPad * 0.5,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF1E40AF)],
-        ),
-        borderRadius: const BorderRadius.only(
-          bottomLeft: Radius.circular(34),
-          bottomRight: Radius.circular(34),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF2563EB).withValues(alpha: 0.24),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Positioned(
-            right: -46,
-            top: -32,
-            child: Container(
-              width: 170,
-              height: 170,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: 0.10),
-              ),
-            ),
-          ),
-          Positioned(
-            left: -28,
-            bottom: -56,
-            child: Container(
-              width: 135,
-              height: 135,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFF7DD3FC).withValues(alpha: 0.14),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 24,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (showBack && onBack != null) ...[
-                  GestureDetector(
-                    onTap: onBack,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      margin: const EdgeInsets.only(right: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.20),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 19),
-                    ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (showBack && onBack != null)
+              GestureDetector(
+                onTap: onBack,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  margin: const EdgeInsets.only(right: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.88),
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 29,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.6,
-                        ),
-                      ),
-                    ],
-                  ),
+                  child: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A), size: 20),
                 ),
-              ],
+              ),
+            Text(
+              kicker,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: EnnvoColors.royalBlue,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 27,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF0F172A),
+            letterSpacing: -0.6,
+          ),
+        ),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: Color(0xFF64748B),
+              height: 1.4,
             ),
           ),
         ],
-      ),
+      ],
     );
   }
 }
@@ -1476,25 +1719,23 @@ class _PillLocationBlock extends StatelessWidget {
   final TextEditingController controller;
   final bool detecting;
   final VoidCallback onDetect;
-  final ValueChanged<CityPreset> onPresetSelected;
 
   const _PillLocationBlock({
     required this.controller,
     required this.detecting,
     required this.onDetect,
-    required this.onPresetSelected,
   });
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
           controller: controller,
           style: const TextStyle(fontSize: 14.5, color: Color(0xFF0F172A)),
           decoration: InputDecoration(
-            labelText: 'Location / City',
+            labelText: 'Village / Upazila, District, Country',
             floatingLabelBehavior: FloatingLabelBehavior.auto,
             labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
             floatingLabelStyle: const TextStyle(
@@ -1502,7 +1743,7 @@ class _PillLocationBlock extends StatelessWidget {
               fontSize: 12.5,
               fontWeight: FontWeight.w500,
             ),
-            hintText: 'City, Country (e.g. Dhaka, Bangladesh)',
+            hintText: 'Tap Detect GPS or enter your area',
             hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
             prefixIcon: const Icon(Icons.location_on_outlined, size: 18, color: EnnvoColors.royalBlue),
             suffixIcon: Padding(
@@ -1523,7 +1764,7 @@ class _PillLocationBlock extends StatelessWidget {
                       )
                     : const Icon(Icons.my_location_rounded, size: 13),
                 label: Text(
-                  detecting ? 'Locating' : 'Detect',
+                  detecting ? 'Locating' : 'Detect GPS',
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
                 ),
               ),
@@ -1539,37 +1780,6 @@ class _PillLocationBlock extends StatelessWidget {
               borderRadius: BorderRadius.circular(28),
               borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.7),
             ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 28,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: 5,
-            separatorBuilder: (_, __) => const SizedBox(width: 6),
-            itemBuilder: (_, idx) {
-              final preset = kEnnvoCityPresets[idx];
-              final active = controller.text.toLowerCase().contains(preset.city.toLowerCase());
-              return GestureDetector(
-                onTap: () => onPresetSelected(preset),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: active ? EnnvoColors.royalBlue : const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    preset.city,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: active ? Colors.white : const Color(0xFF475569),
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              );
-            },
           ),
         ),
       ],
@@ -1716,16 +1926,12 @@ class _GoogleLogoPainter extends CustomPainter {
       ..strokeWidth = size.width * 0.19
       ..strokeCap = StrokeCap.butt;
 
-    // Red top-left arc
     stroke.color = const Color(0xFFEA4335);
     canvas.drawArc(rect, -2.55, 1.85, false, stroke);
-    // Yellow bottom-left arc
     stroke.color = const Color(0xFFFBBC05);
     canvas.drawArc(rect, 2.35, 1.38, false, stroke);
-    // Green bottom arc
     stroke.color = const Color(0xFF34A853);
     canvas.drawArc(rect, 0.72, 1.65, false, stroke);
-    // Blue right arc + horizontal bar
     stroke.color = const Color(0xFF4285F4);
     canvas.drawArc(rect, -0.05, 0.85, false, stroke);
     canvas.drawLine(

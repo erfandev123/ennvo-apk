@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
@@ -9,6 +9,7 @@ import '../../services/reels_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/feed_post_card.dart';
 import '../create/create_screen.dart';
 import 'story_viewer_screen.dart';
@@ -17,6 +18,7 @@ class FeedScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final VoidCallback onOpenSearch;
   final ValueChanged<EnnvoUser> onOpenProfile;
+  final VoidCallback? onOpenSettings;
   final ValueChanged<String>? onRequireAccount;
 
   const FeedScreen({
@@ -24,6 +26,7 @@ class FeedScreen extends StatefulWidget {
     required this.currentUser,
     required this.onOpenSearch,
     required this.onOpenProfile,
+    this.onOpenSettings,
     this.onRequireAccount,
   });
 
@@ -39,6 +42,7 @@ class _FeedScreenState extends State<FeedScreen> {
   List<ReelPost> _posts = [];
   List<StoryItem> _stories = [];
   Set<String> _followingIds = {};
+  Set<String> _hiddenIds = {};
   bool _loading = true;
 
   @override
@@ -48,10 +52,14 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _init() async {
-    final cached = await FeedService.instance.loadCachedFeedPosts();
+    final cachedFuture = FeedService.instance.loadCachedFeedPosts();
+    final hiddenFuture = ReelsService.instance.getNotInterestedIds();
+    final cached = await cachedFuture;
+    final hidden = await hiddenFuture;
     if (mounted) {
       setState(() {
         _posts = cached.where((p) => p.type != 'reel').toList();
+        _hiddenIds = hidden;
         _stories = FeedService.fallbackStories;
         _loading = false;
       });
@@ -100,8 +108,11 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final visiblePosts = _posts.where((p) => !_hiddenIds.contains(p.id)).toList();
 
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+      child: Scaffold(
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -231,9 +242,9 @@ class _FeedScreenState extends State<FeedScreen> {
                   SliverPadding(
                     padding: const EdgeInsets.only(top: 2, bottom: 96),
                     sliver: SliverList.builder(
-                      itemCount: _posts.length,
+                      itemCount: visiblePosts.length,
                       itemBuilder: (context, idx) {
-                        final post = _posts[idx];
+                        final post = visiblePosts[idx];
                         return RepaintBoundary(
                           child: FeedPostCard(
                             key: ValueKey(post.id),
@@ -241,9 +252,14 @@ class _FeedScreenState extends State<FeedScreen> {
                             currentUser: widget.currentUser,
                             isFollowingAuthor: _followingIds.contains(post.authorId),
                             onOpenProfile: widget.onOpenProfile,
+                            onOpenSettings: widget.onOpenSettings,
                             onRequireAccount: widget.onRequireAccount,
                             onDeleted: () {
                               setState(() => _posts = _posts.where((p) => p.id != post.id).toList());
+                            },
+                            onNotInterested: () {
+                              ReelsService.instance.markNotInterested(post.id);
+                              setState(() => _hiddenIds = {..._hiddenIds, post.id});
                             },
                           ),
                         );
@@ -254,6 +270,7 @@ class _FeedScreenState extends State<FeedScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -336,11 +353,11 @@ class _StorySquircleCard extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (story.mediaUrl.isNotEmpty)
-              CachedNetworkImage(
-                imageUrl: story.mediaUrl,
+              EnnvoMediaImage(
+                url: story.mediaUrl,
                 fit: BoxFit.cover,
                 memCacheWidth: 260,
-                errorWidget: (_, __, ___) => const ColoredBox(color: EnnvoColors.royalBlue),
+                errorWidget: const ColoredBox(color: EnnvoColors.royalBlue),
               )
             else
               Container(
