@@ -17,6 +17,8 @@ class EnnvoUser {
   final bool isVerified;
   final bool isPrivate;
   final bool isOnline;
+  final String privacyMode;
+  final String statusNote;
   final int followersCount;
   final int followingCount;
   final int postsCount;
@@ -40,6 +42,8 @@ class EnnvoUser {
     this.isVerified = false,
     this.isPrivate = false,
     this.isOnline = false,
+    this.privacyMode = 'public',
+    this.statusNote = '',
     this.followersCount = 0,
     this.followingCount = 0,
     this.postsCount = 0,
@@ -76,6 +80,8 @@ class EnnvoUser {
       isVerified: map['isVerified'] == true || map['verificationStatus'] == 'verified',
       isPrivate: map['isPrivate'] == true,
       isOnline: map['isOnline'] == true,
+      privacyMode: (map['privacyMode'] ?? 'public').toString(),
+      statusNote: (map['statusNote'] ?? '').toString(),
       followersCount: (map['followersCount'] as num?)?.toInt() ?? 0,
       followingCount: (map['followingCount'] as num?)?.toInt() ?? 0,
       postsCount: (map['postsCount'] as num?)?.toInt() ?? 0,
@@ -106,6 +112,8 @@ class EnnvoUser {
       'isVerified': isVerified,
       'isPrivate': isPrivate,
       'isOnline': isOnline,
+      'privacyMode': privacyMode,
+      if (statusNote.isNotEmpty) 'statusNote': statusNote,
       'followersCount': followersCount,
       'followingCount': followingCount,
       'postsCount': postsCount,
@@ -142,6 +150,8 @@ class EnnvoUser {
     bool? isVerified,
     bool? isPrivate,
     bool? isOnline,
+    String? privacyMode,
+    String? statusNote,
     int? followersCount,
     int? followingCount,
     int? postsCount,
@@ -162,6 +172,8 @@ class EnnvoUser {
       isVerified: isVerified ?? this.isVerified,
       isPrivate: isPrivate ?? this.isPrivate,
       isOnline: isOnline ?? this.isOnline,
+      privacyMode: privacyMode ?? this.privacyMode,
+      statusNote: statusNote ?? this.statusNote,
       followersCount: followersCount ?? this.followersCount,
       followingCount: followingCount ?? this.followingCount,
       postsCount: postsCount ?? this.postsCount,

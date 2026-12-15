@@ -5,6 +5,7 @@ import 'package:ennvo_app/models/reel_post.dart';
 import 'package:ennvo_app/models/story_item.dart';
 import 'package:ennvo_app/utils/discovery_logic.dart';
 import 'package:ennvo_app/utils/ennvo_formatters.dart';
+import 'package:ennvo_app/services/drafts_and_songs_service.dart';
 
 void main() {
   test('formatCompactCount formats thousands and millions cleanly', () {
@@ -355,5 +356,112 @@ void main() {
       ),
       BackNavigationAction.exitApp,
     );
+  });
+
+  test('EnnvoSongItem & EnnvoDraftItem serialize cleanly and normalize song keys', () {
+    const song = EnnvoSongItem(
+      id: 'itunes-101',
+      title: '  Sunset Beats ',
+      artist: 'Lofi Chill ',
+      coverUrl: 'https://example.com/art.jpg',
+      previewUrl: 'https://example.com/preview.m4a',
+      durationLabel: '0:30',
+    );
+    expect(song.normalizedKey, 'sunset beats__lofi chill');
+
+    final decodedSong = EnnvoSongItem.fromMap(song.toMap());
+    expect(decodedSong.id, 'itunes-101');
+    expect(decodedSong.previewUrl, 'https://example.com/preview.m4a');
+
+    final now = DateTime.fromMillisecondsSinceEpoch(1760000000000);
+    final draft = EnnvoDraftItem(
+      id: 'draft-1',
+      kind: 'story',
+      mediaMode: 'text',
+      title: 'Good morning Dhaka!',
+      photoDataUris: const ['data:image/jpeg;base64,abc'],
+      bgColor: '#2563EB',
+      songTitle: 'Blue Sky',
+      songArtist: 'Ennvo',
+      songUrl: 'https://example.com/song.m4a',
+      location: 'Dhaka, Bangladesh',
+      mentions: const ['rafi', 'maya'],
+      privacy: 'friends',
+      allowComments: false,
+      allowReposts: false,
+      hideLikeCount: true,
+      updatedAt: now,
+    );
+    final roundTrip = EnnvoDraftItem.fromMap(draft.toMap());
+    expect(roundTrip.id, 'draft-1');
+    expect(roundTrip.kind, 'story');
+    expect(roundTrip.mediaMode, 'text');
+    expect(roundTrip.title, 'Good morning Dhaka!');
+    expect(roundTrip.photoDataUris, ['data:image/jpeg;base64,abc']);
+    expect(roundTrip.songUrl, 'https://example.com/song.m4a');
+    expect(roundTrip.mentions, ['rafi', 'maya']);
+    expect(roundTrip.privacy, 'friends');
+    expect(roundTrip.allowComments, false);
+    expect(roundTrip.allowReposts, false);
+    expect(roundTrip.hideLikeCount, true);
+    expect(roundTrip.updatedAt, now);
+  });
+
+  test('ReelPost, StoryItem, and EnnvoUser preserve v2.2.0 formatting, songUrl, and presence fields', () {
+    final post = ReelPost.fromMap({
+      'id': 'p-220',
+      'authorId': 'u1',
+      'authorName': 'Erfan',
+      'text': 'Big statement!',
+      'type': 'post',
+      'bgColor': '#0F172A',
+      'songTitle': 'Skyline',
+      'songArtist': 'Metro',
+      'songUrl': 'https://example.com/sky.m4a',
+      'allowReposts': false,
+      'bigTextBold': true,
+      'bigTextItalic': true,
+      'bigTextAlign': 'left',
+      'bigTextScale': 1.25,
+    });
+    expect(post.allowReposts, false);
+    expect(post.songUrl, 'https://example.com/sky.m4a');
+    expect(post.bigTextBold, true);
+    expect(post.bigTextItalic, true);
+    expect(post.bigTextAlign, 'left');
+    expect(post.bigTextScale, 1.25);
+
+    final cached = ReelPost.fromMap(post.toCacheMap());
+    expect(cached.allowReposts, false);
+    expect(cached.bigTextBold, true);
+    expect(cached.bigTextItalic, true);
+    expect(cached.bigTextAlign, 'left');
+    expect(cached.bigTextScale, 1.25);
+
+    final story = StoryItem.fromMap({
+      'id': 'st-1',
+      'authorId': 'u1',
+      'authorName': 'Erfan',
+      'mediaType': 'text',
+      'text': 'On air now',
+      'songTitle': 'Dhaka Rain',
+      'songArtist': 'City Ambient',
+      'songUrl': 'https://example.com/rain.m4a',
+    });
+    expect(story.songTitle, 'Dhaka Rain');
+    expect(story.songUrl, 'https://example.com/rain.m4a');
+
+    final user = EnnvoUser.fromMap({
+      'uid': 'u1',
+      'name': 'Erfan',
+      'username': 'erfan',
+      'privacyMode': 'private',
+      'statusNote': 'Shipping v2.2.0',
+    });
+    expect(user.privacyMode, 'private');
+    expect(user.statusNote, 'Shipping v2.2.0');
+    final updatedUser = user.copyWith(privacyMode: 'public', statusNote: 'Online');
+    expect(updatedUser.privacyMode, 'public');
+    expect(updatedUser.statusNote, 'Online');
   });
 }

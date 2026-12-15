@@ -2,17 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/feed_service.dart';
-import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
-import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
 
 class PostMakerScreen extends StatefulWidget {
   final EnnvoUser currentUser;
@@ -24,7 +22,15 @@ class PostMakerScreen extends StatefulWidget {
 }
 
 class _PostMakerScreenState extends State<PostMakerScreen> {
-  static const List<String> _categories = ['Trending', 'Lifestyle', 'Tech', 'Music', 'Comedy', 'Gaming'];
+  static const List<String> _categories = [
+    'Trending',
+    'Lifestyle',
+    'Tech',
+    'Music',
+    'Comedy',
+    'Gaming',
+  ];
+
   static const List<({String hex, Color start, Color end})> _bgSwatches = [
     (hex: '', start: Color(0xFFF1F5F9), end: Color(0xFFE2E8F0)),
     (hex: '#2563EB', start: Color(0xFF2563EB), end: Color(0xFF38BDF8)),
@@ -32,15 +38,6 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     (hex: '#0F172A', start: Color(0xFF0F172A), end: Color(0xFF1E40AF)),
     (hex: '#059669', start: Color(0xFF059669), end: Color(0xFF0EA5E9)),
     (hex: '#EA580C', start: Color(0xFFEA580C), end: Color(0xFFF43F5E)),
-  ];
-
-  static const List<({String title, String artist})> _presetSongs = [
-    (title: 'Original Audio', artist: 'You'),
-    (title: 'Aesthetic Sunset Beats', artist: 'Lofi Chillvibes'),
-    (title: 'Midnight Dhaka Drive', artist: 'Synthwave Dreams'),
-    (title: 'Summer Breeze Acoustic', artist: 'Sunny Rhythms'),
-    (title: 'Skyline Blue Echo', artist: 'Nova Wave'),
-    (title: 'Late Night Rain', artist: 'Acoustic Lounge'),
   ];
 
   static const List<String> _presetFeelings = [
@@ -54,36 +51,36 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     '💙 Grateful',
   ];
 
-  static const List<String> _presetLocations = [
-    'Dhaka, Bangladesh',
-    'Chattogram, Bangladesh',
-    'Sylhet, Bangladesh',
-    'Rajshahi, Bangladesh',
-    'Cox\'s Bazar, Bangladesh',
-    'London, United Kingdom',
-    'New York, USA',
-  ];
-
   final ImagePicker _picker = ImagePicker();
   final TextEditingController _textCtrl = TextEditingController();
   final PageController _mediaPageCtrl = PageController();
 
   final List<String> _photoDataUris = [];
   String? _videoPath;
+  VideoPlayerController? _videoCtrl;
+  bool _videoReady = false;
+
   String _selectedBgColor = '';
+  bool _bigTextMode = false;
+  bool _bigTextBold = true;
+  bool _bigTextItalic = false;
+  String _bigTextAlign = 'center';
+  double _bigTextScale = 1.0;
+
   String _category = 'Trending';
   String _privacy = 'public';
   bool _allowComments = true;
+  bool _allowReposts = true;
   bool _hideLikeCount = false;
 
   String? _songTitle;
   String? _songArtist;
+  String? _songUrl;
   String? _location;
   String? _feeling;
   final List<EnnvoUser> _mentionedFriends = [];
   int _mediaPreviewIdx = 0;
 
-  bool _bigTextMode = false;
   bool _publishing = false;
   double _uploadProgress = 0.0;
   String? _error;
@@ -92,6 +89,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
   void dispose() {
     _textCtrl.dispose();
     _mediaPageCtrl.dispose();
+    _videoCtrl?.dispose();
     super.dispose();
   }
 
@@ -106,12 +104,77 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     );
   }
 
+  Future<void> _openMediaPickerChoice() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text('Add Photo or Video', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
+                const SizedBox(height: 12),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF10B981)),
+                  title: Text('Pick Photos (Multi-select)', style: TextStyle(color: fg)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickMultiplePhotos();
+                  },
+                ),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  leading: const Icon(Icons.crop_rotate_rounded, color: EnnvoColors.primaryBlue),
+                  title: Text('Pick & Crop Single Photo', style: TextStyle(color: fg)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickSinglePhotoAndCrop();
+                  },
+                ),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  leading: const Icon(Icons.video_library_rounded, color: Color(0xFF8B5CF6)),
+                  title: Text('Pick Video from Device', style: TextStyle(color: fg)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickDeviceVideo();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickMultiplePhotos() async {
     try {
       final files = await _picker.pickMultiImage(
         maxWidth: 720,
         maxHeight: 900,
-        imageQuality: 62,
+        imageQuality: 65,
       );
       if (files.isEmpty) return;
       final remainingSlots = (4 - _photoDataUris.length).clamp(0, 4);
@@ -123,8 +186,11 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         }
       }
       if (added.isNotEmpty && mounted) {
+        await _videoCtrl?.dispose();
+        _videoCtrl = null;
         setState(() {
           _videoPath = null;
+          _videoReady = false;
           _bigTextMode = false;
           _selectedBgColor = '';
           _photoDataUris.addAll(added);
@@ -132,9 +198,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Could not load photos from gallery.');
-      }
+      if (mounted) setState(() => _error = 'Could not load photos from gallery.');
     }
   }
 
@@ -156,8 +220,11 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         title: 'Crop & Edit Photo',
       );
       if (cropped != null && mounted) {
+        await _videoCtrl?.dispose();
+        _videoCtrl = null;
         setState(() {
           _videoPath = null;
+          _videoReady = false;
           _bigTextMode = false;
           _selectedBgColor = '';
           if (_photoDataUris.length < 4) {
@@ -169,9 +236,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Unable to pick photo from device.');
-      }
+      if (mounted) setState(() => _error = 'Unable to pick photo from device.');
     }
   }
 
@@ -200,449 +265,64 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         maxDuration: const Duration(minutes: 3),
       );
       if (file == null || !mounted) return;
+      await _videoCtrl?.dispose();
+      final ctrl = VideoPlayerController.file(File(file.path));
+      _videoCtrl = ctrl;
       setState(() {
         _photoDataUris.clear();
         _bigTextMode = false;
         _selectedBgColor = '';
         _videoPath = file.path;
+        _videoReady = false;
         _error = null;
       });
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.play();
+      if (mounted) setState(() => _videoReady = true);
     } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Could not pick video from gallery.');
-      }
+      if (mounted) setState(() => _error = 'Could not pick video from gallery.');
     }
   }
 
   Future<void> _openSongSheet() async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final customTitleCtrl = TextEditingController(text: _songTitle ?? '');
-
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        height: MediaQuery.of(ctx).size.height * 0.72,
-        decoration: BoxDecoration(
-          gradient: _feedBackgroundGradient(isDark),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: muted.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.music_note_rounded, color: EnnvoColors.primaryBlue),
-                    const SizedBox(width: 8),
-                    Text('Add Song / Sound', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
-                    const Spacer(),
-                    if (_songTitle != null)
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _songTitle = null;
-                            _songArtist = null;
-                          });
-                          Navigator.of(ctx).pop();
-                        },
-                        child: const Text('Clear', style: TextStyle(color: EnnvoColors.danger)),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: customTitleCtrl,
-                        style: TextStyle(color: fg, fontSize: 14),
-                        decoration: InputDecoration(
-                          hintText: 'Type any song title...',
-                          hintStyle: TextStyle(color: muted),
-                          filled: true,
-                          fillColor: isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.85),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(18),
-                            borderSide: BorderSide.none,
-                          ),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () {
-                        final txt = customTitleCtrl.text.trim();
-                        if (txt.isNotEmpty) {
-                          setState(() {
-                            _songTitle = txt;
-                            _songArtist = widget.currentUser.name;
-                          });
-                        }
-                        Navigator.of(ctx).pop();
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: EnnvoColors.primaryBlue,
-                        foregroundColor: Colors.white,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text('Use'),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
-                  itemCount: _presetSongs.length,
-                  itemBuilder: (_, idx) {
-                    final s = _presetSongs[idx];
-                    final selected = _songTitle == s.title;
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(18),
-                        border: selected ? Border.all(color: EnnvoColors.primaryBlue, width: 1.4) : null,
-                      ),
-                      child: ListTile(
-                        leading: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.audiotrack_rounded, color: EnnvoColors.primaryBlue),
-                        ),
-                        title: Text(s.title, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                        subtitle: Text(s.artist, style: TextStyle(color: muted, fontSize: 12.5)),
-                        trailing: selected
-                            ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.primaryBlue)
-                            : null,
-                        onTap: () {
-                          setState(() {
-                            _songTitle = s.title;
-                            _songArtist = s.artist == 'You' ? widget.currentUser.name : s.artist;
-                          });
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final chosen = await showEnnvoSongPicker(
+      context,
+      currentUserId: widget.currentUser.uid,
+      initialSelectedTitle: _songTitle,
     );
+    if (chosen != null && mounted) {
+      setState(() {
+        _songTitle = chosen.title;
+        _songArtist = chosen.artist;
+        _songUrl = chosen.previewUrl;
+      });
+    }
   }
 
   Future<void> _openLocationSheet() async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final locCtrl = TextEditingController(text: _location ?? '');
-    var detecting = false;
-
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          Future<void> detectGps() async {
-            setSheetState(() => detecting = true);
-            try {
-              var perm = await Geolocator.checkPermission();
-              if (perm == LocationPermission.denied) {
-                perm = await Geolocator.requestPermission();
-              }
-              if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-                setSheetState(() => detecting = false);
-                return;
-              }
-              final pos = await Geolocator.getCurrentPosition(
-                locationSettings: const LocationSettings(
-                  accuracy: LocationAccuracy.medium,
-                  timeLimit: Duration(seconds: 7),
-                ),
-              );
-              final uri = Uri.parse(
-                'https://api.bigdatacloud.net/data/reverse-geocode-client'
-                '?latitude=${pos.latitude}&longitude=${pos.longitude}&localityLanguage=en',
-              );
-              final res = await http.get(uri).timeout(const Duration(seconds: 6));
-              if (res.statusCode == 200) {
-                final data = jsonDecode(res.body) as Map<String, dynamic>;
-                final label = formatReverseGeocodedLocation(
-                  villageOrArea: data['locality']?.toString(),
-                  districtOrCity: (data['city'] ?? data['principalSubdivision'])?.toString(),
-                  country: data['countryName']?.toString(),
-                );
-                locCtrl.text = label;
-              }
-            } catch (_) {}
-            if (ctx.mounted) setSheetState(() => detecting = false);
-          }
-
-          return Container(
-            height: MediaQuery.of(ctx).size.height * 0.72,
-            decoration: BoxDecoration(
-              gradient: _feedBackgroundGradient(isDark),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: muted.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.location_on_rounded, color: EnnvoColors.primaryBlue),
-                        const SizedBox(width: 8),
-                        Text('Add Location', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
-                        const Spacer(),
-                        if (_location != null)
-                          TextButton(
-                            onPressed: () {
-                              setState(() => _location = null);
-                              Navigator.of(ctx).pop();
-                            },
-                            child: const Text('Clear', style: TextStyle(color: EnnvoColors.danger)),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: locCtrl,
-                            style: TextStyle(color: fg, fontSize: 14),
-                            decoration: InputDecoration(
-                              hintText: 'City, neighborhood or place...',
-                              hintStyle: TextStyle(color: muted),
-                              filled: true,
-                              fillColor: isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.88),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(18),
-                                borderSide: BorderSide.none,
-                              ),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        IconButton(
-                          onPressed: detecting ? null : detectGps,
-                          style: IconButton.styleFrom(
-                            backgroundColor: isDark ? Colors.white10 : Colors.white,
-                          ),
-                          icon: detecting
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: EnnvoColors.primaryBlue),
-                                )
-                              : const Icon(Icons.my_location_rounded, color: EnnvoColors.primaryBlue),
-                        ),
-                        const SizedBox(width: 4),
-                        ElevatedButton(
-                          onPressed: () {
-                            final txt = locCtrl.text.trim();
-                            setState(() => _location = txt.isEmpty ? null : txt);
-                            Navigator.of(ctx).pop();
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: EnnvoColors.primaryBlue,
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                          ),
-                          child: const Text('Set'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
-                      itemCount: _presetLocations.length,
-                      itemBuilder: (_, idx) {
-                        final city = _presetLocations[idx];
-                        final selected = _location == city;
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(16),
-                            border: selected ? Border.all(color: EnnvoColors.primaryBlue, width: 1.4) : null,
-                          ),
-                          child: ListTile(
-                            leading: const Icon(Icons.place_outlined, color: EnnvoColors.primaryBlue),
-                            title: Text(city, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                            trailing: selected ? const Icon(Icons.check_rounded, color: EnnvoColors.primaryBlue) : null,
-                            onTap: () {
-                              setState(() => _location = city);
-                              Navigator.of(ctx).pop();
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    final picked = await showEnnvoLocationPicker(
+      context,
+      currentLocation: _location,
     );
+    if (picked != null && mounted) {
+      setState(() => _location = picked.trim().isEmpty ? null : picked.trim());
+    }
   }
 
   Future<void> _openMentionFriendsSheet() async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final users = await SearchService.instance.fetchUsersDirectory(limitCount: 60);
-    if (!mounted) return;
-    final candidates = users.where((u) => u.uid != widget.currentUser.uid).toList();
-    var query = '';
-
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final filtered = filterUsersByQuery(candidates, query);
-          return Container(
-            height: MediaQuery.of(ctx).size.height * 0.72,
-            decoration: BoxDecoration(
-              gradient: _feedBackgroundGradient(isDark),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: muted.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.alternate_email_rounded, color: EnnvoColors.primaryBlue),
-                        const SizedBox(width: 8),
-                        Text('Mention Friends', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Done', style: TextStyle(color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: TextField(
-                      onChanged: (v) => setSheetState(() => query = v),
-                      style: TextStyle(color: fg, fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: 'Search friends by name or @username...',
-                        hintStyle: TextStyle(color: muted),
-                        prefixIcon: Icon(Icons.search_rounded, color: muted, size: 19),
-                        filled: true,
-                        fillColor: isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.88),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          borderSide: BorderSide.none,
-                        ),
-                        isDense: true,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 18),
-                      itemCount: filtered.length,
-                      itemBuilder: (_, idx) {
-                        final friend = filtered[idx];
-                        final selected = _mentionedFriends.any((f) => f.uid == friend.uid);
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.86),
-                            borderRadius: BorderRadius.circular(18),
-                            border: selected ? Border.all(color: EnnvoColors.primaryBlue, width: 1.4) : null,
-                          ),
-                          child: ListTile(
-                            leading: EnnvoAvatar(imageUrl: friend.avatar, fallbackName: friend.name, radius: 19),
-                            title: Text(friend.name, style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                            subtitle: Text('@${friend.username}', style: TextStyle(color: muted, fontSize: 12.5)),
-                            trailing: Icon(
-                              selected ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
-                              color: selected ? EnnvoColors.primaryBlue : muted,
-                            ),
-                            onTap: () {
-                              setState(() {
-                                if (selected) {
-                                  _mentionedFriends.removeWhere((f) => f.uid == friend.uid);
-                                } else {
-                                  _mentionedFriends.add(friend);
-                                }
-                              });
-                              setSheetState(() {});
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    final picked = await showEnnvoMentionPicker(
+      context,
+      currentUid: widget.currentUser.uid,
+      initialSelected: _mentionedFriends,
     );
+    if (picked != null && mounted) {
+      setState(() {
+        _mentionedFriends
+          ..clear()
+          ..addAll(picked);
+      });
+    }
   }
 
   Future<void> _openFeelingSheet() async {
@@ -655,7 +335,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         decoration: BoxDecoration(
-          gradient: _feedBackgroundGradient(isDark),
+          gradient: ennvoSheetGradient(isDark),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: SafeArea(
@@ -707,7 +387,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                         decoration: BoxDecoration(
                           color: active
                               ? EnnvoColors.primaryBlue
-                              : (isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.9)),
+                              : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
                           borderRadius: BorderRadius.circular(18),
                         ),
                         child: Text(
@@ -742,7 +422,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => Container(
           decoration: BoxDecoration(
-            gradient: _feedBackgroundGradient(isDark),
+            gradient: ennvoSheetGradient(isDark),
             borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
           child: SafeArea(
@@ -764,7 +444,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text('Advanced Post Settings', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w600, color: fg)),
+                  Text('Advance Setting', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w600, color: fg)),
                   const SizedBox(height: 14),
                   Text('Audience Privacy', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted)),
                   const SizedBox(height: 8),
@@ -785,7 +465,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                 decoration: BoxDecoration(
                                   color: _privacy == p.$1
                                       ? EnnvoColors.primaryBlue
-                                      : (isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.9)),
+                                      : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 child: Text(
@@ -820,7 +500,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                           decoration: BoxDecoration(
                             color: active
                                 ? EnnvoColors.primaryBlue
-                                : (isDark ? Colors.white10 : Colors.white.withValues(alpha: 0.9)),
+                                : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(cat, style: TextStyle(color: active ? Colors.white : fg, fontSize: 12.5)),
@@ -829,36 +509,35 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                     }).toList(),
                   ),
                   const SizedBox(height: 16),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          title: Text('Allow Comments', style: TextStyle(color: fg, fontSize: 14)),
-                          subtitle: Text('Let people comment on this post', style: TextStyle(color: muted, fontSize: 12)),
-                          value: _allowComments,
-                          activeColor: EnnvoColors.primaryBlue,
-                          onChanged: (v) {
-                            setState(() => _allowComments = v);
-                            setSheetState(() {});
-                          },
-                        ),
-                        Divider(height: 1, color: muted.withValues(alpha: 0.15)),
-                        SwitchListTile(
-                          title: Text('Hide Like Count', style: TextStyle(color: fg, fontSize: 14)),
-                          subtitle: Text('Only you can see total likes on this post', style: TextStyle(color: muted, fontSize: 12)),
-                          value: _hideLikeCount,
-                          activeColor: EnnvoColors.primaryBlue,
-                          onChanged: (v) {
-                            setState(() => _hideLikeCount = v);
-                            setSheetState(() {});
-                          },
-                        ),
-                      ],
-                    ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Allow Comments', style: TextStyle(color: fg, fontSize: 14)),
+                    value: _allowComments,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _allowComments = v);
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Allow Reposts', style: TextStyle(color: fg, fontSize: 14)),
+                    value: _allowReposts,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _allowReposts = v);
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Hide Like Count', style: TextStyle(color: fg, fontSize: 14)),
+                    value: _hideLikeCount,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _hideLikeCount = v);
+                      setSheetState(() {});
+                    },
                   ),
                 ],
               ),
@@ -868,6 +547,12 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       ),
     );
   }
+
+  TextAlign _resolvedAlign() => switch (_bigTextAlign) {
+        'left' => TextAlign.left,
+        'right' => TextAlign.right,
+        _ => TextAlign.center,
+      };
 
   Future<void> _publishPost() async {
     if (_publishing) return;
@@ -889,8 +574,10 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         if (_videoPath != null && _videoPath!.isNotEmpty) _videoPath!,
       ];
 
-      await Future.delayed(const Duration(milliseconds: 120));
+      await Future.delayed(const Duration(milliseconds: 100));
       if (mounted) setState(() => _uploadProgress = 0.65);
+
+      final isBig = mediaList.isEmpty && _bigTextMode && _selectedBgColor.isNotEmpty;
 
       await FeedService.instance.createPost(
         user: widget.currentUser,
@@ -901,12 +588,18 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         privacy: _privacy,
         songTitle: _songTitle,
         songArtist: _songArtist,
-        bgColor: mediaList.isEmpty && _selectedBgColor.isNotEmpty ? _selectedBgColor : null,
+        songUrl: _songUrl,
+        bgColor: isBig ? _selectedBgColor : null,
         location: _location,
         mentions: _mentionedFriends.map((u) => '@${u.username}').toList(),
         feeling: _feeling,
         allowComments: _allowComments,
+        allowReposts: _allowReposts,
         hideLikeCount: _hideLikeCount,
+        bigTextBold: isBig ? _bigTextBold : false,
+        bigTextItalic: isBig ? _bigTextItalic : false,
+        bigTextAlign: isBig ? _bigTextAlign : 'center',
+        bigTextScale: isBig ? _bigTextScale : 1.0,
       );
 
       if (mounted) {
@@ -946,7 +639,6 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
           child: SafeArea(
             child: Column(
               children: [
-                // Top Header Bar
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
                   child: Row(
@@ -992,7 +684,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
 
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 26),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1007,15 +699,14 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                             child: Text(_error!, style: const TextStyle(color: Color(0xFFBE123C), fontSize: 13)),
                           ),
 
-                        // Author identity + selected audience / feeling / location metadata
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.86),
+                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.88),
                             borderRadius: BorderRadius.circular(24),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                                color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.05),
                                 blurRadius: 14,
                                 offset: const Offset(0, 6),
                               ),
@@ -1091,27 +782,6 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                       ],
                                     ),
                                   ),
-                                  if (!hasMedia)
-                                    TextButton(
-                                      onPressed: () {
-                                        setState(() {
-                                          _bigTextMode = !_bigTextMode;
-                                          if (_bigTextMode && _selectedBgColor.isEmpty) {
-                                            _selectedBgColor = '#2563EB';
-                                          } else if (!_bigTextMode) {
-                                            _selectedBgColor = '';
-                                          }
-                                        });
-                                      },
-                                      child: Text(
-                                        _bigTextMode ? 'Normal Text' : 'Big Text Card',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: EnnvoColors.primaryBlue,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
                                 ],
                               ),
 
@@ -1119,7 +789,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
 
                               if (_bigTextMode && !hasMedia)
                                 Container(
-                                  height: 210,
+                                  height: 218,
                                   padding: const EdgeInsets.all(20),
                                   decoration: BoxDecoration(
                                     gradient: LinearGradient(
@@ -1132,12 +802,21 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                   alignment: Alignment.center,
                                   child: TextField(
                                     controller: _textCtrl,
-                                    textAlign: TextAlign.center,
+                                    textAlign: _resolvedAlign(),
                                     maxLines: 5,
-                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: Colors.white),
+                                    style: TextStyle(
+                                      fontSize: (21 * _bigTextScale).clamp(16.0, 30.0),
+                                      fontWeight: _bigTextBold ? FontWeight.w700 : FontWeight.w400,
+                                      fontStyle: _bigTextItalic ? FontStyle.italic : FontStyle.normal,
+                                      color: Colors.white,
+                                      height: 1.32,
+                                    ),
                                     decoration: InputDecoration(
                                       hintText: 'Share a bold thought...',
-                                      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 20),
+                                      hintStyle: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.72),
+                                        fontSize: 20,
+                                      ),
                                       border: InputBorder.none,
                                     ),
                                   ),
@@ -1145,7 +824,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                               else
                                 TextField(
                                   controller: _textCtrl,
-                                  maxLines: 7,
+                                  maxLines: 6,
                                   minLines: 4,
                                   style: TextStyle(fontSize: 15.5, color: fg, height: 1.45),
                                   decoration: InputDecoration(
@@ -1155,28 +834,110 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                   ),
                                 ),
 
-                              if (!hasMedia && _bigTextMode) ...[
-                                const SizedBox(height: 12),
+                              // Big Text Style Controls + Color Swatches directly below text input
+                              if (!hasMedia) ...[
+                                if (_bigTextMode) ...[
+                                  const SizedBox(height: 10),
+                                  SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
+                                        _StyleToggleChip(
+                                          label: 'B',
+                                          active: _bigTextBold,
+                                          isBold: true,
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextBold = !_bigTextBold),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleToggleChip(
+                                          label: 'I',
+                                          active: _bigTextItalic,
+                                          isItalic: true,
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextItalic = !_bigTextItalic),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleToggleChip(
+                                          label: 'A-',
+                                          active: false,
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextScale = (_bigTextScale - 0.12).clamp(0.8, 1.35)),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleToggleChip(
+                                          label: 'A+',
+                                          active: false,
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextScale = (_bigTextScale + 0.12).clamp(0.8, 1.35)),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleIconChip(
+                                          icon: Icons.format_align_left_rounded,
+                                          active: _bigTextAlign == 'left',
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextAlign = 'left'),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleIconChip(
+                                          icon: Icons.format_align_center_rounded,
+                                          active: _bigTextAlign == 'center',
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextAlign = 'center'),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _StyleIconChip(
+                                          icon: Icons.format_align_right_rounded,
+                                          active: _bigTextAlign == 'right',
+                                          isDark: isDark,
+                                          onTap: () => setState(() => _bigTextAlign = 'right'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
                                 Row(
-                                  children: _bgSwatches.skip(1).map((sw) {
-                                    final selected = _selectedBgColor == sw.hex;
+                                  children: _bgSwatches.map((sw) {
+                                    final isNormal = sw.hex.isEmpty;
+                                    final selected = isNormal ? !_bigTextMode : (_bigTextMode && _selectedBgColor == sw.hex);
                                     return GestureDetector(
-                                      onTap: () => setState(() => _selectedBgColor = sw.hex),
+                                      onTap: () {
+                                        setState(() {
+                                          if (isNormal) {
+                                            _bigTextMode = false;
+                                            _selectedBgColor = '';
+                                          } else {
+                                            _bigTextMode = true;
+                                            _selectedBgColor = sw.hex;
+                                          }
+                                        });
+                                      },
                                       child: Container(
                                         width: 30,
                                         height: 30,
                                         margin: const EdgeInsets.only(right: 10),
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          gradient: LinearGradient(colors: [sw.start, sw.end]),
+                                          gradient: isNormal
+                                              ? null
+                                              : LinearGradient(colors: [sw.start, sw.end]),
+                                          color: isNormal
+                                              ? (isDark ? Colors.white12 : const Color(0xFFE2E8F0))
+                                              : null,
                                           border: Border.all(
-                                            color: selected ? Colors.white : Colors.transparent,
+                                            color: selected ? EnnvoColors.primaryBlue : Colors.transparent,
                                             width: 2.5,
                                           ),
-                                          boxShadow: selected
-                                              ? [BoxShadow(color: sw.start.withValues(alpha: 0.5), blurRadius: 8)]
-                                              : null,
                                         ),
+                                        child: isNormal
+                                            ? Center(
+                                                child: Text(
+                                                  'Aa',
+                                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg),
+                                                ),
+                                              )
+                                            : null,
                                       ),
                                     );
                                   }).toList(),
@@ -1196,13 +957,16 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                         onRemove: () => setState(() {
                                           _songTitle = null;
                                           _songArtist = null;
+                                          _songUrl = null;
                                         }),
                                       ),
                                     for (final f in _mentionedFriends)
                                       _MetaTagChip(
                                         icon: Icons.alternate_email_rounded,
                                         label: f.name,
-                                        onRemove: () => setState(() => _mentionedFriends.removeWhere((x) => x.uid == f.uid)),
+                                        onRemove: () => setState(
+                                          () => _mentionedFriends.removeWhere((x) => x.uid == f.uid),
+                                        ),
                                       ),
                                   ],
                                 ),
@@ -1211,7 +975,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                           ),
                         ),
 
-                        // Device Media Preview (Multiple Photos swipeable + Crop/Edit OR Device Video)
+                        // Device Media Preview
                         if (_photoDataUris.isNotEmpty) ...[
                           const SizedBox(height: 14),
                           SizedBox(
@@ -1259,7 +1023,8 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                               onTap: () {
                                                 setState(() {
                                                   _photoDataUris.removeAt(idx);
-                                                  if (_mediaPreviewIdx >= _photoDataUris.length && _mediaPreviewIdx > 0) {
+                                                  if (_mediaPreviewIdx >= _photoDataUris.length &&
+                                                      _mediaPreviewIdx > 0) {
                                                     _mediaPreviewIdx -= 1;
                                                   }
                                                 });
@@ -1306,41 +1071,64 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                           ),
                         ] else if (_videoPath != null) ...[
                           const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                            child: Row(
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(24),
+                            child: Stack(
+                              alignment: Alignment.center,
                               children: [
                                 Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue),
+                                  height: 240,
+                                  width: double.infinity,
+                                  color: Colors.black,
+                                  child: _videoReady && _videoCtrl != null
+                                      ? GestureDetector(
+                                          onTap: () {
+                                            if (_videoCtrl!.value.isPlaying) {
+                                              _videoCtrl!.pause();
+                                            } else {
+                                              _videoCtrl!.play();
+                                            }
+                                            setState(() {});
+                                          },
+                                          child: FittedBox(
+                                            fit: BoxFit.cover,
+                                            child: SizedBox(
+                                              width: _videoCtrl!.value.size.width > 0
+                                                  ? _videoCtrl!.value.size.width
+                                                  : 720,
+                                              height: _videoCtrl!.value.size.height > 0
+                                                  ? _videoCtrl!.value.size.height
+                                                  : 1280,
+                                              child: VideoPlayer(_videoCtrl!),
+                                            ),
+                                          ),
+                                        )
+                                      : const Center(
+                                          child: CircularProgressIndicator(color: EnnvoColors.skyAccent),
+                                        ),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text('Device Video Selected', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
-                                      Text(
-                                        File(_videoPath!).uri.pathSegments.last,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(color: muted, fontSize: 12),
+                                Positioned(
+                                  top: 12,
+                                  right: 12,
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      _videoCtrl?.dispose();
+                                      _videoCtrl = null;
+                                      setState(() {
+                                        _videoPath = null;
+                                        _videoReady = false;
+                                      });
+                                    },
+                                    child: Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.65),
+                                        shape: BoxShape.circle,
                                       ),
-                                    ],
+                                      child: const Icon(Icons.close_rounded, color: Colors.white, size: 19),
+                                    ),
                                   ),
-                                ),
-                                IconButton(
-                                  onPressed: () => setState(() => _videoPath = null),
-                                  icon: const Icon(Icons.close_rounded, color: EnnvoColors.danger),
                                 ),
                               ],
                             ),
@@ -1349,11 +1137,11 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
 
                         const SizedBox(height: 16),
 
-                        // Rich Post Maker Tools (Device Gallery Only - No URL boxes!)
+                        // Clean Requested Tools Card Only
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.86),
+                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.88),
                             borderRadius: BorderRadius.circular(24),
                           ),
                           child: Column(
@@ -1361,35 +1149,19 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                               _MakerActionTile(
                                 icon: Icons.photo_library_rounded,
                                 iconColor: const Color(0xFF10B981),
-                                title: _photoDataUris.isEmpty ? 'Add Photos (Multi-select)' : 'Add More Photos (${_photoDataUris.length}/4)',
-                                subtitle: 'Pick one or multiple photos directly from gallery',
+                                title: _photoDataUris.isNotEmpty
+                                    ? 'Add Photo/Video (${_photoDataUris.length}/4 photos)'
+                                    : (_videoPath != null ? 'Video Attached' : 'Add Photo/Video'),
+                                subtitle: 'Pick single/multi photos, crop, or choose device video',
                                 fg: fg,
                                 muted: muted,
-                                onTap: _pickMultiplePhotos,
-                              ),
-                              _MakerActionTile(
-                                icon: Icons.crop_rounded,
-                                iconColor: EnnvoColors.primaryBlue,
-                                title: 'Pick & Crop Single Photo',
-                                subtitle: 'Frame, rotate & adjust brightness before posting',
-                                fg: fg,
-                                muted: muted,
-                                onTap: _pickSinglePhotoAndCrop,
-                              ),
-                              _MakerActionTile(
-                                icon: Icons.video_library_rounded,
-                                iconColor: const Color(0xFF8B5CF6),
-                                title: 'Pick Device Video',
-                                subtitle: 'Select a clip directly from your phone gallery',
-                                fg: fg,
-                                muted: muted,
-                                onTap: _pickDeviceVideo,
+                                onTap: _openMediaPickerChoice,
                               ),
                               _MakerActionTile(
                                 icon: Icons.music_note_rounded,
                                 iconColor: const Color(0xFFEC4899),
-                                title: _songTitle == null ? 'Add Song / Audio' : 'Song: $_songTitle',
-                                subtitle: 'Attach a track or audio vibe to your post',
+                                title: _songTitle == null ? 'Song' : 'Song: $_songTitle',
+                                subtitle: 'Search & preview music from Ennvo catalog',
                                 fg: fg,
                                 muted: muted,
                                 onTap: _openSongSheet,
@@ -1400,7 +1172,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                 title: _mentionedFriends.isEmpty
                                     ? 'Mention Friends'
                                     : '${_mentionedFriends.length} Friend(s) Mentioned',
-                                subtitle: 'Tag people from your Ennvo friends list',
+                                subtitle: 'Tag people from your friends list',
                                 fg: fg,
                                 muted: muted,
                                 onTap: _openMentionFriendsSheet,
@@ -1409,7 +1181,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                 icon: Icons.location_on_rounded,
                                 iconColor: const Color(0xFFF59E0B),
                                 title: _location == null ? 'Add Location' : _location!,
-                                subtitle: 'Auto-detect GPS area or choose your city',
+                                subtitle: 'Detect GPS location or pick city',
                                 fg: fg,
                                 muted: muted,
                                 onTap: _openLocationSheet,
@@ -1417,8 +1189,8 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                               _MakerActionTile(
                                 icon: Icons.mood_rounded,
                                 iconColor: const Color(0xFFF97316),
-                                title: _feeling ?? 'Feeling / Activity',
-                                subtitle: 'Share how you are feeling today',
+                                title: _feeling ?? 'Feeling',
+                                subtitle: 'Share your current mood or activity',
                                 fg: fg,
                                 muted: muted,
                                 onTap: _openFeelingSheet,
@@ -1426,8 +1198,8 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                               _MakerActionTile(
                                 icon: Icons.tune_rounded,
                                 iconColor: const Color(0xFF64748B),
-                                title: 'Advanced Settings',
-                                subtitle: 'Privacy ($_privacy), comments, like visibility & category',
+                                title: 'Advance Setting',
+                                subtitle: 'Privacy ($_privacy), comments, reposts & like visibility',
                                 fg: fg,
                                 muted: muted,
                                 showDivider: false,
@@ -1443,6 +1215,84 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StyleToggleChip extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool isBold;
+  final bool isItalic;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _StyleToggleChip({
+    required this.label,
+    required this.active,
+    this.isBold = false,
+    this.isItalic = false,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? EnnvoColors.primaryBlue
+              : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            color: active ? Colors.white : (isDark ? Colors.white : EnnvoColors.lightTextPrimary),
+            fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+            fontStyle: isItalic ? FontStyle.italic : FontStyle.normal,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StyleIconChip extends StatelessWidget {
+  final IconData icon;
+  final bool active;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _StyleIconChip({
+    required this.icon,
+    required this.active,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: active
+              ? EnnvoColors.primaryBlue
+              : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: active ? Colors.white : (isDark ? Colors.white : EnnvoColors.lightTextPrimary),
         ),
       ),
     );

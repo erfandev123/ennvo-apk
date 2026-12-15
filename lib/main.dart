@@ -183,8 +183,6 @@ class _EnnvoSymbolLaunchSplash extends StatefulWidget {
 class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
     with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
-  late Animation<double> _logoOpacity;
-  late Animation<double> _logoScale;
   late Animation<double> _screenFade;
 
   @override
@@ -192,17 +190,10 @@ class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: Duration(milliseconds: widget.showWelcomeCaption ? 1150 : 620),
-    );
-    _logoOpacity = CurvedAnimation(
-      parent: _ctrl,
-      curve: const Interval(0.0, 0.35, curve: Curves.easeOut),
-    );
-    _logoScale = Tween<double>(begin: 0.86, end: 1.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic)),
+      duration: Duration(milliseconds: widget.showWelcomeCaption ? 1150 : 480),
     );
     _screenFade = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.72, 1.0, curve: Curves.easeInOut)),
+      CurvedAnimation(parent: _ctrl, curve: const Interval(0.66, 1.0, curve: Curves.easeOut)),
     );
 
     _ctrl.addStatusListener((status) {
@@ -223,40 +214,35 @@ class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _ctrl,
-      builder: (_, __) {
+      builder: (_, child) {
         return Opacity(
           opacity: _screenFade.value,
-          child: Material(
-            color: Colors.black,
-            child: Center(
-              child: ScaleTransition(
-                scale: _logoScale,
-                child: FadeTransition(
-                  opacity: _logoOpacity,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const EnnvoSymbolMark(size: 88, color: Colors.white),
-                      if (widget.showWelcomeCaption) ...[
-                        const SizedBox(height: 18),
-                        const Text(
-                          'Welcome to Ennvo',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: child,
         );
       },
+      child: Material(
+        color: Colors.black,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const EnnvoSymbolMark(size: 88, color: Colors.white),
+              if (widget.showWelcomeCaption) ...[
+                const SizedBox(height: 18),
+                const Text(
+                  'Welcome to Ennvo',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

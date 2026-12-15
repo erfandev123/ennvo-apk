@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../screens/create/reel_story_studio_screen.dart';
 import '../screens/reels/comments_sheet.dart';
 import '../screens/reels/share_sheet.dart';
 import '../services/feed_service.dart';
@@ -12,6 +14,7 @@ import '../utils/ennvo_formatters.dart';
 import 'ennvo_avatar.dart';
 import 'ennvo_icons.dart';
 import 'ennvo_media_image.dart';
+import 'ennvo_pickers.dart';
 
 class FeedPostCard extends StatefulWidget {
   final ReelPost post;
@@ -49,6 +52,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
   late int _repostsCount;
   late int _savesCount;
   bool _showHeartBurst = false;
+  double _likeScale = 1.0;
   int _photoIdx = 0;
 
   @override
@@ -93,46 +97,74 @@ class _FeedPostCardState extends State<FeedPostCard> {
 
   void _toggleLike() {
     if (!_ensureSignedIn('like posts')) return;
+    HapticFeedback.selectionClick();
     final wasLiked = _liked;
     final next = applyOptimisticToggle(currentActive: wasLiked, currentCount: _likesCount);
     setState(() {
       _liked = next.active;
       _likesCount = next.count;
+      _likeScale = 1.24;
     });
-    ReelsService.instance.toggleLike(
-      postId: widget.post.id,
-      user: widget.currentUser,
-      currentlyLiked: wasLiked,
+    Future.delayed(const Duration(milliseconds: 170), () {
+      if (mounted) setState(() => _likeScale = 1.0);
+    });
+    unawaited(
+      ReelsService.instance
+          .toggleLike(
+            postId: widget.post.id,
+            user: widget.currentUser,
+            currentlyLiked: wasLiked,
+          )
+          .catchError((_) {}),
     );
   }
 
   void _toggleSave() {
     if (!_ensureSignedIn('save posts')) return;
+    HapticFeedback.selectionClick();
     final wasSaved = _saved;
     final next = applyOptimisticToggle(currentActive: wasSaved, currentCount: _savesCount);
     setState(() {
       _saved = next.active;
       _savesCount = next.count;
     });
-    ReelsService.instance.toggleSave(
-      postId: widget.post.id,
-      user: widget.currentUser,
-      currentlySaved: wasSaved,
+    unawaited(
+      ReelsService.instance
+          .toggleSave(
+            postId: widget.post.id,
+            user: widget.currentUser,
+            currentlySaved: wasSaved,
+          )
+          .catchError((_) {}),
     );
   }
 
   void _toggleRepost() {
     if (!_ensureSignedIn('repost posts')) return;
+    if (!widget.post.allowReposts && !_reposted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Creator turned off reposts for this post'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    HapticFeedback.selectionClick();
     final wasReposted = _reposted;
     final next = applyOptimisticToggle(currentActive: wasReposted, currentCount: _repostsCount);
     setState(() {
       _reposted = next.active;
       _repostsCount = next.count;
     });
-    ReelsService.instance.toggleRepost(
-      postId: widget.post.id,
-      user: widget.currentUser,
-      currentlyReposted: wasReposted,
+    unawaited(
+      ReelsService.instance
+          .toggleRepost(
+            postId: widget.post.id,
+            user: widget.currentUser,
+            currentlyReposted: wasReposted,
+          )
+          .catchError((_) {}),
     );
   }
 
@@ -442,26 +474,23 @@ class _FeedPostCardState extends State<FeedPostCard> {
         !widget.post.songTitle.toLowerCase().startsWith('original audio');
     final likeLabel = widget.post.hideLikeCount && !isOwn ? 'Like' : formatCompactCount(_likesCount);
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      padding: const EdgeInsets.fromLTRB(15, 14, 15, 13),
-      decoration: BoxDecoration(
-        color: isDark ? EnnvoColors.darkSurface : Colors.white.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(
-          color: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFE6EEF8),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: isDark ? Colors.black.withValues(alpha: 0.28) : const Color(0xFF0F172A).withValues(alpha: 0.045),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final borderDivider = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFE2E8F0);
+    final resolvedBigAlign = switch (widget.post.bigTextAlign) {
+      'left' => TextAlign.left,
+      'right' => TextAlign.right,
+      _ => TextAlign.center,
+    };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           Row(
             children: [
               GestureDetector(
@@ -568,10 +597,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
                   children: [
                     Text(
                       widget.post.text,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
+                      textAlign: resolvedBigAlign,
+                      style: TextStyle(
+                        fontSize: (20 * widget.post.bigTextScale).clamp(15.0, 29.0),
+                        fontWeight: widget.post.bigTextBold ? FontWeight.w700 : FontWeight.w600,
+                        fontStyle: widget.post.bigTextItalic ? FontStyle.italic : FontStyle.normal,
                         color: Colors.white,
                         height: 1.38,
                       ),
@@ -597,22 +627,48 @@ class _FeedPostCardState extends State<FeedPostCard> {
               runSpacing: 6,
               children: [
                 if (hasCustomSong)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: EnnvoColors.primaryBlue.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.music_note_rounded, size: 13, color: EnnvoColors.primaryBlue),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.post.songTitle,
-                          style: const TextStyle(fontSize: 11.5, color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w500),
-                        ),
-                      ],
+                  GestureDetector(
+                    onTap: () {
+                      showEnnvoSongActionSheet(
+                        context,
+                        currentUserId: widget.currentUser.uid,
+                        songTitle: widget.post.songTitle,
+                        songArtist: widget.post.songArtist,
+                        songUrl: widget.post.songUrl,
+                        coverUrl: widget.post.authorAvatar,
+                        onUseSong: (song) {
+                          if (!_ensureSignedIn('create with this song')) return;
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ReelStoryStudioScreen(
+                                currentUser: widget.currentUser,
+                                initialMode: 'Reel',
+                                initialSongTitle: song.title,
+                                initialSongArtist: song.artist,
+                                initialSongUrl: song.previewUrl,
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.music_note_rounded, size: 13.5, color: EnnvoColors.primaryBlue),
+                          const SizedBox(width: 4),
+                          Text(
+                            widget.post.songTitle,
+                            style: const TextStyle(fontSize: 11.5, color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 for (final mention in widget.post.mentions)
@@ -737,11 +793,16 @@ class _FeedPostCardState extends State<FeedPostCard> {
           Row(
             children: [
               _PostActionBtn(
-                iconWidget: EnnvoHeartIcon(
-                  size: 21,
-                  color: _liked ? EnnvoColors.primaryBlue : muted,
-                  filled: _liked,
-                  glow: _liked,
+                iconWidget: AnimatedScale(
+                  scale: _likeScale,
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutBack,
+                  child: EnnvoHeartIcon(
+                    size: 21,
+                    color: _liked ? EnnvoColors.primaryBlue : muted,
+                    filled: _liked,
+                    glow: _liked,
+                  ),
                 ),
                 label: likeLabel,
                 active: _liked,
@@ -823,8 +884,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
               ),
             ],
           ),
-        ],
-      ),
+            ],
+          ),
+        ),
+        Divider(height: 1, thickness: 0.7, color: borderDivider),
+      ],
     );
   }
 }

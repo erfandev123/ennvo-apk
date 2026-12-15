@@ -450,8 +450,9 @@ class ReelsService {
   }
 
   Future<({List<ReelInteractionActor> likes, List<ReelInteractionActor> reposts})> fetchReelInteractions(
-    String postId,
-  ) async {
+    String postId, {
+    String? currentUserId,
+  }) async {
     if (postId.startsWith('showcase-')) {
       return (
         likes: const [
@@ -480,6 +481,18 @@ class ReelsService {
             name: 'Rafiul Islam',
             avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
             type: 'repost',
+            note: 'This edit hits different at night!',
+            likesCount: 6,
+            repliesCount: 1,
+          ),
+          ReelInteractionActor(
+            uid: 'demo-creator-zara',
+            name: 'Zara Noor',
+            avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=180&auto=format&fit=crop',
+            type: 'repost',
+            note: 'Saving this sound right now',
+            likesCount: 4,
+            repliesCount: 0,
           ),
         ],
       );
@@ -487,8 +500,8 @@ class ReelsService {
 
     try {
       final results = await Future.wait([
-        _db.collection('posts').doc(postId).collection('likes').limit(30).get(),
-        _db.collection('posts').doc(postId).collection('reposts').limit(30).get(),
+        _db.collection('posts').doc(postId).collection('likes').limit(40).get(),
+        _db.collection('posts').doc(postId).collection('reposts').limit(40).get(),
       ]);
       final likes = results[0].docs.map((d) {
         final m = d.data();
@@ -499,19 +512,103 @@ class ReelsService {
           type: 'like',
         );
       }).toList();
-      final reposts = results[1].docs.map((d) {
+
+      final reposts = <ReelInteractionActor>[];
+      for (final d in results[1].docs) {
         final m = d.data();
-        return ReelInteractionActor(
-          uid: (m['userId'] ?? d.id).toString(),
-          name: (m['userName'] ?? 'Friend').toString(),
-          avatar: (m['userAvatar'] ?? '').toString(),
-          type: 'repost',
+        bool likedByMe = false;
+        if (currentUserId != null &&
+            currentUserId.isNotEmpty &&
+            !currentUserId.startsWith('demo-')) {
+          try {
+            final myLike = await d.reference.collection('likes').doc(currentUserId).get();
+            likedByMe = myLike.exists;
+          } catch (_) {}
+        }
+        reposts.add(
+          ReelInteractionActor(
+            uid: (m['userId'] ?? d.id).toString(),
+            name: (m['userName'] ?? 'Friend').toString(),
+            avatar: (m['userAvatar'] ?? '').toString(),
+            type: 'repost',
+            note: (m['text'] ?? m['note'] ?? '').toString(),
+            likesCount: (m['likesCount'] as num?)?.toInt() ?? 0,
+            likedByMe: likedByMe,
+            repliesCount: (m['repliesCount'] as num?)?.toInt() ?? 0,
+          ),
         );
-      }).toList();
+      }
       return (likes: likes, reposts: reposts);
     } catch (_) {
       return (likes: const <ReelInteractionActor>[], reposts: const <ReelInteractionActor>[]);
     }
+  }
+
+  Future<void> toggleRepostLike({
+    required String postId,
+    required String repostOwnerId,
+    required EnnvoUser user,
+    required bool currentlyLiked,
+  }) async {
+    if (user.isDemo || postId.startsWith('showcase-') || repostOwnerId.startsWith('demo-')) {
+      return;
+    }
+    final repostRef = _db.collection('posts').doc(postId).collection('reposts').doc(repostOwnerId);
+    final likeRef = repostRef.collection('likes').doc(user.uid);
+    if (currentlyLiked) {
+      await likeRef.delete();
+      await repostRef.set({'likesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
+    } else {
+      await likeRef.set({'createdAt': FieldValue.serverTimestamp(), 'userId': user.uid});
+      await repostRef.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+    }
+  }
+
+  Stream<List<ReelRepostReply>> subscribeRepostReplies(String postId, String repostOwnerId) {
+    if (postId.startsWith('showcase-') || repostOwnerId.startsWith('demo-')) {
+      if (repostOwnerId == 'demo-creator-rafiul') {
+        return Stream.value([
+          ReelRepostReply(
+            id: 'demo-rr-1',
+            authorId: 'demo-creator-maya',
+            authorName: 'Maya Lin',
+            authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
+            text: 'Agreed 100%, the blue tones look unreal!',
+            createdAt: DateTime.now().subtract(const Duration(minutes: 9)),
+          ),
+        ]);
+      }
+      return Stream.value(const []);
+    }
+    return _db
+        .collection('posts')
+        .doc(postId)
+        .collection('reposts')
+        .doc(repostOwnerId)
+        .collection('replies')
+        .orderBy('createdAt', descending: false)
+        .limit(40)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => ReelRepostReply.fromMap(d.data(), fallbackId: d.id)).toList());
+  }
+
+  Future<void> addRepostReply({
+    required String postId,
+    required String repostOwnerId,
+    required EnnvoUser user,
+    required String text,
+  }) async {
+    final clean = text.trim();
+    if (clean.isEmpty || user.isDemo || postId.startsWith('showcase-')) return;
+    final repostRef = _db.collection('posts').doc(postId).collection('reposts').doc(repostOwnerId);
+    await repostRef.collection('replies').add({
+      'authorId': user.uid,
+      'authorName': user.name,
+      'authorAvatar': user.avatar,
+      'text': clean,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    await repostRef.set({'repliesCount': FieldValue.increment(1)}, SetOptions(merge: true));
   }
 
   Future<void> incrementViewCount(String postId, String userId) async {
@@ -536,11 +633,70 @@ class ReelInteractionActor {
   final String name;
   final String avatar;
   final String type; // 'like' | 'repost'
+  final String note;
+  final int likesCount;
+  final bool likedByMe;
+  final int repliesCount;
 
   const ReelInteractionActor({
     required this.uid,
     required this.name,
     required this.avatar,
     required this.type,
+    this.note = '',
+    this.likesCount = 0,
+    this.likedByMe = false,
+    this.repliesCount = 0,
   });
+
+  ReelInteractionActor copyWith({
+    String? note,
+    int? likesCount,
+    bool? likedByMe,
+    int? repliesCount,
+  }) {
+    return ReelInteractionActor(
+      uid: uid,
+      name: name,
+      avatar: avatar,
+      type: type,
+      note: note ?? this.note,
+      likesCount: likesCount ?? this.likesCount,
+      likedByMe: likedByMe ?? this.likedByMe,
+      repliesCount: repliesCount ?? this.repliesCount,
+    );
+  }
+}
+
+class ReelRepostReply {
+  final String id;
+  final String authorId;
+  final String authorName;
+  final String authorAvatar;
+  final String text;
+  final DateTime? createdAt;
+
+  const ReelRepostReply({
+    required this.id,
+    required this.authorId,
+    required this.authorName,
+    required this.authorAvatar,
+    required this.text,
+    this.createdAt,
+  });
+
+  factory ReelRepostReply.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
+    DateTime? parsed;
+    final rawTs = map['createdAt'];
+    if (rawTs is Timestamp) parsed = rawTs.toDate();
+    if (rawTs is int) parsed = DateTime.fromMillisecondsSinceEpoch(rawTs);
+    return ReelRepostReply(
+      id: (map['id'] ?? fallbackId ?? '').toString(),
+      authorId: (map['authorId'] ?? '').toString(),
+      authorName: (map['authorName'] ?? 'Friend').toString(),
+      authorAvatar: (map['authorAvatar'] ?? '').toString(),
+      text: (map['text'] ?? '').toString(),
+      createdAt: parsed,
+    );
+  }
 }

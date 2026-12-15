@@ -12,6 +12,7 @@ class StoryItem {
   final String bgColor;
   final String? songTitle;
   final String? songArtist;
+  final String? songUrl;
   final DateTime? createdAt;
   final DateTime? expiresAt;
 
@@ -27,6 +28,7 @@ class StoryItem {
     this.bgColor = '#2563EB',
     this.songTitle,
     this.songArtist,
+    this.songUrl,
     this.createdAt,
     this.expiresAt,
   });
@@ -55,6 +57,7 @@ class StoryItem {
       bgColor: (map['bgColor'] ?? '#2563EB').toString(),
       songTitle: map['songTitle']?.toString(),
       songArtist: map['songArtist']?.toString(),
+      songUrl: map['songUrl']?.toString(),
       createdAt: _parseTs(map['createdAt']),
       expiresAt: _parseTs(map['expiresAt']),
     );

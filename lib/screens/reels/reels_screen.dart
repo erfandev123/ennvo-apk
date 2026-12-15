@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
@@ -15,6 +16,8 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
+import '../create/reel_story_studio_screen.dart';
 import 'comments_sheet.dart';
 import 'share_sheet.dart';
 
@@ -535,6 +538,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
 
   late AnimationController _discController;
   late AnimationController _floatCtrl;
+  bool _likePop = false;
+  bool _savePop = false;
 
   @override
   void initState() {
@@ -553,7 +558,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     );
     _floatCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
+      duration: const Duration(milliseconds: 5400),
     )..repeat(reverse: true);
 
     _initVideo();
@@ -603,7 +608,10 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   }
 
   Future<void> _loadSocialBubbles() async {
-    final info = await ReelsService.instance.fetchReelInteractions(widget.reel.id);
+    final info = await ReelsService.instance.fetchReelInteractions(
+      widget.reel.id,
+      currentUserId: widget.currentUser.uid,
+    );
     if (!mounted) return;
     setState(() {
       _likeActors = info.likes;
@@ -740,11 +748,13 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
 
   void _toggleLike() {
     if (!_requireRealAccount('like reels')) return;
+    HapticFeedback.selectionClick();
     final wasLiked = _liked;
     final next = applyOptimisticToggle(currentActive: wasLiked, currentCount: _likesCount);
     setState(() {
       _liked = next.active;
       _likesCount = next.count;
+      _likePop = true;
       if (next.active) {
         _likeActors = [
           ReelInteractionActor(
@@ -759,53 +769,200 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         _likeActors = _likeActors.where((a) => a.uid != widget.currentUser.uid).toList();
       }
     });
-    ReelsService.instance.toggleLike(
-      postId: widget.reel.id,
-      user: widget.currentUser,
-      currentlyLiked: wasLiked,
+    Future.delayed(const Duration(milliseconds: 170), () {
+      if (mounted) setState(() => _likePop = false);
+    });
+    unawaited(
+      ReelsService.instance
+          .toggleLike(
+            postId: widget.reel.id,
+            user: widget.currentUser,
+            currentlyLiked: wasLiked,
+          )
+          .catchError((_) {}),
     );
   }
 
   void _toggleSave() {
     if (!_requireRealAccount('save reels')) return;
+    HapticFeedback.selectionClick();
     final wasSaved = _saved;
     final next = applyOptimisticToggle(currentActive: wasSaved, currentCount: _savesCount);
     setState(() {
       _saved = next.active;
       _savesCount = next.count;
+      _savePop = true;
     });
-    ReelsService.instance.toggleSave(
-      postId: widget.reel.id,
-      user: widget.currentUser,
-      currentlySaved: wasSaved,
+    Future.delayed(const Duration(milliseconds: 170), () {
+      if (mounted) setState(() => _savePop = false);
+    });
+    unawaited(
+      ReelsService.instance
+          .toggleSave(
+            postId: widget.reel.id,
+            user: widget.currentUser,
+            currentlySaved: wasSaved,
+          )
+          .catchError((_) {}),
     );
   }
 
-  void _toggleRepost() {
+  Future<void> _openRepostPrompt() async {
     if (!_requireRealAccount('repost reels')) return;
-    final wasReposted = _reposted;
-    final next = applyOptimisticToggle(currentActive: wasReposted, currentCount: _repostsCount);
-    setState(() {
-      _reposted = next.active;
-      _repostsCount = next.count;
-      if (next.active) {
-        _repostActors = [
-          ReelInteractionActor(
-            uid: widget.currentUser.uid,
-            name: widget.currentUser.name,
-            avatar: widget.currentUser.avatar,
-            type: 'repost',
+    if (!widget.reel.allowReposts) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Creator disabled reposts on this reel'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+
+    final noteCtrl = TextEditingController();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF0E121B) : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).viewInsets.bottom + 20),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(color: muted.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const EnnvoRepostIcon(size: 21, color: EnnvoColors.primaryBlue, active: true),
+                  const SizedBox(width: 8),
+                  Text(
+                    _reposted ? 'Update or Remove Repost' : 'Repost with a Note',
+                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: fg),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                maxLength: 100,
+                style: TextStyle(color: fg, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Write a quick thought for friends (optional)...',
+                  hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                  counterText: '',
+                  filled: true,
+                  fillColor: isDark ? Colors.white.withValues(alpha: 0.07) : const Color(0xFFF1F5F9),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (_reposted) ...[
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _executeRepost(removeOnly: true);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: EnnvoColors.danger,
+                          side: const BorderSide(color: EnnvoColors.danger),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text('Remove Repost'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final text = noteCtrl.text.trim();
+                        Navigator.of(ctx).pop();
+                        _executeRepost(note: text);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: EnnvoColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: Text(_reposted ? 'Save Note' : 'Repost Now'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-          ..._repostActors.where((a) => a.uid != widget.currentUser.uid),
-        ];
-      } else {
+        ),
+      ),
+    );
+    noteCtrl.dispose();
+  }
+
+  void _executeRepost({String? note, bool removeOnly = false}) {
+    HapticFeedback.selectionClick();
+    final wasReposted = _reposted;
+    if (removeOnly || (wasReposted && (note == null || note.isEmpty))) {
+      if (!wasReposted) return;
+      setState(() {
+        _reposted = false;
+        _repostsCount = _repostsCount > 0 ? _repostsCount - 1 : 0;
         _repostActors = _repostActors.where((a) => a.uid != widget.currentUser.uid).toList();
-      }
+      });
+      unawaited(
+        ReelsService.instance
+            .toggleRepost(
+              postId: widget.reel.id,
+              user: widget.currentUser,
+              currentlyReposted: true,
+            )
+            .catchError((_) {}),
+      );
+      return;
+    }
+
+    final cleanNote = (note ?? '').trim();
+    setState(() {
+      _reposted = true;
+      if (!wasReposted) _repostsCount += 1;
+      _repostActors = [
+        ReelInteractionActor(
+          uid: widget.currentUser.uid,
+          name: widget.currentUser.name,
+          avatar: widget.currentUser.avatar,
+          type: 'repost',
+          note: cleanNote,
+        ),
+        ..._repostActors.where((a) => a.uid != widget.currentUser.uid),
+      ];
     });
-    ReelsService.instance.toggleRepost(
-      postId: widget.reel.id,
-      user: widget.currentUser,
-      currentlyReposted: wasReposted,
+    unawaited(
+      ReelsService.instance
+          .toggleRepost(
+            postId: widget.reel.id,
+            user: widget.currentUser,
+            currentlyReposted: wasReposted,
+            note: cleanNote,
+          )
+          .catchError((_) {}),
     );
   }
 
@@ -864,7 +1021,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         currentUser: widget.currentUser,
         isReposted: _reposted,
         isSaved: _saved,
-        onToggleRepost: _toggleRepost,
+        onToggleRepost: _openRepostPrompt,
         onToggleSave: _toggleSave,
         onNotInterested: widget.onNotInterested,
         onOpenSettings: widget.onOpenSettings,
@@ -878,147 +1035,55 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     );
   }
 
-  void _openSocialActorsSheet() {
+  void _openSocialActorsSheet({int initialTab = 0}) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final merged = <ReelInteractionActor>[..._likeActors, ..._repostActors];
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: isDark ? const Color(0xFF0E121B) : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (ctx) => DefaultTabController(
-        length: 2,
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 360,
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TabBar(
-                  labelColor: EnnvoColors.primaryBlue,
-                  unselectedLabelColor: Colors.grey,
-                  indicatorColor: EnnvoColors.primaryBlue,
-                  tabs: [
-                    Tab(text: 'Likes (${_likeActors.length})'),
-                    Tab(text: 'Reposts (${_repostActors.length})'),
-                  ],
-                ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      _buildActorList(_likeActors, emptyMsg: 'No friend likes yet', ctx: ctx),
-                      _buildActorList(_repostActors, emptyMsg: 'No reposts yet', ctx: ctx),
-                    ],
-                  ),
-                ),
-                if (merged.isEmpty) const SizedBox.shrink(),
-              ],
-            ),
-          ),
-        ),
+      builder: (ctx) => _ReelSocialActorsSheet(
+        reel: widget.reel,
+        currentUser: widget.currentUser,
+        initialTab: initialTab,
+        initialLikes: _likeActors,
+        initialReposts: _repostActors,
+        onOpenProfile: (user) {
+          Navigator.of(ctx).pop();
+          widget.onOpenProfile?.call(user);
+        },
+        onRepostUpdated: (updated) {
+          if (!mounted) return;
+          setState(() => _repostActors = updated);
+        },
       ),
-    );
-  }
-
-  Widget _buildActorList(List<ReelInteractionActor> actors, {required String emptyMsg, required BuildContext ctx}) {
-    if (actors.isEmpty) {
-      return Center(child: Text(emptyMsg, style: const TextStyle(color: Colors.grey)));
-    }
-    return ListView.builder(
-      itemCount: actors.length,
-      itemBuilder: (_, idx) {
-        final a = actors[idx];
-        return ListTile(
-          leading: EnnvoAvatar(imageUrl: a.avatar, fallbackName: a.name, radius: 19),
-          title: Text(a.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-          subtitle: Text(a.type == 'repost' ? 'Reposted this reel' : 'Liked this reel'),
-          trailing: a.type == 'repost'
-              ? const EnnvoRepostIcon(size: 19, color: EnnvoColors.primaryBlue, active: true)
-              : const EnnvoHeartIcon(size: 18, filled: true, color: EnnvoColors.primaryBlue, glow: false),
-          onTap: () {
-            Navigator.of(ctx).pop();
-            widget.onOpenProfile?.call(
-              EnnvoUser(
-                uid: a.uid,
-                name: a.name,
-                username: sanitizeUsername(a.name),
-                email: '',
-                avatar: a.avatar,
-              ),
-            );
-          },
-        );
-      },
     );
   }
 
   void _openAudioSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF0E121B),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-          child: Row(
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: EnnvoColors.primaryBlue, width: 2),
-                ),
-                child: ClipOval(
-                  child: EnnvoMediaImage(
-                    source: widget.reel.authorAvatar,
-                    fit: BoxFit.cover,
-                    memCacheWidth: 140,
-                    errorWidget: (_) => const Icon(Icons.music_note, color: Colors.white),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.reel.songTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w500),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Audio by ${widget.reel.songArtist}',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  widget.onToggleMute();
-                },
-                child: Text(widget.isMuted ? 'Unmute' : 'Mute'),
-              ),
-            ],
+    showEnnvoSongActionSheet(
+      context,
+      currentUserId: widget.currentUser.uid,
+      songTitle: widget.reel.songTitle,
+      songArtist: widget.reel.songArtist,
+      songUrl: widget.reel.songUrl,
+      coverUrl: widget.reel.authorAvatar,
+      isReelMuted: widget.isMuted,
+      onToggleReelMute: widget.onToggleMute,
+      onUseSong: (song) {
+        if (!_requireRealAccount('create with this song')) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ReelStoryStudioScreen(
+              currentUser: widget.currentUser,
+              initialMode: 'Reel',
+              initialSongTitle: song.title,
+              initialSongArtist: song.artist,
+              initialSongUrl: song.previewUrl,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1211,10 +1276,15 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                 children: [
                                   _ReelRailButton(
                                     onTap: _toggleLike,
-                                    icon: EnnvoHeartIcon(
-                                      size: 31,
-                                      filled: _liked,
-                                      color: _liked ? EnnvoColors.primaryBlue : Colors.white,
+                                    icon: AnimatedScale(
+                                      scale: _likePop ? 1.24 : 1.0,
+                                      duration: const Duration(milliseconds: 165),
+                                      curve: Curves.easeOutBack,
+                                      child: EnnvoHeartIcon(
+                                        size: 31,
+                                        filled: _liked,
+                                        color: _liked ? EnnvoColors.primaryBlue : Colors.white,
+                                      ),
                                     ),
                                     label: formatCompactCount(_likesCount),
                                   ),
@@ -1227,16 +1297,21 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
                                     onTap: _toggleSave,
-                                    icon: EnnvoBookmarkIcon(
-                                      size: 29,
-                                      filled: _saved,
-                                      color: _saved ? EnnvoColors.goldBookmark : Colors.white,
+                                    icon: AnimatedScale(
+                                      scale: _savePop ? 1.22 : 1.0,
+                                      duration: const Duration(milliseconds: 165),
+                                      curve: Curves.easeOutBack,
+                                      child: EnnvoBookmarkIcon(
+                                        size: 29,
+                                        filled: _saved,
+                                        color: _saved ? EnnvoColors.goldBookmark : Colors.white,
+                                      ),
                                     ),
                                     label: formatCompactCount(_savesCount),
                                   ),
                                   const SizedBox(height: 15),
                                   _ReelRailButton(
-                                    onTap: _toggleRepost,
+                                    onTap: _openRepostPrompt,
                                     icon: EnnvoRepostIcon(
                                       size: 29.5,
                                       active: _reposted,
@@ -1300,14 +1375,28 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                 children: [
                                   if (socialBubbles.isNotEmpty) ...[
                                     GestureDetector(
-                                      onTap: _openSocialActorsSheet,
+                                      onTap: () => _openSocialActorsSheet(initialTab: 0),
                                       behavior: HitTestBehavior.opaque,
-                                      child: _SocialTriangleCluster(
-                                        actors: socialBubbles,
-                                        floatAnimation: _floatCtrl,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          _SocialTriangleCluster(
+                                            actors: socialBubbles,
+                                            floatAnimation: _floatCtrl,
+                                          ),
+                                          if (_repostActors.any((r) => r.note.isNotEmpty)) ...[
+                                            const SizedBox(width: 10),
+                                            Flexible(
+                                              child: _RepostNoteBubble(
+                                                actor: _repostActors.firstWhere((r) => r.note.isNotEmpty),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
-                                    const SizedBox(height: 10),
+                                    const SizedBox(height: 11),
                                   ],
                                   Row(
                                     children: [
@@ -1712,22 +1801,22 @@ class _SocialTriangleCluster extends StatelessWidget {
     final count = actors.length.clamp(0, 3);
     if (count == 0) return const SizedBox.shrink();
 
-    // Triangular coordinates (Left, Top-Center, Right) without any enclosing container
+    // Generous vertical separation for top avatar so bubbles breathe calmly
     final List<Offset> positions = switch (count) {
       1 => const [Offset(2, 6)],
-      2 => const [Offset(0, 10), Offset(28, 0)],
-      _ => const [Offset(0, 18), Offset(20, 0), Offset(38, 20)],
+      2 => const [Offset(0, 14), Offset(32, 0)],
+      _ => const [Offset(0, 28), Offset(22, 0), Offset(44, 28)],
     };
 
     final double boxW = switch (count) {
       1 => 42,
-      2 => 68,
-      _ => 78,
+      2 => 72,
+      _ => 84,
     };
     final double boxH = switch (count) {
       1 => 44,
-      2 => 50,
-      _ => 60,
+      2 => 54,
+      _ => 70,
     };
 
     return SizedBox(
@@ -1744,8 +1833,8 @@ class _SocialTriangleCluster extends StatelessWidget {
                 _buildActorNode(
                   actors[i],
                   positions[i],
-                  dx: math.cos(phase + i * 1.4) * 1.4,
-                  dy: math.sin(phase + i * 1.1) * 2.2,
+                  dx: math.cos(phase + i * 1.4) * 0.85,
+                  dy: math.sin(phase + i * 1.1) * 1.15,
                 ),
             ],
           );
@@ -1795,6 +1884,394 @@ class _SocialTriangleCluster extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _RepostNoteBubble extends StatelessWidget {
+  final ReelInteractionActor actor;
+  const _RepostNoteBubble({required this.actor});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 182),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.56),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: EnnvoColors.skyAccent.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            actor.name.split(' ').first,
+            style: const TextStyle(
+              color: EnnvoColors.skyAccent,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            actor.note,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              height: 1.25,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReelSocialActorsSheet extends StatefulWidget {
+  final ReelPost reel;
+  final EnnvoUser currentUser;
+  final int initialTab;
+  final List<ReelInteractionActor> initialLikes;
+  final List<ReelInteractionActor> initialReposts;
+  final ValueChanged<EnnvoUser> onOpenProfile;
+  final ValueChanged<List<ReelInteractionActor>> onRepostUpdated;
+
+  const _ReelSocialActorsSheet({
+    required this.reel,
+    required this.currentUser,
+    required this.initialTab,
+    required this.initialLikes,
+    required this.initialReposts,
+    required this.onOpenProfile,
+    required this.onRepostUpdated,
+  });
+
+  @override
+  State<_ReelSocialActorsSheet> createState() => _ReelSocialActorsSheetState();
+}
+
+class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
+  late List<ReelInteractionActor> _likes;
+  late List<ReelInteractionActor> _reposts;
+  String? _replyingRepostUid;
+  final TextEditingController _replyCtrl = TextEditingController();
+  final Map<String, List<ReelRepostReply>> _localReplies = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _likes = List<ReelInteractionActor>.from(widget.initialLikes);
+    _reposts = List<ReelInteractionActor>.from(widget.initialReposts);
+  }
+
+  @override
+  void dispose() {
+    _replyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleRepostLike(ReelInteractionActor actor) {
+    final idx = _reposts.indexWhere((r) => r.uid == actor.uid);
+    if (idx < 0) return;
+    final nextLiked = !actor.likedByMe;
+    final nextCount = nextLiked
+        ? actor.likesCount + 1
+        : (actor.likesCount > 0 ? actor.likesCount - 1 : 0);
+    setState(() {
+      _reposts[idx] = actor.copyWith(likedByMe: nextLiked, likesCount: nextCount);
+    });
+    widget.onRepostUpdated(_reposts);
+    unawaited(
+      ReelsService.instance
+          .toggleRepostLike(
+            postId: widget.reel.id,
+            repostOwnerId: actor.uid,
+            user: widget.currentUser,
+            currentlyLiked: actor.likedByMe,
+          )
+          .catchError((_) {}),
+    );
+  }
+
+  void _sendRepostReply(ReelInteractionActor actor) {
+    final text = _replyCtrl.text.trim();
+    if (text.isEmpty) return;
+    _replyCtrl.clear();
+
+    final localReply = ReelRepostReply(
+      id: 'local-${DateTime.now().millisecondsSinceEpoch}',
+      authorId: widget.currentUser.uid,
+      authorName: widget.currentUser.name,
+      authorAvatar: widget.currentUser.avatar,
+      text: text,
+      createdAt: DateTime.now(),
+    );
+    setState(() {
+      _localReplies[actor.uid] = [...(_localReplies[actor.uid] ?? const []), localReply];
+    });
+    unawaited(
+      ReelsService.instance
+          .addRepostReply(
+            postId: widget.reel.id,
+            repostOwnerId: actor.uid,
+            user: widget.currentUser,
+            text: text,
+          )
+          .catchError((_) {}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+
+    return DefaultTabController(
+      length: 2,
+      initialIndex: widget.initialTab,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.62,
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TabBar(
+                labelColor: EnnvoColors.primaryBlue,
+                unselectedLabelColor: muted,
+                indicatorColor: EnnvoColors.primaryBlue,
+                tabs: [
+                  Tab(text: 'Reposts (${_reposts.length})'),
+                  Tab(text: 'Likes (${_likes.length})'),
+                ],
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _reposts.isEmpty
+                        ? Center(child: Text('No friend reposts yet', style: TextStyle(color: muted)))
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                            itemCount: _reposts.length,
+                            separatorBuilder: (_, __) => Divider(height: 14, color: muted.withValues(alpha: 0.14)),
+                            itemBuilder: (_, idx) {
+                              final actor = _reposts[idx];
+                              final isReplying = _replyingRepostUid == actor.uid;
+                              final extraReplies = _localReplies[actor.uid] ?? const <ReelRepostReply>[];
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      GestureDetector(
+                                        onTap: () => widget.onOpenProfile(
+                                          EnnvoUser(
+                                            uid: actor.uid,
+                                            name: actor.name,
+                                            username: sanitizeUsername(actor.name),
+                                            email: '',
+                                            avatar: actor.avatar,
+                                          ),
+                                        ),
+                                        child: EnnvoAvatar(imageUrl: actor.avatar, fallbackName: actor.name, radius: 19),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Text(
+                                                  actor.name,
+                                                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: fg),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                const EnnvoRepostIcon(size: 13, color: EnnvoColors.primaryBlue, active: true),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              actor.note.isNotEmpty ? actor.note : 'Reposted this reel',
+                                              style: TextStyle(
+                                                color: actor.note.isNotEmpty ? fg : muted,
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Row(
+                                              children: [
+                                                GestureDetector(
+                                                  onTap: () => _toggleRepostLike(actor),
+                                                  child: Row(
+                                                    children: [
+                                                      EnnvoHeartIcon(
+                                                        size: 15,
+                                                        filled: actor.likedByMe,
+                                                        color: actor.likedByMe ? EnnvoColors.primaryBlue : muted,
+                                                        glow: false,
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Text(
+                                                        actor.likesCount > 0 ? '${actor.likesCount}' : 'Like',
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          color: actor.likedByMe ? EnnvoColors.primaryBlue : muted,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 18),
+                                                GestureDetector(
+                                                  onTap: () => setState(() {
+                                                    _replyingRepostUid = isReplying ? null : actor.uid;
+                                                  }),
+                                                  child: Text(
+                                                    isReplying ? 'Close' : 'Reply',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color: EnnvoColors.primaryBlue,
+                                                      fontWeight: FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  StreamBuilder<List<ReelRepostReply>>(
+                                    stream: ReelsService.instance.subscribeRepostReplies(widget.reel.id, actor.uid),
+                                    builder: (_, snap) {
+                                      final remote = snap.data ?? const <ReelRepostReply>[];
+                                      final all = [...remote, ...extraReplies];
+                                      if (all.isEmpty) return const SizedBox.shrink();
+                                      return Padding(
+                                        padding: const EdgeInsets.only(left: 48, top: 8),
+                                        child: Column(
+                                          children: all.map((rep) {
+                                            return Padding(
+                                              padding: const EdgeInsets.only(bottom: 6),
+                                              child: Row(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  EnnvoAvatar(imageUrl: rep.authorAvatar, fallbackName: rep.authorName, radius: 12),
+                                                  const SizedBox(width: 7),
+                                                  Expanded(
+                                                    child: Text.rich(
+                                                      TextSpan(
+                                                        children: [
+                                                          TextSpan(
+                                                            text: '${rep.authorName} ',
+                                                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: fg),
+                                                          ),
+                                                          TextSpan(
+                                                            text: rep.text,
+                                                            style: TextStyle(fontSize: 12.5, color: fg.withValues(alpha: 0.9)),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                          }).toList(),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  if (isReplying)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 48, top: 8),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _replyCtrl,
+                                              autofocus: true,
+                                              style: TextStyle(color: fg, fontSize: 13),
+                                              decoration: InputDecoration(
+                                                hintText: 'Reply to ${actor.name.split(' ').first}...',
+                                                hintStyle: TextStyle(color: muted, fontSize: 12.5),
+                                                isDense: true,
+                                                filled: true,
+                                                fillColor: isDark
+                                                    ? Colors.white.withValues(alpha: 0.08)
+                                                    : const Color(0xFFF1F5F9),
+                                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                                border: OutlineInputBorder(
+                                                  borderRadius: BorderRadius.circular(999),
+                                                  borderSide: BorderSide.none,
+                                                ),
+                                              ),
+                                              onSubmitted: (_) => _sendRepostReply(actor),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          IconButton(
+                                            onPressed: () => _sendRepostReply(actor),
+                                            icon: const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                    _likes.isEmpty
+                        ? Center(child: Text('No friend likes yet', style: TextStyle(color: muted)))
+                        : ListView.builder(
+                            itemCount: _likes.length,
+                            itemBuilder: (_, idx) {
+                              final a = _likes[idx];
+                              return ListTile(
+                                leading: EnnvoAvatar(imageUrl: a.avatar, fallbackName: a.name, radius: 19),
+                                title: Text(a.name, style: TextStyle(fontWeight: FontWeight.w500, color: fg)),
+                                subtitle: Text('Liked this reel', style: TextStyle(color: muted, fontSize: 12.5)),
+                                trailing: const EnnvoHeartIcon(
+                                  size: 18,
+                                  filled: true,
+                                  color: EnnvoColors.primaryBlue,
+                                  glow: false,
+                                ),
+                                onTap: () => widget.onOpenProfile(
+                                  EnnvoUser(
+                                    uid: a.uid,
+                                    name: a.name,
+                                    username: sanitizeUsername(a.name),
+                                    email: '',
+                                    avatar: a.avatar,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

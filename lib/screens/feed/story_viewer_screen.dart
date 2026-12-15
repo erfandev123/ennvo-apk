@@ -11,6 +11,8 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
+import '../create/reel_story_studio_screen.dart';
 
 class StoryViewerScreen extends StatefulWidget {
   final List<StoryItem> stories;
@@ -189,53 +191,42 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
   Future<void> _openStoryAudioSheet(StoryItem story) async {
     _progressCtrl.stop();
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF141923),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.music_note_rounded, color: EnnvoColors.primaryBlue, size: 24),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${story.authorName} · Original Story Audio',
-                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      story.text.trim().isNotEmpty ? story.text : 'Ennvo Story Moments',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: EnnvoColors.darkTextMuted, fontSize: 12.5),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close_rounded, color: Colors.white70),
-              ),
-            ],
+    final title = (story.songTitle != null && story.songTitle!.trim().isNotEmpty)
+        ? story.songTitle!.trim()
+        : '${story.authorName} · Original Story Audio';
+    final artist = (story.songArtist != null && story.songArtist!.trim().isNotEmpty)
+        ? story.songArtist!.trim()
+        : story.authorName;
+
+    await showEnnvoSongActionSheet(
+      context,
+      currentUserId: widget.currentUser.uid,
+      songTitle: title,
+      songArtist: artist,
+      songUrl: story.songUrl,
+      coverUrl: story.authorAvatar,
+      onUseSong: (song) {
+        if (widget.currentUser.isDemo) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Create an account to use songs in Studio'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ReelStoryStudioScreen(
+              currentUser: widget.currentUser,
+              initialMode: 'Reel',
+              initialSongTitle: song.title,
+              initialSongArtist: song.artist,
+              initialSongUrl: song.previewUrl,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (mounted) _progressCtrl.forward();
   }
@@ -443,9 +434,31 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                             ],
                                           ],
                                         ),
-                                        Text(
-                                          formatRelativeTime(story.createdAt),
-                                          style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 11),
+                                        Row(
+                                          children: [
+                                            Text(
+                                              formatRelativeTime(story.createdAt),
+                                              style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 11),
+                                            ),
+                                            if (story.songTitle != null && story.songTitle!.trim().isNotEmpty) ...[
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: GestureDetector(
+                                                  onTap: () => _openStoryAudioSheet(story),
+                                                  child: Text(
+                                                    '♪ ${story.songTitle}',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: EnnvoColors.skyAccent,
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ],
                                     ),

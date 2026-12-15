@@ -5,27 +5,33 @@ import 'dart:math' as math;
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
+import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
-import '../../services/search_service.dart';
 import '../../theme/ennvo_theme.dart';
-import '../../utils/discovery_logic.dart';
-import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
 
 class ReelStoryStudioScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final String initialMode; // 'Reel' | 'Story' | 'Video' | 'Photo'
+  final String? initialSongTitle;
+  final String? initialSongArtist;
+  final String? initialSongUrl;
+  final EnnvoDraftItem? initialDraft;
 
   const ReelStoryStudioScreen({
     super.key,
     required this.currentUser,
     this.initialMode = 'Reel',
+    this.initialSongTitle,
+    this.initialSongArtist,
+    this.initialSongUrl,
+    this.initialDraft,
   });
 
   @override
@@ -44,23 +50,40 @@ class _StudioFilterPreset {
   });
 }
 
-class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with TickerProviderStateMixin {
-  static const List<String> _modes = ['Photo', 'Video', 'Story', 'Reel'];
+class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   static const List<double> _speeds = [0.5, 1.0, 2.0, 3.0];
   static const List<int> _timers = [0, 3, 10];
-  static const List<String> _categories = ['Trending', 'Music', 'Comedy', 'Gaming', 'Tech', 'Lifestyle'];
-  static const List<String> _quickHashtags = ['#ennvo', '#reels', '#viral', '#music', '#dhaka', '#vibes'];
-
-  static const List<({String title, String artist})> _presetSongs = [
-    (title: 'Original Audio', artist: 'You'),
-    (title: 'Aesthetic Sunset Beats', artist: 'Lofi Chillvibes'),
-    (title: 'Midnight Highway Drive', artist: 'Synthwave Dreams'),
-    (title: 'Summer Breeze Acoustic', artist: 'Sunny Rhythms'),
-    (title: 'Skyline Blue Echo', artist: 'Nova Wave'),
+  static const int _maxDurationSec = 60;
+  static const List<String> _categories = [
+    'Trending',
+    'Music',
+    'Comedy',
+    'Gaming',
+    'Tech',
+    'Lifestyle',
+  ];
+  static const List<String> _quickHashtags = [
+    '#ennvo',
+    '#reels',
+    '#viral',
+    '#music',
+    '#dhaka',
+    '#vibes',
+  ];
+  static const List<({String hex, Color start, Color end})> _textStoryGradients = [
+    (hex: '#2563EB', start: Color(0xFF2563EB), end: Color(0xFF38BDF8)),
+    (hex: '#7C3AED', start: Color(0xFF7C3AED), end: Color(0xFFEC4899)),
+    (hex: '#059669', start: Color(0xFF059669), end: Color(0xFF0EA5E9)),
+    (hex: '#EA580C', start: Color(0xFFEA580C), end: Color(0xFFF43F5E)),
+    (hex: '#0F172A', start: Color(0xFF0F172A), end: Color(0xFF1E3A8A)),
   ];
 
   static const List<_StudioFilterPreset> _filters = [
-    _StudioFilterPreset(name: 'Original', previewColor: Color(0xFF94A3B8), matrix: null),
+    _StudioFilterPreset(
+      name: 'Original',
+      previewColor: Color(0xFF94A3B8),
+      matrix: null,
+    ),
     _StudioFilterPreset(
       name: 'Sky Blue',
       previewColor: Color(0xFF38BDF8),
@@ -116,17 +139,22 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   final ImagePicker _picker = ImagePicker();
   final PageController _previewPageCtrl = PageController();
   final TextEditingController _titleCtrl = TextEditingController();
+  final TextEditingController _textStoryCtrl = TextEditingController();
 
-  // Stage 1 Camera & Studio controls
   CameraController? _cameraCtrl;
   List<CameraDescription> _cameras = const [];
   int _cameraIdx = 0;
   bool _cameraReady = false;
+  bool _showRetryCamera = false;
   String? _cameraError;
+  Timer? _cameraRetryTimer;
   FlashMode _flashMode = FlashMode.off;
 
-  late String _mode;
-  int _stage = 0; // 0: Camera / Preview Studio, 1: Upload & Publish Page
+  // Target & Stage
+  late String _targetKind; // 'Reel' | 'Story'
+  late String _captureFormat; // 'video' | 'photo' | 'text'
+  int _stage = 0; // 0: Capture / Text Story, 1: Preview & Edit Studio, 2: Upload & Publish
+
   double _speed = 1.0;
   int _timerSec = 0;
   int _countdownRemaining = 0;
@@ -139,11 +167,10 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   int _filterIdx = 0;
 
   bool _isRecording = false;
-  Timer? _recordingTick;
-  int _recordedSeconds = 0;
-  late final AnimationController _recordRingCtrl;
+  Timer? _recordStopwatch;
+  int _elapsedRecordMs = 0;
 
-  // Captured / Picked Media state
+  // Media
   final List<String> _photoDataUris = [];
   String? _videoPath;
   VideoPlayerController? _videoPreviewCtrl;
@@ -151,48 +178,106 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   bool _videoMuted = false;
   int _previewPageIdx = 0;
 
-  // Media Editor overlays
+  // Text Story
+  String _textStoryBgHex = '#2563EB';
+
+  // Studio Overlays
   String _overlayText = '';
   Color _overlayTextColor = Colors.white;
   String _overlaySticker = '';
   double _brightness = 0.0;
   double _contrast = 1.0;
 
-  // Stage 2 Publish metadata
+  // Upload & Publish Metadata
   String _coverDataUri = '';
   String _songTitle = '';
   String _songArtist = '';
+  String _songUrl = '';
   String? _location;
   final List<EnnvoUser> _mentionedFriends = [];
+  List<String> _draftMentionHandles = [];
   String _category = 'Trending';
   String _privacy = 'public';
   bool _allowComments = true;
   bool _allowReposts = true;
+  bool _hideLikeCount = false;
+  bool _showMoreOptions = false;
   bool _publishing = false;
   double _uploadProgress = 0.0;
   String? _error;
 
-  bool get _hasMedia => _photoDataUris.isNotEmpty || (_videoPath != null && _videoPath!.isNotEmpty);
+  bool get _hasMedia =>
+      _photoDataUris.isNotEmpty || (_videoPath != null && _videoPath!.isNotEmpty);
+
+  int get _recordedSeconds => (_elapsedRecordMs / 1000).floor();
 
   @override
   void initState() {
     super.initState();
-    _mode = _modes.contains(widget.initialMode) ? widget.initialMode : 'Reel';
-    _recordRingCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    );
+    final draft = widget.initialDraft;
+    if (draft != null) {
+      _targetKind = draft.kind == 'story' ? 'Story' : 'Reel';
+      _captureFormat = draft.mediaMode == 'text'
+          ? 'text'
+          : (draft.mediaMode == 'photo' ? 'photo' : 'video');
+      _titleCtrl.text = draft.title;
+      _textStoryCtrl.text = draft.mediaMode == 'text' ? draft.title : '';
+      _photoDataUris.addAll(draft.photoDataUris);
+      _videoPath = draft.videoPath;
+      _coverDataUri = draft.coverDataUri;
+      if (draft.bgColor.isNotEmpty) _textStoryBgHex = draft.bgColor;
+      _songTitle = draft.songTitle;
+      _songArtist = draft.songArtist;
+      _songUrl = draft.songUrl;
+      _location = draft.location;
+      _draftMentionHandles = List<String>.from(draft.mentions);
+      _category = draft.category;
+      _privacy = draft.privacy;
+      _allowComments = draft.allowComments;
+      _allowReposts = draft.allowReposts;
+      _hideLikeCount = draft.hideLikeCount;
+
+      if (_videoPath != null && _videoPath!.isNotEmpty) {
+        _stage = 2;
+        unawaited(_loadVideoPreview(_videoPath!));
+      } else if (_photoDataUris.isNotEmpty) {
+        _stage = 2;
+      } else if (_captureFormat == 'text') {
+        _stage = 0;
+      }
+    } else {
+      _targetKind = widget.initialMode == 'Story' ? 'Story' : 'Reel';
+      _captureFormat = widget.initialMode == 'Photo' ? 'photo' : 'video';
+      _songTitle = widget.initialSongTitle?.trim() ?? '';
+      _songArtist = widget.initialSongArtist?.trim() ?? '';
+      _songUrl = widget.initialSongUrl?.trim() ?? '';
+    }
+
     _initCamera();
   }
 
   Future<void> _initCamera() async {
+    _cameraRetryTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _showRetryCamera = false;
+        _cameraError = null;
+      });
+    }
+    _cameraRetryTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && !_cameraReady) {
+        setState(() => _showRetryCamera = true);
+      }
+    });
+
     try {
       final cams = await availableCameras();
       if (cams.isEmpty) {
         if (mounted) {
           setState(() {
             _cameraReady = false;
-            _cameraError = 'Camera unavailable on this device. Use Gallery below to import media.';
+            _showRetryCamera = true;
+            _cameraError = 'Camera unavailable on this device. Use Gallery to import media.';
           });
         }
         return;
@@ -205,6 +290,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
       if (mounted) {
         setState(() {
           _cameraReady = false;
+          _showRetryCamera = true;
           _cameraError = 'Allow camera permission or pick photos & videos from Gallery.';
         });
       }
@@ -230,9 +316,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
         await ctrl.dispose();
         return;
       }
+      _cameraRetryTimer?.cancel();
       setState(() {
         _cameraCtrl = ctrl;
         _cameraReady = true;
+        _showRetryCamera = false;
         _cameraError = null;
       });
     } catch (_) {
@@ -240,7 +328,8 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
       if (mounted) {
         setState(() {
           _cameraReady = false;
-          _cameraError = 'Camera permission denied. Tap Retry or choose from Gallery.';
+          _showRetryCamera = true;
+          _cameraError = 'Camera permission denied. Tap Retry Camera or open Gallery.';
         });
       }
     }
@@ -248,11 +337,12 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
 
   @override
   void dispose() {
+    _cameraRetryTimer?.cancel();
     _countdownTimer?.cancel();
-    _recordingTick?.cancel();
-    _recordRingCtrl.dispose();
+    _recordStopwatch?.cancel();
     _previewPageCtrl.dispose();
     _titleCtrl.dispose();
+    _textStoryCtrl.dispose();
     _cameraCtrl?.dispose();
     _videoPreviewCtrl?.dispose();
     super.dispose();
@@ -290,7 +380,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
     await _videoPreviewCtrl?.dispose();
     final ctrl = VideoPlayerController.file(File(path));
     _videoPreviewCtrl = ctrl;
-    setState(() => _videoPreviewReady = false);
+    if (mounted) setState(() => _videoPreviewReady = false);
     try {
       await ctrl.initialize();
       await ctrl.setLooping(true);
@@ -336,7 +426,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
       return;
     }
 
-    if (_mode == 'Photo') {
+    if (_captureFormat == 'photo') {
       try {
         final shot = await ctrl.takePicture();
         final bytes = await shot.readAsBytes();
@@ -346,25 +436,26 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
             _videoPath = null;
             if (_photoDataUris.length < 5) _photoDataUris.add(uri);
             if (_coverDataUri.isEmpty) _coverDataUri = uri;
+            _previewPageIdx = _photoDataUris.length - 1;
+            _stage = 1; // Dedicated Preview & Edit stage
           });
         }
       } catch (_) {}
       return;
     }
 
-    // Video / Reel / Story recording with rotating progress ring
     try {
       await ctrl.startVideoRecording();
+      if (!mounted) return;
       setState(() {
         _isRecording = true;
-        _recordedSeconds = 0;
+        _elapsedRecordMs = 0;
       });
-      _recordRingCtrl.repeat();
-      _recordingTick?.cancel();
-      _recordingTick = Timer.periodic(const Duration(seconds: 1), (_) {
+      _recordStopwatch?.cancel();
+      _recordStopwatch = Timer.periodic(const Duration(milliseconds: 50), (_) {
         if (!mounted) return;
-        setState(() => _recordedSeconds += 1);
-        if (_recordedSeconds >= 60) {
+        setState(() => _elapsedRecordMs += 50);
+        if (_elapsedRecordMs >= _maxDurationSec * 1000) {
           _stopVideoRecording();
         }
       });
@@ -372,9 +463,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   }
 
   Future<void> _stopVideoRecording() async {
-    _recordingTick?.cancel();
-    _recordRingCtrl.stop();
-    _recordRingCtrl.reset();
+    _recordStopwatch?.cancel();
     final ctrl = _cameraCtrl;
     if (ctrl == null || !_isRecording) return;
     try {
@@ -384,6 +473,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
         _isRecording = false;
         _photoDataUris.clear();
         _videoPath = file.path;
+        _stage = 1; // Advance straight into dedicated Preview & Edit stage
       });
       await _loadVideoPreview(file.path);
     } catch (_) {
@@ -392,56 +482,69 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   }
 
   Future<void> _pickFromGallery() async {
-    if (_mode == 'Photo') {
+    if (_captureFormat == 'photo') {
       await _pickGalleryPhotos();
       return;
     }
-    if (_mode == 'Video') {
-      await _pickGalleryVideo();
-      return;
-    }
 
-    // Story or Reel: allow either multi-photo or video from device gallery
+    // Video default: allow picking Video or Photos cleanly from gallery
     await showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF101624),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)),
-              ),
-              const SizedBox(height: 14),
-              const Text('Import from Device', style: TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 12),
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                leading: const Icon(Icons.videocam_rounded, color: EnnvoColors.skyAccent),
-                title: const Text('Pick Video', style: TextStyle(color: Colors.white)),
-                subtitle: const Text('Select a Reel/Story video from device', style: TextStyle(color: Colors.white60, fontSize: 12)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickGalleryVideo();
-                },
-              ),
-              ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF34D399)),
-                title: const Text('Pick Photos (Multi-select)', style: TextStyle(color: Colors.white)),
-                subtitle: const Text('Select one or swipeable multiple photos', style: TextStyle(color: Colors.white60, fontSize: 12)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickGalleryPhotos();
-                },
-              ),
-            ],
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(true),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Import from Gallery',
+                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  leading: const Icon(Icons.videocam_rounded, color: EnnvoColors.skyAccent),
+                  title: const Text('Pick Video', style: TextStyle(color: Colors.white)),
+                  subtitle: Text(
+                    'Import a $_targetKind video from device',
+                    style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickGalleryVideo();
+                  },
+                ),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF34D399)),
+                  title: const Text('Pick Photos (Multi-select)', style: TextStyle(color: Colors.white)),
+                  subtitle: const Text(
+                    'Select single or swipeable multiple photos',
+                    style: TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickGalleryPhotos();
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -453,11 +556,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
       final files = await _picker.pickMultiImage(
         maxWidth: 720,
         maxHeight: 1120,
-        imageQuality: 60,
+        imageQuality: 65,
       );
       if (files.isEmpty) return;
       final picked = <String>[];
-      for (final f in files.take(4)) {
+      for (final f in files.take(5 - _photoDataUris.length)) {
         final bytes = await f.readAsBytes();
         if (bytes.isNotEmpty) {
           picked.add('data:image/jpeg;base64,${base64Encode(bytes)}');
@@ -469,8 +572,10 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
         setState(() {
           _videoPath = null;
           _videoPreviewReady = false;
+          _captureFormat = 'photo';
           _photoDataUris.addAll(picked);
           if (_coverDataUri.isEmpty) _coverDataUri = picked.first;
+          _stage = 1; // Dedicated Preview & Edit stage
         });
       }
     } catch (_) {}
@@ -485,9 +590,34 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
       if (file == null || !mounted) return;
       setState(() {
         _photoDataUris.clear();
+        _captureFormat = 'video';
         _videoPath = file.path;
+        _stage = 1; // Dedicated Preview & Edit stage
       });
       await _loadVideoPreview(file.path);
+    } catch (_) {}
+  }
+
+  Future<void> _cropCurrentPhoto() async {
+    if (_photoDataUris.isEmpty) return;
+    final idx = _previewPageIdx.clamp(0, _photoDataUris.length - 1);
+    final uri = _photoDataUris[idx];
+    final comma = uri.indexOf(',');
+    if (comma == -1) return;
+    try {
+      final bytes = base64Decode(uri.substring(comma + 1));
+      final edited = await openEnnvoImageCropEditor(
+        context,
+        imageBytes: bytes,
+        aspectRatio: 9 / 16,
+        title: 'Crop & Rotate Photo ${idx + 1}',
+      );
+      if (edited != null && mounted) {
+        setState(() {
+          _photoDataUris[idx] = edited;
+          if (idx == 0) _coverDataUri = edited;
+        });
+      }
     } catch (_) {}
   }
 
@@ -514,176 +644,205 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
     } catch (_) {}
   }
 
+  Future<void> _openSongSheet() async {
+    final chosen = await showEnnvoSongPicker(
+      context,
+      currentUserId: widget.currentUser.uid,
+      initialSelectedTitle: _songTitle.isNotEmpty ? _songTitle : null,
+    );
+    if (chosen != null && mounted) {
+      setState(() {
+        _songTitle = chosen.title;
+        _songArtist = chosen.artist;
+        _songUrl = chosen.previewUrl;
+      });
+    }
+  }
+
+  Future<void> _openLocationSheet() async {
+    final picked = await showEnnvoLocationPicker(
+      context,
+      currentLocation: _location,
+    );
+    if (picked != null && mounted) {
+      setState(() => _location = picked.trim().isEmpty ? null : picked.trim());
+    }
+  }
+
+  Future<void> _openMentionsSheet() async {
+    final picked = await showEnnvoMentionPicker(
+      context,
+      currentUid: widget.currentUser.uid,
+      initialSelected: _mentionedFriends,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _mentionedFriends
+          ..clear()
+          ..addAll(picked);
+        _draftMentionHandles = [];
+      });
+    }
+  }
+
   Future<void> _openMediaEditorModal() async {
     final textCtrl = TextEditingController(text: _overlayText);
     const stickers = ['', '🔥', '💙', '✨', '🎧', '🚀', '🎬', '💯'];
-    const textColors = [Colors.white, Color(0xFF38BDF8), Color(0xFFFACC15), Color(0xFFF43F5E), Colors.black];
+    const textColors = [
+      Colors.white,
+      Color(0xFF38BDF8),
+      Color(0xFFFACC15),
+      Color(0xFFF43F5E),
+      Colors.black,
+    ];
 
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1320),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).viewInsets.bottom + 20),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Media Studio Editor', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 14),
-                  if (_photoDataUris.isNotEmpty)
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        Navigator.of(ctx).pop();
-                        final uri = _photoDataUris[_previewPageIdx];
-                        final comma = uri.indexOf(',');
-                        if (comma == -1) return;
-                        final bytes = base64Decode(uri.substring(comma + 1));
-                        final edited = await openEnnvoImageCropEditor(
-                          context,
-                          imageBytes: bytes,
-                          aspectRatio: 9 / 16,
-                          title: 'Crop & Rotate Frame',
-                        );
-                        if (edited != null && mounted) {
-                          setState(() => _photoDataUris[_previewPageIdx] = edited);
-                        }
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white24),
-                        shape: const StadiumBorder(),
+        builder: (ctx, setSheetState) => Container(
+          decoration: BoxDecoration(
+            gradient: ennvoSheetGradient(true),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                12,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
-                      icon: const Icon(Icons.crop_rotate_rounded, size: 18),
-                      label: const Text('Crop & Rotate Current Photo'),
                     ),
-                  const SizedBox(height: 12),
-                  const Text('Overlay Text', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: textCtrl,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
-                    onChanged: (v) => setState(() => _overlayText = v),
-                    decoration: InputDecoration(
-                      hintText: 'Add text directly onto your reel/story...',
-                      hintStyle: const TextStyle(color: Colors.white38),
-                      filled: true,
-                      fillColor: Colors.white.withValues(alpha: 0.08),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Studio Text & Adjustments',
+                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('Text Color:', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      const SizedBox(width: 10),
-                      for (final c in textColors)
-                        GestureDetector(
-                          onTap: () {
-                            setState(() => _overlayTextColor = c);
-                            setSheetState(() {});
-                          },
-                          child: Container(
-                            width: 24,
-                            height: 24,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              color: c,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: _overlayTextColor == c ? EnnvoColors.skyAccent : Colors.white24,
-                                width: 2,
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: textCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      onChanged: (v) => setState(() => _overlayText = v),
+                      decoration: InputDecoration(
+                        hintText: 'Add text directly onto your $_targetKind...',
+                        hintStyle: const TextStyle(color: Colors.white38),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.08),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Text('Color:', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        const SizedBox(width: 10),
+                        for (final c in textColors)
+                          GestureDetector(
+                            onTap: () {
+                              setState(() => _overlayTextColor = c);
+                              setSheetState(() {});
+                            },
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              margin: const EdgeInsets.only(right: 8),
+                              decoration: BoxDecoration(
+                                color: c,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: _overlayTextColor == c
+                                      ? EnnvoColors.skyAccent
+                                      : Colors.white24,
+                                  width: 2,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  const Text('Sticker Badge', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: stickers.map((s) {
-                      final active = _overlaySticker == s;
-                      return GestureDetector(
-                        onTap: () {
-                          setState(() => _overlaySticker = s);
-                          setSheetState(() {});
-                        },
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: active ? EnnvoColors.primaryBlue.withValues(alpha: 0.35) : Colors.white10,
-                            borderRadius: BorderRadius.circular(12),
-                            border: active ? Border.all(color: EnnvoColors.skyAccent) : null,
-                          ),
-                          child: s.isEmpty
-                              ? const Icon(Icons.block_rounded, color: Colors.white54, size: 16)
-                              : Text(s, style: const TextStyle(fontSize: 19)),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      const Text('Light', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      Expanded(
-                        child: Slider(
-                          value: _brightness,
-                          min: -0.3,
-                          max: 0.3,
-                          activeColor: EnnvoColors.skyAccent,
-                          onChanged: (v) {
-                            setState(() => _brightness = v);
-                            setSheetState(() {});
-                          },
-                        ),
-                      ),
-                      const Text('Contrast', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      Expanded(
-                        child: Slider(
-                          value: _contrast,
-                          min: 0.75,
-                          max: 1.4,
-                          activeColor: EnnvoColors.primaryBlue,
-                          onChanged: (v) {
-                            setState(() => _contrast = v);
-                            setSheetState(() {});
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_videoPath != null)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Mute Original Video Audio', style: TextStyle(color: Colors.white, fontSize: 14)),
-                      value: _videoMuted,
-                      activeColor: EnnvoColors.primaryBlue,
-                      onChanged: (v) {
-                        setState(() => _videoMuted = v);
-                        _videoPreviewCtrl?.setVolume(v ? 0 : 1);
-                        setSheetState(() {});
-                      },
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 14),
+                    const Text('Sticker', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: stickers.map((s) {
+                        final active = _overlaySticker == s;
+                        return GestureDetector(
+                          onTap: () {
+                            setState(() => _overlaySticker = s);
+                            setSheetState(() {});
+                          },
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.35)
+                                  : Colors.white10,
+                              borderRadius: BorderRadius.circular(12),
+                              border: active ? Border.all(color: EnnvoColors.skyAccent) : null,
+                            ),
+                            child: s.isEmpty
+                                ? const Icon(Icons.block_rounded, color: Colors.white54, size: 16)
+                                : Text(s, style: const TextStyle(fontSize: 19)),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Text('Light', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        Expanded(
+                          child: Slider(
+                            value: _brightness,
+                            min: -0.3,
+                            max: 0.3,
+                            activeColor: EnnvoColors.skyAccent,
+                            onChanged: (v) {
+                              setState(() => _brightness = v);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ),
+                        const Text('Contrast', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        Expanded(
+                          child: Slider(
+                            value: _contrast,
+                            min: 0.75,
+                            max: 1.4,
+                            activeColor: EnnvoColors.primaryBlue,
+                            onChanged: (v) {
+                              setState(() => _contrast = v);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -695,383 +854,175 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   Future<void> _openStudioSettingsSheet() async {
     await showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF0E1320),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text('Camera & Studio Settings', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Composition Grid Overlay', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  value: _gridEnabled,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _gridEnabled = v);
-                    setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('High Resolution Capture (HD)', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  value: _highResolution,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _highResolution = v);
-                    setSheetState(() {});
-                    _startCameraAt(_cameraIdx);
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Mirror Front Camera', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  value: _mirrorFront,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _mirrorFront = v);
-                    setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Allow Comments', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  value: _allowComments,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _allowComments = v);
-                    setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Allow Reposts', style: TextStyle(color: Colors.white, fontSize: 14)),
-                  value: _allowReposts,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _allowReposts = v);
-                    setSheetState(() {});
-                  },
-                ),
-              ],
-            ),
+        builder: (ctx, setSheetState) => Container(
+          decoration: BoxDecoration(
+            gradient: ennvoSheetGradient(true),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openSongSheet() async {
-    final customCtrl = TextEditingController(text: _songTitle);
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1320),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.65,
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 14, 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.music_note_rounded, color: EnnvoColors.skyAccent),
-                    const SizedBox(width: 8),
-                    const Text('Add Sound / Song', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                    const Spacer(),
-                    if (_songTitle.isNotEmpty)
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _songTitle = '';
-                            _songArtist = '';
-                          });
-                          Navigator.of(ctx).pop();
-                        },
-                        child: const Text('Clear', style: TextStyle(color: EnnvoColors.danger)),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: customCtrl,
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                        decoration: InputDecoration(
-                          hintText: 'Type custom song title...',
-                          hintStyle: const TextStyle(color: Colors.white38),
-                          filled: true,
-                          fillColor: Colors.white10,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () {
-                        setState(() {
-                          _songTitle = customCtrl.text.trim();
-                          _songArtist = widget.currentUser.name;
-                        });
-                        Navigator.of(ctx).pop();
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: EnnvoColors.primaryBlue,
-                        foregroundColor: Colors.white,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text('Use'),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  itemCount: _presetSongs.length,
-                  itemBuilder: (_, idx) {
-                    final s = _presetSongs[idx];
-                    return ListTile(
-                      leading: const Icon(Icons.audiotrack_rounded, color: EnnvoColors.skyAccent),
-                      title: Text(s.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500)),
-                      subtitle: Text(s.artist, style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                      trailing: _songTitle == s.title
-                          ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.skyAccent)
-                          : null,
-                      onTap: () {
-                        setState(() {
-                          _songTitle = s.title;
-                          _songArtist = s.artist == 'You' ? widget.currentUser.name : s.artist;
-                        });
-                        Navigator.of(ctx).pop();
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openLocationSheet() async {
-    final locCtrl = TextEditingController(text: _location ?? '');
-    var detecting = false;
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1320),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(18, 12, 18, MediaQuery.of(ctx).viewInsets.bottom + 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Location', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: locCtrl,
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                        decoration: InputDecoration(
-                          hintText: 'Enter city or place...',
-                          hintStyle: const TextStyle(color: Colors.white38),
-                          filled: true,
-                          fillColor: Colors.white10,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: detecting
-                          ? null
-                          : () async {
-                              setSheetState(() => detecting = true);
-                              try {
-                                var perm = await Geolocator.checkPermission();
-                                if (perm == LocationPermission.denied) {
-                                  perm = await Geolocator.requestPermission();
-                                }
-                                if (perm != LocationPermission.denied && perm != LocationPermission.deniedForever) {
-                                  final pos = await Geolocator.getCurrentPosition(
-                                    locationSettings: const LocationSettings(
-                                      accuracy: LocationAccuracy.medium,
-                                      timeLimit: Duration(seconds: 7),
-                                    ),
-                                  );
-                                  final uri = Uri.parse(
-                                    'https://api.bigdatacloud.net/data/reverse-geocode-client'
-                                    '?latitude=${pos.latitude}&longitude=${pos.longitude}&localityLanguage=en',
-                                  );
-                                  final res = await http.get(uri).timeout(const Duration(seconds: 6));
-                                  if (res.statusCode == 200) {
-                                    final map = jsonDecode(res.body) as Map<String, dynamic>;
-                                    locCtrl.text = formatReverseGeocodedLocation(
-                                      villageOrArea: map['locality']?.toString(),
-                                      districtOrCity: (map['city'] ?? map['principalSubdivision'])?.toString(),
-                                      country: map['countryName']?.toString(),
-                                    );
-                                  }
-                                }
-                              } catch (_) {}
-                              if (ctx.mounted) setSheetState(() => detecting = false);
-                            },
-                      icon: detecting
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: EnnvoColors.skyAccent),
-                            )
-                          : const Icon(Icons.my_location_rounded, color: EnnvoColors.skyAccent),
-                    ),
-                    ElevatedButton(
-                      onPressed: () {
-                        final v = locCtrl.text.trim();
-                        setState(() => _location = v.isEmpty ? null : v);
-                        Navigator.of(ctx).pop();
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: EnnvoColors.primaryBlue,
-                        foregroundColor: Colors.white,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text('Save'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openMentionsSheet() async {
-    final users = await SearchService.instance.fetchUsersDirectory(limitCount: 50);
-    if (!mounted) return;
-    final candidates = users.where((u) => u.uid != widget.currentUser.uid).toList();
-    var q = '';
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1320),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final filtered = filterUsersByQuery(candidates, q);
-          return SafeArea(
+          child: SafeArea(
             top: false,
-            child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.65,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: Row(
-                      children: [
-                        const Text('Mention Friends', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Done', style: TextStyle(color: EnnvoColors.skyAccent)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                    child: TextField(
-                      onChanged: (v) => setSheetState(() => q = v),
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: 'Search friends...',
-                        hintStyle: const TextStyle(color: Colors.white38),
-                        filled: true,
-                        fillColor: Colors.white10,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                        isDense: true,
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(10),
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (_, idx) {
-                        final f = filtered[idx];
-                        final selected = _mentionedFriends.any((x) => x.uid == f.uid);
-                        return ListTile(
-                          leading: EnnvoAvatar(imageUrl: f.avatar, fallbackName: f.name, radius: 18),
-                          title: Text(f.name, style: const TextStyle(color: Colors.white)),
-                          subtitle: Text('@${f.username}', style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                          trailing: Icon(
-                            selected ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
-                            color: selected ? EnnvoColors.skyAccent : Colors.white54,
-                          ),
-                          onTap: () {
-                            setState(() {
-                              if (selected) {
-                                _mentionedFriends.removeWhere((x) => x.uid == f.uid);
-                              } else {
-                                _mentionedFriends.add(f);
-                              }
-                            });
-                            setSheetState(() {});
-                          },
-                        );
-                      },
-                    ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Studio Settings',
+                    style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Composition Grid Overlay', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    value: _gridEnabled,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _gridEnabled = v);
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('High Resolution Capture (HD)', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    value: _highResolution,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _highResolution = v);
+                      setSheetState(() {});
+                      _startCameraAt(_cameraIdx);
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Mirror Front Camera', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    value: _mirrorFront,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _mirrorFront = v);
+                      setSheetState(() {});
+                    },
                   ),
                 ],
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 
+  List<String> _allMentionHandles() {
+    final handles = <String>{
+      ..._draftMentionHandles,
+      ..._mentionedFriends.map((u) => '@${u.username}'),
+    };
+    return handles.toList();
+  }
+
+  Future<void> _saveToDrafts({bool popAfter = true}) async {
+    final draftTitle = _captureFormat == 'text'
+        ? _textStoryCtrl.text.trim()
+        : (_titleCtrl.text.trim().isNotEmpty
+            ? _titleCtrl.text.trim()
+            : (_overlayText.trim().isNotEmpty ? _overlayText.trim() : '$_targetKind Draft'));
+    final draft = EnnvoDraftItem(
+      id: widget.initialDraft?.id ??
+          'draft-${DateTime.now().millisecondsSinceEpoch}',
+      kind: _targetKind == 'Story' ? 'story' : 'reel',
+      mediaMode: _captureFormat,
+      title: draftTitle,
+      photoDataUris: List<String>.from(_photoDataUris),
+      videoPath: _videoPath,
+      coverDataUri: _coverDataUri,
+      bgColor: _textStoryBgHex,
+      songTitle: _songTitle,
+      songArtist: _songArtist,
+      songUrl: _songUrl,
+      location: _location,
+      mentions: _allMentionHandles(),
+      category: _category,
+      privacy: _privacy,
+      allowComments: _allowComments,
+      allowReposts: _allowReposts,
+      hideLikeCount: _hideLikeCount,
+      updatedAt: DateTime.now(),
+    );
+    await DraftsService.instance.saveDraft(draft);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Saved to Drafts on your Profile'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    if (popAfter) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
   Future<void> _publishStudioContent() async {
     if (_publishing) return;
+
+    if (_captureFormat == 'text' && _targetKind == 'Story') {
+      final cleanText = _textStoryCtrl.text.trim();
+      if (cleanText.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Write something on your Text Story first'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _publishing = true;
+        _uploadProgress = 0.5;
+      });
+      try {
+        await FeedService.instance.createStory(
+          user: widget.currentUser,
+          text: cleanText,
+          bgColor: _textStoryBgHex,
+          songTitle: _songTitle.isNotEmpty ? _songTitle : null,
+          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
+          location: _location,
+          mentions: _allMentionHandles(),
+        );
+        if (widget.initialDraft != null) {
+          await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
+        }
+        if (mounted) {
+          Navigator.of(context).pop(true);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Text Story shared!'), behavior: SnackBarBehavior.floating),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _publishing = false;
+            _uploadProgress = 0;
+            _error = e.toString().replaceFirst('Exception: ', '');
+          });
+        }
+      }
+      return;
+    }
+
     setState(() {
       _publishing = true;
       _uploadProgress = 0.25;
@@ -1079,20 +1030,22 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
     });
 
     try {
-      await Future.delayed(const Duration(milliseconds: 120));
-      if (mounted) setState(() => _uploadProgress = 0.6);
+      await Future.delayed(const Duration(milliseconds: 100));
+      if (mounted) setState(() => _uploadProgress = 0.65);
 
       final cleanTitle = _titleCtrl.text.trim();
-      final mentionList = _mentionedFriends.map((u) => '@${u.username}').toList();
+      final mentionList = _allMentionHandles();
 
-      if (_mode == 'Story') {
+      if (_targetKind == 'Story') {
         await FeedService.instance.createStory(
           user: widget.currentUser,
           text: cleanTitle.isNotEmpty ? cleanTitle : _overlayText,
           mediaUrl: _photoDataUris.isNotEmpty
               ? _photoDataUris.first
               : (_coverDataUri.isNotEmpty ? _coverDataUri : (_videoPath ?? '')),
+          bgColor: _textStoryBgHex,
           songTitle: _songTitle.isNotEmpty ? _songTitle : null,
+          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
           location: _location,
           mentions: mentionList,
         );
@@ -1101,7 +1054,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
           if (_videoPath != null && _videoPath!.isNotEmpty) _videoPath!,
           ..._photoDataUris,
         ];
-        final postType = _mode == 'Photo' && _videoPath == null ? 'post' : 'reel';
+        final postType = _videoPath == null && _photoDataUris.isNotEmpty ? 'reel' : 'reel';
         final fallbackText = cleanTitle.isNotEmpty
             ? cleanTitle
             : (_overlayText.isNotEmpty ? _overlayText : '#ennvo #reels');
@@ -1118,10 +1071,17 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
           privacy: _privacy,
           songTitle: _songTitle.isNotEmpty ? _songTitle : null,
           songArtist: _songArtist.isNotEmpty ? _songArtist : widget.currentUser.name,
+          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
           location: _location,
           mentions: mentionList,
           allowComments: _allowComments,
+          allowReposts: _allowReposts,
+          hideLikeCount: _hideLikeCount,
         );
+      }
+
+      if (widget.initialDraft != null) {
+        await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
       }
 
       if (mounted) {
@@ -1129,7 +1089,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
         Navigator.of(context).pop(true);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_mode == 'Story' ? 'Story shared!' : '$_mode published to Ennvo!'),
+            content: Text(_targetKind == 'Story' ? 'Story shared!' : 'Reel published to Ennvo!'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1163,18 +1123,28 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: true),
-      child: _stage == 1 ? _buildUploadStage() : _buildStudioStage(),
+      child: switch (_stage) {
+        1 => _buildPreviewEditStage(),
+        2 => _buildUploadStage(),
+        _ => _buildCaptureStage(),
+      },
     );
   }
 
-  Widget _buildStudioStage() {
+  /// Stage 0: Camera Capture (Video default / Photo toggle) OR Text Story mode under Story.
+  Widget _buildCaptureStage() {
     final activeMatrix = _activeColorMatrix();
+    final isTextStory = _targetKind == 'Story' && _captureFormat == 'text';
+    final textPalette = _textStoryGradients.firstWhere(
+      (g) => g.hex == _textStoryBgHex,
+      orElse: () => _textStoryGradients.first,
+    );
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Column(
           children: [
-            // Top Large Rounded Camera / Media Preview Box
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
@@ -1183,104 +1153,117 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Camera OR Selected Media Preview
-                      if (_hasMedia)
-                        _buildCapturedPreview(activeMatrix)
+                      if (isTextStory)
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [textPalette.start, textPalette.end],
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                          child: TextField(
+                            controller: _textStoryCtrl,
+                            textAlign: TextAlign.center,
+                            maxLines: 6,
+                            minLines: 2,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w600,
+                              height: 1.32,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: 'Type a Story...',
+                              hintStyle: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.65),
+                                fontSize: 26,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              border: InputBorder.none,
+                            ),
+                          ),
+                        )
                       else if (_cameraReady && _cameraCtrl != null)
                         _buildLiveCameraSurface(activeMatrix)
                       else
                         Container(
                           color: const Color(0xFF0E1420),
                           padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.videocam_outlined, color: EnnvoColors.skyAccent, size: 52),
-                              const SizedBox(height: 12),
-                              Text(
-                                _cameraError ?? 'Initializing Camera...',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white70, fontSize: 13.5),
-                              ),
-                              const SizedBox(height: 14),
-                              Wrap(
-                                spacing: 10,
-                                children: [
-                                  OutlinedButton(
-                                    onPressed: _initCamera,
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Colors.white24),
-                                      shape: const StadiumBorder(),
+                          child: _showRetryCamera || _cameraError != null
+                              ? Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      Icons.videocam_outlined,
+                                      color: EnnvoColors.skyAccent,
+                                      size: 48,
                                     ),
-                                    child: const Text('Retry Camera'),
-                                  ),
-                                  ElevatedButton.icon(
-                                    onPressed: _pickFromGallery,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: EnnvoColors.primaryBlue,
-                                      foregroundColor: Colors.white,
-                                      shape: const StadiumBorder(),
-                                    ),
-                                    icon: const Icon(Icons.photo_library_rounded, size: 17),
-                                    label: const Text('Open Gallery'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-
-                      // Optional 3x3 Composition Grid
-                      if (_gridEnabled && !_hasMedia)
-                        IgnorePointer(
-                          child: CustomPaint(painter: _GridLinesPainter()),
-                        ),
-
-                      // Live Overlay Text / Sticker preview
-                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
-                        IgnorePointer(
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_overlaySticker.isNotEmpty)
-                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
-                                if (_overlayText.trim().isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.45),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Text(
-                                      _overlayText,
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _cameraError ?? 'Camera is taking longer than expected.',
                                       textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: _overlayTextColor,
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      style: const TextStyle(color: Colors.white70, fontSize: 13.5),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Wrap(
+                                      spacing: 10,
+                                      children: [
+                                        OutlinedButton(
+                                          onPressed: _initCamera,
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: Colors.white,
+                                            side: const BorderSide(color: Colors.white24),
+                                            shape: const StadiumBorder(),
+                                          ),
+                                          child: const Text('Retry Camera'),
+                                        ),
+                                        ElevatedButton.icon(
+                                          onPressed: _pickFromGallery,
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: EnnvoColors.primaryBlue,
+                                            foregroundColor: Colors.white,
+                                            shape: const StadiumBorder(),
+                                          ),
+                                          icon: const Icon(Icons.photo_library_rounded, size: 17),
+                                          label: const Text('Gallery'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                )
+                              : const Center(
+                                  child: SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white38,
                                     ),
                                   ),
-                              ],
-                            ),
-                          ),
+                                ),
                         ),
 
-                      // Countdown Overlay (3s / 10s)
+                      if (_gridEnabled && !isTextStory)
+                        IgnorePointer(child: CustomPaint(painter: _GridLinesPainter())),
+
                       if (_countdownRemaining > 0)
                         Container(
                           color: Colors.black45,
                           alignment: Alignment.center,
                           child: Text(
                             '$_countdownRemaining',
-                            style: const TextStyle(color: Colors.white, fontSize: 72, fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 72,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
 
-                      // Top Controls inside Rounded Box: Close (left), Add Song (top-center), Next (right if media ready)
+                      // Top bar: Close, Add Song, Text Story toggle (when Story) or Video/Photo chip
                       Positioned(
                         top: 12,
                         left: 12,
@@ -1312,7 +1295,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.music_note_rounded, color: EnnvoColors.skyAccent, size: 16),
+                                    const Icon(
+                                      Icons.music_note_rounded,
+                                      color: EnnvoColors.skyAccent,
+                                      size: 16,
+                                    ),
                                     const SizedBox(width: 6),
                                     ConstrainedBox(
                                       constraints: const BoxConstraints(maxWidth: 140),
@@ -1320,7 +1307,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                         _songTitle.isEmpty ? 'Add Song' : _songTitle,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -1328,23 +1319,33 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                               ),
                             ),
                             const Spacer(),
-                            if (_hasMedia)
-                              ElevatedButton(
-                                onPressed: () => setState(() => _stage = 1),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: EnnvoColors.primaryBlue,
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                  shape: const StadiumBorder(),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text('Next', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                    SizedBox(width: 4),
-                                    Icon(Icons.arrow_forward_rounded, size: 15),
-                                  ],
+                            if (_targetKind == 'Story')
+                              GestureDetector(
+                                onTap: _isRecording
+                                    ? null
+                                    : () => setState(() {
+                                          _captureFormat =
+                                              _captureFormat == 'text' ? 'video' : 'text';
+                                        }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: isTextStory
+                                        ? Colors.white
+                                        : Colors.black.withValues(alpha: 0.52),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.22),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isTextStory ? 'Camera' : 'Aa Text',
+                                    style: TextStyle(
+                                      color: isTextStory ? Colors.black : Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
                               )
                             else
@@ -1353,7 +1354,6 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                         ),
                       ),
 
-                      // Recording duration badge
                       if (_isRecording)
                         Positioned(
                           top: 58,
@@ -1363,19 +1363,23 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                               decoration: BoxDecoration(
-                                color: EnnvoColors.danger.withValues(alpha: 0.9),
+                                color: EnnvoColors.danger.withValues(alpha: 0.92),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                'REC 00:${_recordedSeconds.toString().padLeft(2, '0')}',
-                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                'REC 00:${_recordedSeconds.toString().padLeft(2, '0')} / 01:00',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
                         ),
 
-                      // Right Vertical Studio Rail inside rounded box
-                      if (!_hasMedia)
+                      // Right Camera Controls (hidden in Text Story)
+                      if (!isTextStory)
                         Positioned(
                           right: 10,
                           top: 76,
@@ -1390,7 +1394,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                               _StudioRailBtn(
                                 icon: _flashMode == FlashMode.off
                                     ? Icons.flash_off_rounded
-                                    : (_flashMode == FlashMode.torch ? Icons.flash_on_rounded : Icons.flash_auto_rounded),
+                                    : (_flashMode == FlashMode.torch
+                                        ? Icons.flash_on_rounded
+                                        : Icons.flash_auto_rounded),
                                 label: 'Flash',
                                 active: _flashMode != FlashMode.off,
                                 onTap: _cycleFlash,
@@ -1417,58 +1423,95 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                               ),
                             ],
                           ),
-                        )
-                      else ...[
-                        // Left Edit + Retake floating buttons when media is loaded
+                        ),
+
+                      // Color Swatches at bottom of Text Story canvas
+                      if (isTextStory)
                         Positioned(
-                          left: 12,
-                          bottom: 14,
+                          left: 16,
+                          right: 16,
+                          bottom: 16,
                           child: Row(
-                            children: [
-                              ElevatedButton.icon(
-                                onPressed: _openMediaEditorModal,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.black.withValues(alpha: 0.65),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: const StadiumBorder(),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: _textStoryGradients.map((g) {
+                              final selected = g.hex == _textStoryBgHex;
+                              return GestureDetector(
+                                onTap: () => setState(() => _textStoryBgHex = g.hex),
+                                child: Container(
+                                  width: 34,
+                                  height: 34,
+                                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(colors: [g.start, g.end]),
+                                    border: Border.all(
+                                      color: selected ? Colors.white : Colors.white30,
+                                      width: selected ? 2.8 : 1.4,
+                                    ),
+                                  ),
                                 ),
-                                icon: const Icon(Icons.auto_fix_high_rounded, size: 17, color: EnnvoColors.skyAccent),
-                                label: const Text('Edit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              );
+                            }).toList(),
+                          ),
+                        )
+                      else
+                        // Video (Default) / Photo toggle chip inside bottom-center of viewfinder
+                        Positioned(
+                          bottom: 14,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.52),
+                                borderRadius: BorderRadius.circular(999),
                               ),
-                              const SizedBox(width: 8),
-                              IconButton(
-                                onPressed: () {
-                                  _videoPreviewCtrl?.dispose();
-                                  _videoPreviewCtrl = null;
-                                  setState(() {
-                                    _photoDataUris.clear();
-                                    _videoPath = null;
-                                    _videoPreviewReady = false;
-                                    _overlayText = '';
-                                    _overlaySticker = '';
-                                  });
-                                },
-                                style: IconButton.styleFrom(
-                                  backgroundColor: Colors.black.withValues(alpha: 0.65),
-                                ),
-                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 20),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final fmt in [('video', 'Video'), ('photo', 'Photo')])
+                                    GestureDetector(
+                                      onTap: _isRecording
+                                          ? null
+                                          : () => setState(() => _captureFormat = fmt.$1),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 13,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _captureFormat == fmt.$1
+                                              ? EnnvoColors.primaryBlue
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          fmt.$2,
+                                          style: TextStyle(
+                                            color: _captureFormat == fmt.$1
+                                                ? Colors.white
+                                                : Colors.white70,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ),
               ),
             ),
 
-            // Expandable Filters Strip
-            if (_showFiltersStrip)
+            if (_showFiltersStrip && !isTextStory)
               SizedBox(
-                height: 66,
+                height: 62,
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   scrollDirection: Axis.horizontal,
@@ -1499,33 +1542,40 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                 ),
               ),
 
-            // Small Text Mode Selector (Photo | Video | Story | Reel)
+            // Separate Story vs Reel Selector
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: _modes.map((m) {
-                  final active = _mode == m;
+                children: ['Story', 'Reel'].map((kind) {
+                  final active = _targetKind == kind;
                   return GestureDetector(
-                    onTap: _isRecording ? null : () => setState(() => _mode = m),
+                    onTap: _isRecording
+                        ? null
+                        : () => setState(() {
+                              _targetKind = kind;
+                              if (kind == 'Reel' && _captureFormat == 'text') {
+                                _captureFormat = 'video';
+                              }
+                            }),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            m,
+                            kind,
                             style: TextStyle(
                               color: active ? Colors.white : Colors.white54,
-                              fontSize: 13,
+                              fontSize: 14,
                               fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                             ),
                           ),
                           const SizedBox(height: 3),
                           AnimatedContainer(
                             duration: const Duration(milliseconds: 140),
-                            width: active ? 16 : 0,
-                            height: 2.2,
+                            width: active ? 20 : 0,
+                            height: 2.5,
                             decoration: BoxDecoration(
                               color: EnnvoColors.skyAccent,
                               borderRadius: BorderRadius.circular(4),
@@ -1539,101 +1589,483 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
               ),
             ),
 
-            // Bottom Studio Action Dock: Gallery (left), Record/Capture with Rotating Ring (center), Filters (right)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(26, 6, 26, 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  GestureDetector(
-                    onTap: _isRecording ? null : _pickFromGallery,
-                    behavior: HitTestBehavior.opaque,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: const Icon(Icons.photo_library_rounded, color: Colors.white, size: 22),
+            // Bottom Dock: either Text Story publish/draft dock OR Camera Gallery / Shutter Ring / Filters
+            if (isTextStory)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _publishing ? null : () => _saveToDrafts(),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white24),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: const StadiumBorder(),
                         ),
-                        const SizedBox(height: 4),
-                        const Text('Gallery', style: TextStyle(color: Colors.white70, fontSize: 11)),
-                      ],
+                        icon: const Icon(Icons.bookmark_border_rounded, size: 19),
+                        label: const Text('Save Draft', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
                     ),
-                  ),
-
-                  // Center Capture / Record Circle with Animated Rotating Progress Ring
-                  GestureDetector(
-                    onTap: _triggerCaptureOrRecord,
-                    child: SizedBox(
-                      width: 82,
-                      height: 82,
-                      child: Stack(
-                        alignment: Alignment.center,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: _publishing ? null : _publishStudioContent,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: EnnvoColors.primaryBlue,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: const StadiumBorder(),
+                        ),
+                        icon: _publishing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.auto_stories_rounded, size: 19),
+                        label: const Text(
+                          'Share Story',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(26, 6, 26, 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      onTap: _isRecording ? null : _pickFromGallery,
+                      behavior: HitTestBehavior.opaque,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_isRecording)
-                            AnimatedBuilder(
-                              animation: _recordRingCtrl,
-                              builder: (_, __) => Transform.rotate(
-                                angle: _recordRingCtrl.value * 2 * math.pi,
-                                child: CustomPaint(
-                                  size: const Size.square(80),
-                                  painter: _RotatingRecordRingPainter(),
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: const Icon(Icons.photo_library_rounded, color: Colors.white, size: 22),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text('Gallery', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _triggerCaptureOrRecord,
+                      child: SizedBox(
+                        width: 84,
+                        height: 84,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (_isRecording)
+                              CustomPaint(
+                                size: const Size.square(82),
+                                painter: _RecordingSweepPainter(
+                                  progress: (_elapsedRecordMs / (_maxDurationSec * 1000)).clamp(0.02, 1.0),
+                                ),
+                              )
+                            else
+                              Container(
+                                width: 78,
+                                height: 78,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 3.5),
                                 ),
                               ),
-                            )
-                          else
-                            Container(
-                              width: 78,
-                              height: 78,
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              width: _isRecording ? 32 : 62,
+                              height: _isRecording ? 32 : 62,
                               decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 3.5),
+                                color: _captureFormat == 'photo'
+                                    ? Colors.white
+                                    : (_isRecording ? EnnvoColors.danger : EnnvoColors.primaryBlue),
+                                borderRadius: BorderRadius.circular(_isRecording ? 10 : 999),
                               ),
                             ),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            width: _isRecording ? 34 : 62,
-                            height: _isRecording ? 34 : 62,
+                          ],
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
+                      behavior: HitTestBehavior.opaque,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
-                              color: _mode == 'Photo'
-                                  ? Colors.white
-                                  : (_isRecording ? EnnvoColors.danger : EnnvoColors.primaryBlue),
-                              borderRadius: BorderRadius.circular(_isRecording ? 10 : 999),
+                              color: _showFiltersStrip
+                                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.35)
+                                  : Colors.white.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: _showFiltersStrip ? EnnvoColors.skyAccent : Colors.white24,
+                              ),
+                            ),
+                            child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 22),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text('Filters', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Stage 1: Dedicated Preview & Studio Edit Screen
+  Widget _buildPreviewEditStage() {
+    final activeMatrix = _activeColorMatrix();
+    final hasPhotos = _photoDataUris.isNotEmpty;
+    final hasVideo = _videoPath != null && _videoPath!.isNotEmpty;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _buildCapturedPreview(activeMatrix),
+
+                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
+                        IgnorePointer(
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_overlaySticker.isNotEmpty)
+                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
+                                if (_overlayText.trim().isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.48),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      _overlayText,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _overlayTextColor,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                      // Top bar: Close back to capture + Add Song
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        right: 12,
+                        child: Row(
+                          children: [
+                            GestureDetector(
+                              onTap: () {
+                                _videoPreviewCtrl?.pause();
+                                setState(() => _stage = 0);
+                              },
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.52),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                              ),
+                            ),
+                            const Spacer(),
+                            GestureDetector(
+                              onTap: _openSongSheet,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.music_note_rounded,
+                                      color: EnnvoColors.skyAccent,
+                                      size: 16,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 150),
+                                      child: Text(
+                                        _songTitle.isEmpty ? 'Add Song' : _songTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            const SizedBox(width: 38),
+                          ],
+                        ),
+                      ),
+
+                      // Right Vertical Studio Rail: Settings, Share, Text, Crop (photos only), Studio, Save, Mute (video only)
+                      Positioned(
+                        right: 10,
+                        top: 72,
+                        child: Column(
+                          children: [
+                            _StudioRailBtn(
+                              icon: Icons.settings_outlined,
+                              label: 'Settings',
+                              onTap: _openStudioSettingsSheet,
+                            ),
+                            const SizedBox(height: 11),
+                            _StudioRailBtn(
+                              icon: Icons.share_outlined,
+                              label: 'Share',
+                              onTap: () => Share.share('Creating a new $_targetKind on Ennvo!'),
+                            ),
+                            const SizedBox(height: 11),
+                            _StudioRailBtn(
+                              icon: Icons.title_rounded,
+                              label: 'Text',
+                              active: _overlayText.isNotEmpty || _overlaySticker.isNotEmpty,
+                              onTap: _openMediaEditorModal,
+                            ),
+                            if (hasPhotos) ...[
+                              const SizedBox(height: 11),
+                              _StudioRailBtn(
+                                icon: Icons.crop_rotate_rounded,
+                                label: 'Crop',
+                                onTap: _cropCurrentPhoto,
+                              ),
+                            ],
+                            const SizedBox(height: 11),
+                            _StudioRailBtn(
+                              icon: Icons.auto_fix_high_rounded,
+                              label: 'Studio',
+                              active: _showFiltersStrip || _filterIdx > 0,
+                              onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
+                            ),
+                            const SizedBox(height: 11),
+                            _StudioRailBtn(
+                              icon: Icons.bookmark_border_rounded,
+                              label: 'Save',
+                              onTap: () => _saveToDrafts(popAfter: false),
+                            ),
+                            if (hasVideo) ...[
+                              const SizedBox(height: 11),
+                              _StudioRailBtn(
+                                icon: _videoMuted
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded,
+                                label: _videoMuted ? 'Muted' : 'Audio',
+                                active: _videoMuted,
+                                onTap: () {
+                                  setState(() => _videoMuted = !_videoMuted);
+                                  _videoPreviewCtrl?.setVolume(_videoMuted ? 0 : 1);
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            if (_showFiltersStrip)
+              SizedBox(
+                height: 58,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _filters.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, idx) {
+                    final f = _filters[idx];
+                    final selected = _filterIdx == idx;
+                    return GestureDetector(
+                      onTap: () => setState(() => _filterIdx = idx),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: selected ? EnnvoColors.primaryBlue : Colors.white10,
+                          borderRadius: BorderRadius.circular(16),
+                          border: selected ? Border.all(color: EnnvoColors.skyAccent) : null,
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(radius: 8, backgroundColor: f.previewColor),
+                            const SizedBox(width: 7),
+                            Text(f.name, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            // Multi-Photo Thumbnail Strip above Next
+            if (hasPhotos && _photoDataUris.length > 1)
+              SizedBox(
+                height: 68,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _photoDataUris.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) {
+                    final active = idx == _previewPageIdx;
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() => _previewPageIdx = idx);
+                        _previewPageCtrl.animateToPage(
+                          idx,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                        );
+                      },
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: active ? EnnvoColors.skyAccent : Colors.white24,
+                                width: active ? 2.2 : 1,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: EnnvoMediaImage(
+                              source: _photoDataUris[idx],
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          Positioned(
+                            top: -4,
+                            right: -4,
+                            child: GestureDetector(
+                              onTap: () {
+                                setState(() {
+                                  _photoDataUris.removeAt(idx);
+                                  if (_photoDataUris.isEmpty) {
+                                    _stage = 0;
+                                  } else if (_previewPageIdx >= _photoDataUris.length) {
+                                    _previewPageIdx = _photoDataUris.length - 1;
+                                  }
+                                });
+                              },
+                              child: Container(
+                                width: 18,
+                                height: 18,
+                                decoration: const BoxDecoration(
+                                  color: Colors.black87,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(Icons.close_rounded, color: Colors.white, size: 12),
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ),
+                    );
+                  },
+                ),
+              ),
 
-                  GestureDetector(
-                    onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
-                    behavior: HitTestBehavior.opaque,
-                    child: Column(
+            // Bottom Bar: Retake + Next
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+              child: Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      _videoPreviewCtrl?.dispose();
+                      _videoPreviewCtrl = null;
+                      setState(() {
+                        _photoDataUris.clear();
+                        _videoPath = null;
+                        _videoPreviewReady = false;
+                        _stage = 0;
+                      });
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('Retake'),
+                  ),
+                  const Spacer(),
+                  ElevatedButton(
+                    onPressed: () {
+                      _videoPreviewCtrl?.pause();
+                      setState(() => _stage = 2);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: EnnvoColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 13),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: _showFiltersStrip
-                                ? EnnvoColors.primaryBlue.withValues(alpha: 0.35)
-                                : Colors.white.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: _showFiltersStrip ? EnnvoColors.skyAccent : Colors.white24,
-                            ),
-                          ),
-                          child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 22),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text('Filters', style: TextStyle(color: Colors.white70, fontSize: 11)),
+                        Text('Next', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                        SizedBox(width: 6),
+                        Icon(Icons.arrow_forward_rounded, size: 18),
                       ],
                     ),
                   ),
@@ -1683,70 +2115,43 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
           }
           setState(() {});
         },
-        child: video,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            video,
+            if (!_videoPreviewCtrl!.value.isPlaying)
+              const Center(
+                child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 64),
+              ),
+          ],
+        ),
       );
     }
 
     if (_photoDataUris.isNotEmpty) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          PageView.builder(
-            controller: _previewPageCtrl,
-            itemCount: _photoDataUris.length,
-            onPageChanged: (i) => setState(() => _previewPageIdx = i),
-            itemBuilder: (_, idx) {
-              Widget img = EnnvoMediaImage(source: _photoDataUris[idx], fit: BoxFit.cover);
-              if (matrix != null) {
-                img = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: img);
-              }
-              return img;
-            },
-          ),
-          if (_photoDataUris.length > 1)
-            Positioned(
-              bottom: 62,
-              left: 0,
-              right: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: List.generate(_photoDataUris.length, (i) {
-                        final active = i == _previewPageIdx;
-                        return Container(
-                          width: active ? 16 : 6,
-                          height: 6,
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          decoration: BoxDecoration(
-                            color: active ? Colors.white : Colors.white38,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
+      return PageView.builder(
+        controller: _previewPageCtrl,
+        itemCount: _photoDataUris.length,
+        onPageChanged: (i) => setState(() => _previewPageIdx = i),
+        itemBuilder: (_, idx) {
+          Widget img = EnnvoMediaImage(source: _photoDataUris[idx], fit: BoxFit.cover);
+          if (matrix != null) {
+            img = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: img);
+          }
+          return img;
+        },
       );
     }
 
     return const Center(child: CircularProgressIndicator(color: EnnvoColors.skyAccent));
   }
 
+  /// Stage 2: Upload & Publish Page
   Widget _buildUploadStage() {
     final coverSource = _coverDataUri.isNotEmpty
         ? _coverDataUri
         : (_photoDataUris.isNotEmpty ? _photoDataUris.first : '');
+    final mentionSummary = _allMentionHandles();
 
     return Scaffold(
       backgroundColor: const Color(0xFF0A0F1A),
@@ -1755,35 +2160,19 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
         foregroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
-          onPressed: () => setState(() => _stage = 0),
+          onPressed: () {
+            if (_hasMedia) {
+              setState(() => _stage = 1);
+            } else {
+              setState(() => _stage = 0);
+            }
+          },
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
         ),
         title: Text(
-          _mode == 'Story' ? 'Share Story' : 'Publish $_mode',
-          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+          _targetKind == 'Story' ? 'Share Story' : 'Post Reel',
+          style: const TextStyle(color: Colors.white, fontSize: 17.5, fontWeight: FontWeight.w600),
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: ElevatedButton(
-              onPressed: _publishing ? null : _publishStudioContent,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: EnnvoColors.primaryBlue,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-              ),
-              child: _publishing
-                  ? const SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Share', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-            ),
-          ),
-        ],
       ),
       body: SafeArea(
         top: false,
@@ -1797,9 +2186,15 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                   children: [
                     Row(
                       children: [
-                        const Text('Uploading to Ennvo...', style: TextStyle(color: EnnvoColors.skyAccent, fontSize: 12)),
+                        const Text(
+                          'Uploading to Ennvo...',
+                          style: TextStyle(color: EnnvoColors.skyAccent, fontSize: 12),
+                        ),
                         const Spacer(),
-                        Text('${(_uploadProgress * 100).round()}%', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        Text(
+                          '${(_uploadProgress * 100).round()}%',
+                          style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 5),
@@ -1817,7 +2212,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
               ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1829,10 +2224,13 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                           color: EnnvoColors.danger.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13)),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
+                        ),
                       ),
 
-                    // Cover + Title & #Hashtags row
+                    // Cover + Title & #Hashtags
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1854,7 +2252,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                   EnnvoMediaImage(source: coverSource, fit: BoxFit.cover)
                                 else
                                   const Center(
-                                    child: Icon(Icons.movie_creation_outlined, color: EnnvoColors.skyAccent, size: 30),
+                                    child: Icon(
+                                      Icons.movie_creation_outlined,
+                                      color: EnnvoColors.skyAccent,
+                                      size: 30,
+                                    ),
                                   ),
                                 Positioned(
                                   left: 0,
@@ -1866,7 +2268,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                     alignment: Alignment.center,
                                     child: const Text(
                                       'Edit Cover',
-                                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1923,7 +2329,10 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                 color: EnnvoColors.primaryBlue.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(999),
                               ),
-                              child: Text(tag, style: const TextStyle(color: EnnvoColors.skyAccent, fontSize: 12)),
+                              child: Text(
+                                tag,
+                                style: const TextStyle(color: EnnvoColors.skyAccent, fontSize: 12),
+                              ),
                             ),
                           );
                         },
@@ -1940,9 +2349,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                         children: [
                           ListTile(
                             leading: const Icon(Icons.music_note_rounded, color: EnnvoColors.skyAccent),
-                            title: const Text('Song / Audio', style: TextStyle(color: Colors.white, fontSize: 14.5)),
+                            title: const Text('Add Song', style: TextStyle(color: Colors.white, fontSize: 14.5)),
                             subtitle: Text(
-                              _songTitle.isEmpty ? 'Original audio' : _songTitle,
+                              _songTitle.isEmpty ? 'Original audio' : '$_songTitle · $_songArtist',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white60, fontSize: 12),
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
@@ -1950,23 +2361,12 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                           ),
                           const Divider(height: 1, color: Colors.white12),
                           ListTile(
-                            leading: const Icon(Icons.location_on_rounded, color: Color(0xFFF59E0B)),
-                            title: const Text('Location', style: TextStyle(color: Colors.white, fontSize: 14.5)),
-                            subtitle: Text(
-                              _location ?? 'Add city or area',
-                              style: const TextStyle(color: Colors.white60, fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-                            onTap: _openLocationSheet,
-                          ),
-                          const Divider(height: 1, color: Colors.white12),
-                          ListTile(
                             leading: const Icon(Icons.alternate_email_rounded, color: Color(0xFF34D399)),
-                            title: const Text('Mention Friends', style: TextStyle(color: Colors.white, fontSize: 14.5)),
+                            title: const Text('@Mention Friends', style: TextStyle(color: Colors.white, fontSize: 14.5)),
                             subtitle: Text(
-                              _mentionedFriends.isEmpty
-                                  ? 'Tag friends in this $_mode'
-                                  : _mentionedFriends.map((u) => '@${u.username}').join(', '),
+                              mentionSummary.isEmpty
+                                  ? 'Tag friends in this $_targetKind'
+                                  : mentionSummary.join(', '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white60, fontSize: 12),
@@ -1976,47 +2376,29 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                           ),
                           const Divider(height: 1, color: Colors.white12),
                           ListTile(
-                            leading: const Icon(Icons.tune_rounded, color: Colors.white70),
-                            title: const Text('Advanced Studio Settings', style: TextStyle(color: Colors.white, fontSize: 14.5)),
+                            leading: const Icon(Icons.location_on_rounded, color: Color(0xFFF59E0B)),
+                            title: const Text('Add Location', style: TextStyle(color: Colors.white, fontSize: 14.5)),
                             subtitle: Text(
-                              'Privacy: $_privacy · Comments ${_allowComments ? 'On' : 'Off'}',
+                              _location ?? 'Add city or place',
                               style: const TextStyle(color: Colors.white60, fontSize: 12),
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
-                            onTap: _openStudioSettingsSheet,
+                            onTap: _openLocationSheet,
                           ),
                         ],
                       ),
                     ),
 
-                    if (_mode != 'Story') ...[
+                    if (_targetKind != 'Story') ...[
                       const SizedBox(height: 18),
-                      const Text('Category', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500)),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: _categories.map((cat) {
-                          final active = _category == cat;
-                          return GestureDetector(
-                            onTap: () => setState(() => _category = cat),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: active ? EnnvoColors.primaryBlue : Colors.white10,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(cat, style: TextStyle(color: Colors.white, fontSize: 12.5)),
-                            ),
-                          );
-                        }).toList(),
+                      const Text(
+                        'Privacy',
+                        style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
                       ),
-                      const SizedBox(height: 18),
-                      const Text('Who can watch', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500)),
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          for (final p in [('public', 'Everyone'), ('friends', 'Friends'), ('private', 'Only Me')])
+                          for (final p in [('public', 'Public'), ('friends', 'Friends'), ('private', 'Only Me')])
                             Expanded(
                               child: Padding(
                                 padding: const EdgeInsets.only(right: 6),
@@ -2031,7 +2413,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                                     ),
                                     child: Text(
                                       p.$2,
-                                      style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2039,9 +2425,127 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> with Tick
                             ),
                         ],
                       ),
+
+                      const SizedBox(height: 16),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Column(
+                          children: [
+                            ListTile(
+                              leading: const Icon(Icons.tune_rounded, color: Colors.white70),
+                              title: const Text(
+                                'More Options',
+                                style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w500),
+                              ),
+                              subtitle: const Text(
+                                'Comments, reposts, like count & category',
+                                style: TextStyle(color: Colors.white54, fontSize: 12),
+                              ),
+                              trailing: Icon(
+                                _showMoreOptions
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                color: Colors.white54,
+                              ),
+                              onTap: () => setState(() => _showMoreOptions = !_showMoreOptions),
+                            ),
+                            if (_showMoreOptions) ...[
+                              const Divider(height: 1, color: Colors.white12),
+                              SwitchListTile(
+                                title: const Text('Allow Comments', style: TextStyle(color: Colors.white, fontSize: 14)),
+                                value: _allowComments,
+                                activeColor: EnnvoColors.primaryBlue,
+                                onChanged: (v) => setState(() => _allowComments = v),
+                              ),
+                              SwitchListTile(
+                                title: const Text('Allow Repost', style: TextStyle(color: Colors.white, fontSize: 14)),
+                                value: _allowReposts,
+                                activeColor: EnnvoColors.primaryBlue,
+                                onChanged: (v) => setState(() => _allowReposts = v),
+                              ),
+                              SwitchListTile(
+                                title: const Text('Show Like Count', style: TextStyle(color: Colors.white, fontSize: 14)),
+                                value: !_hideLikeCount,
+                                activeColor: EnnvoColors.primaryBlue,
+                                onChanged: (v) => setState(() => _hideLikeCount = !v),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: _categories.map((cat) {
+                                    final active = _category == cat;
+                                    return GestureDetector(
+                                      onTap: () => setState(() => _category = cat),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                                        decoration: BoxDecoration(
+                                          color: active ? EnnvoColors.primaryBlue : Colors.white10,
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Text(cat, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ],
                   ],
                 ),
+              ),
+            ),
+
+            // Bottom Dual Buttons: Drafts + Post
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _publishing ? null : () => _saveToDrafts(),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white24),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: const StadiumBorder(),
+                      ),
+                      icon: const Icon(Icons.bookmark_border_rounded, size: 19),
+                      label: const Text('Drafts', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: _publishing ? null : _publishStudioContent,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: EnnvoColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: _publishing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : Text(
+                              _targetKind == 'Story' ? 'Share Story' : 'Post',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                            ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -2075,7 +2579,9 @@ class _StudioRailBtn extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: active ? EnnvoColors.primaryBlue.withValues(alpha: 0.72) : Colors.black.withValues(alpha: 0.45),
+              color: active
+                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.72)
+                  : Colors.black.withValues(alpha: 0.48),
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
             ),
@@ -2097,28 +2603,45 @@ class _StudioRailBtn extends StatelessWidget {
   }
 }
 
-class _RotatingRecordRingPainter extends CustomPainter {
+class _RecordingSweepPainter extends CustomPainter {
+  final double progress;
+  const _RecordingSweepPainter({required this.progress});
+
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final paint = Paint()
+    final trackPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4.2
+      ..color = Colors.white24;
+    canvas.drawOval(rect.deflate(3), trackPaint);
+
+    final sweepPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.5
       ..strokeCap = StrokeCap.round
       ..shader = const SweepGradient(
+        startAngle: -math.pi / 2,
         colors: [
           EnnvoColors.skyAccent,
           EnnvoColors.primaryBlue,
-          Color(0xFFEF4444),
-          Color(0xFFFACC15),
+          Color(0xFFEC4899),
+          Color(0xFFF59E0B),
           EnnvoColors.skyAccent,
         ],
       ).createShader(rect);
-    canvas.drawArc(rect.deflate(3), 0, math.pi * 1.72, false, paint);
+    canvas.drawArc(
+      rect.deflate(3),
+      -math.pi / 2,
+      math.pi * 2 * progress.clamp(0.02, 1.0),
+      false,
+      sweepPaint,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _RecordingSweepPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }
 
 class _GridLinesPainter extends CustomPainter {

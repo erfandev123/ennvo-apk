@@ -276,4 +276,187 @@ class ChatService {
         .doc(messageId)
         .delete();
   }
+
+  Future<ChatConversation> createGroupConversation({
+    required EnnvoUser currentUser,
+    required String groupName,
+    required List<EnnvoUser> members,
+  }) async {
+    final cleanName = groupName.trim().isEmpty ? 'Ennvo Group' : groupName.trim();
+    final ids = <String>[currentUser.uid, ...members.map((m) => m.uid)];
+    final names = <String, String>{
+      currentUser.uid: currentUser.name,
+      for (final m in members) m.uid: m.name,
+    };
+    final avatars = <String, String>{
+      currentUser.uid: currentUser.avatar,
+      for (final m in members) m.uid: m.avatar,
+    };
+    final unread = <String, int>{for (final id in ids) id: 0};
+
+    if (currentUser.isDemo) {
+      return ChatConversation(
+        id: 'demo-group-${DateTime.now().millisecondsSinceEpoch}',
+        participantIds: ids,
+        participantNames: names,
+        participantAvatars: avatars,
+        groupName: cleanName,
+        isGroup: true,
+        lastMessage: 'Group created',
+        updatedAt: DateTime.now(),
+        unreadCount: unread,
+      );
+    }
+
+    final ref = await _db.collection('conversations').add({
+      'participantIds': ids,
+      'participantNames': names,
+      'participantAvatars': avatars,
+      'groupName': cleanName,
+      'isGroup': true,
+      'lastMessage': '${currentUser.name} created $cleanName',
+      'lastMessageType': 'text',
+      'lastSenderId': currentUser.uid,
+      'unreadCount': unread,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    final snap = await ref.get();
+    return ChatConversation.fromDoc(snap);
+  }
+
+  Future<void> updateStatusNote({
+    required EnnvoUser currentUser,
+    required String note,
+  }) async {
+    if (currentUser.isDemo) return;
+    await _db.collection('users').doc(currentUser.uid).set({
+      'statusNote': note.trim(),
+      'statusNoteUpdatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> updatePresencePrivacy({
+    required EnnvoUser currentUser,
+    required bool isOnline,
+    required String privacyMode,
+  }) async {
+    if (currentUser.isDemo) return;
+    await _db.collection('users').doc(currentUser.uid).set({
+      'isOnline': isOnline,
+      'privacyMode': privacyMode,
+    }, SetOptions(merge: true));
+  }
+
+  static final List<EnnvoActivityNotification> demoNotifications = [
+    EnnvoActivityNotification(
+      id: 'demo-n-1',
+      type: 'like',
+      actorId: 'demo-creator-maya',
+      actorName: 'Maya Lin',
+      actorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
+      content: 'liked your reel in Dhaka',
+      isRead: false,
+      createdAt: DateTime.now().subtract(const Duration(minutes: 4)),
+    ),
+    EnnvoActivityNotification(
+      id: 'demo-n-2',
+      type: 'repost',
+      actorId: 'demo-creator-rafiul',
+      actorName: 'Rafiul Islam',
+      actorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
+      content: 'reposted: "Super clean transition!"',
+      isRead: false,
+      createdAt: DateTime.now().subtract(const Duration(minutes: 18)),
+    ),
+    EnnvoActivityNotification(
+      id: 'demo-n-3',
+      type: 'follow',
+      actorId: 'demo-creator-zara',
+      actorName: 'Zara Noor',
+      actorAvatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=180&auto=format&fit=crop',
+      content: 'started following you',
+      isRead: true,
+      createdAt: DateTime.now().subtract(const Duration(hours: 2)),
+    ),
+  ];
+
+  Stream<List<EnnvoActivityNotification>> subscribeNotifications(String uid) {
+    if (uid.isEmpty || uid.startsWith('demo-')) {
+      return Stream.value(demoNotifications);
+    }
+    return _db
+        .collection('notifications')
+        .doc(uid)
+        .collection('items')
+        .orderBy('createdAt', descending: true)
+        .limit(40)
+        .snapshots()
+        .map((snap) {
+      if (snap.docs.isEmpty) return const <EnnvoActivityNotification>[];
+      return snap.docs.map(EnnvoActivityNotification.fromDoc).toList();
+    });
+  }
+
+  Future<void> markAllNotificationsRead(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return;
+    try {
+      final unread = await _db
+          .collection('notifications')
+          .doc(uid)
+          .collection('items')
+          .where('isRead', isEqualTo: false)
+          .limit(40)
+          .get();
+      if (unread.docs.isEmpty) return;
+      final batch = _db.batch();
+      for (final d in unread.docs) {
+        batch.update(d.reference, {'isRead': true});
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+}
+
+class EnnvoActivityNotification {
+  final String id;
+  final String type;
+  final String actorId;
+  final String actorName;
+  final String actorAvatar;
+  final String content;
+  final String? postId;
+  final bool isRead;
+  final DateTime? createdAt;
+
+  const EnnvoActivityNotification({
+    required this.id,
+    required this.type,
+    required this.actorId,
+    required this.actorName,
+    required this.actorAvatar,
+    required this.content,
+    this.postId,
+    this.isRead = false,
+    this.createdAt,
+  });
+
+  factory EnnvoActivityNotification.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final map = doc.data() ?? const <String, dynamic>{};
+    DateTime? parsed;
+    final rawTs = map['createdAt'];
+    if (rawTs is Timestamp) parsed = rawTs.toDate();
+    if (rawTs is int) parsed = DateTime.fromMillisecondsSinceEpoch(rawTs);
+    return EnnvoActivityNotification(
+      id: doc.id,
+      type: (map['type'] ?? 'like').toString(),
+      actorId: (map['actorId'] ?? '').toString(),
+      actorName: (map['actorName'] ?? 'Friend').toString(),
+      actorAvatar: (map['actorAvatar'] ?? '').toString(),
+      content: (map['content'] ?? '').toString(),
+      postId: map['postId']?.toString(),
+      isRead: map['isRead'] == true,
+      createdAt: parsed,
+    );
+  }
 }

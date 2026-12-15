@@ -29,7 +29,12 @@ class ReelPost {
   final List<String> mentions;
   final String? feeling;
   final bool allowComments;
+  final bool allowReposts;
   final bool hideLikeCount;
+  final bool bigTextBold;
+  final bool bigTextItalic;
+  final String bigTextAlign;
+  final double bigTextScale;
   final DateTime? createdAt;
 
   const ReelPost({
@@ -61,7 +66,12 @@ class ReelPost {
     this.mentions = const [],
     this.feeling,
     this.allowComments = true,
+    this.allowReposts = true,
     this.hideLikeCount = false,
+    this.bigTextBold = false,
+    this.bigTextItalic = false,
+    this.bigTextAlign = 'center',
+    this.bigTextScale = 1.0,
     this.createdAt,
   });
 
@@ -121,7 +131,12 @@ class ReelPost {
       mentions: mentionsList,
       feeling: map['feeling']?.toString(),
       allowComments: map['allowComments'] != false,
+      allowReposts: map['allowReposts'] != false,
       hideLikeCount: map['hideLikeCount'] == true,
+      bigTextBold: map['bigTextBold'] == true,
+      bigTextItalic: map['bigTextItalic'] == true,
+      bigTextAlign: (map['bigTextAlign'] ?? 'center').toString(),
+      bigTextScale: (map['bigTextScale'] as num?)?.toDouble() ?? 1.0,
       createdAt: _parseTimestamp(map['createdAt']),
     );
   }
@@ -160,7 +175,12 @@ class ReelPost {
       if (mentions.isNotEmpty) 'mentions': mentions,
       if (feeling != null) 'feeling': feeling,
       'allowComments': allowComments,
+      'allowReposts': allowReposts,
       'hideLikeCount': hideLikeCount,
+      'bigTextBold': bigTextBold,
+      'bigTextItalic': bigTextItalic,
+      'bigTextAlign': bigTextAlign,
+      'bigTextScale': bigTextScale,
       'createdAt': createdAt?.millisecondsSinceEpoch,
     };
   }
@@ -202,7 +222,12 @@ class ReelPost {
       mentions: mentions,
       feeling: feeling,
       allowComments: allowComments,
+      allowReposts: allowReposts,
       hideLikeCount: hideLikeCount,
+      bigTextBold: bigTextBold,
+      bigTextItalic: bigTextItalic,
+      bigTextAlign: bigTextAlign,
+      bigTextScale: bigTextScale,
       createdAt: createdAt,
     );
   }

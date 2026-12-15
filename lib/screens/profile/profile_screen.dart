@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/chat_service.dart';
+import '../../services/drafts_and_songs_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
@@ -11,6 +12,8 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
+import '../create/reel_story_studio_screen.dart';
 import '../messages/chat_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -35,6 +38,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late EnnvoUser _profile;
   List<ReelPost> _posts = [];
   List<ReelPost> _saved = [];
+  List<EnnvoDraftItem> _drafts = const [];
   bool _loading = true;
   bool _following = false;
   int _tab = 0; // 0: Posts, 1: Reels, 2: Saved
@@ -45,7 +49,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _profile = widget.targetUser ?? widget.currentUser;
+    DraftsService.instance.version.addListener(_onDraftsChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    DraftsService.instance.version.removeListener(_onDraftsChanged);
+    super.dispose();
+  }
+
+  void _onDraftsChanged() {
+    if (_isOwn) {
+      DraftsService.instance.loadDrafts().then((list) {
+        if (mounted) setState(() => _drafts = list);
+      });
+    }
   }
 
   @override
@@ -67,6 +86,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final freshProfile = await UserService.instance.fetchUser(_profile.uid);
     final posts = await UserService.instance.fetchUserPosts(_profile.uid);
     final saved = _isOwn ? await UserService.instance.fetchSavedPosts(_profile.uid) : const <ReelPost>[];
+    final drafts = _isOwn ? await DraftsService.instance.loadDrafts() : const <EnnvoDraftItem>[];
 
     bool isFollowing = false;
     if (!_isOwn) {
@@ -83,9 +103,139 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (freshProfile != null) _profile = freshProfile;
       _posts = posts;
       _saved = saved;
+      _drafts = drafts;
       _following = isFollowing;
       _loading = false;
     });
+  }
+
+  Future<void> _openDraftsSheet() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          height: MediaQuery.of(ctx).size.height * 0.65,
+          decoration: BoxDecoration(
+            gradient: ennvoSheetGradient(isDark),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 12, 6),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.bookmark_rounded, color: EnnvoColors.primaryBlue),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Drafts (${_drafts.length})',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: fg),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: Icon(Icons.close_rounded, color: muted),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _drafts.isEmpty
+                      ? Center(
+                          child: Text(
+                            'No saved drafts yet',
+                            style: TextStyle(color: muted, fontSize: 14),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                          itemCount: _drafts.length,
+                          separatorBuilder: (_, __) => Divider(
+                            height: 1,
+                            color: muted.withValues(alpha: 0.14),
+                          ),
+                          itemBuilder: (_, idx) {
+                            final draft = _drafts[idx];
+                            final thumb = draft.coverDataUri.isNotEmpty
+                                ? draft.coverDataUri
+                                : (draft.photoDataUris.isNotEmpty ? draft.photoDataUris.first : '');
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                              leading: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox(
+                                  width: 52,
+                                  height: 60,
+                                  child: thumb.isNotEmpty
+                                      ? EnnvoMediaImage(source: thumb, fit: BoxFit.cover)
+                                      : Container(
+                                          color: EnnvoColors.primaryBlue.withValues(alpha: 0.15),
+                                          child: Icon(
+                                            draft.kind == 'story'
+                                                ? Icons.auto_stories_rounded
+                                                : Icons.movie_creation_outlined,
+                                            color: EnnvoColors.primaryBlue,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                              title: Text(
+                                draft.title.isNotEmpty ? draft.title : 'Untitled ${draft.kind}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w600, color: fg),
+                              ),
+                              subtitle: Text(
+                                '${draft.kind.toUpperCase()} · ${formatRelativeTime(draft.updatedAt)}',
+                                style: TextStyle(fontSize: 12, color: muted),
+                              ),
+                              trailing: IconButton(
+                                onPressed: () async {
+                                  await DraftsService.instance.deleteDraft(draft.id);
+                                  final updated = await DraftsService.instance.loadDrafts();
+                                  if (mounted) setState(() => _drafts = updated);
+                                  if (ctx.mounted) setSheetState(() {});
+                                },
+                                icon: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger, size: 20),
+                              ),
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ReelStoryStudioScreen(
+                                      currentUser: widget.currentUser,
+                                      initialDraft: draft,
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _toggleFollow() {
@@ -385,7 +535,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
+
+                    if (_isOwn && _drafts.isNotEmpty) ...[
+                      GestureDetector(
+                        onTap: _openDraftsSheet,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.16 : 0.08),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: EnnvoColors.primaryBlue.withValues(alpha: 0.24),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: const Icon(Icons.bookmark_rounded, color: EnnvoColors.primaryBlue, size: 18),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Drafts (${_drafts.length})',
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: fg),
+                                    ),
+                                    Text(
+                                      'Saved Reels & Stories ready to finish',
+                                      style: TextStyle(fontSize: 12, color: muted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right_rounded, color: muted),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     // Profile Media Tabs
                     Row(
