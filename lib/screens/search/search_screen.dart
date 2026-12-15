@@ -424,10 +424,10 @@ class _SearchScreenState extends State<SearchScreen> {
                                           children: [
                                             if (r.thumbnailUrl != null && r.thumbnailUrl!.isNotEmpty)
                                               EnnvoMediaImage(
-                                                url: r.thumbnailUrl!,
+                                                source: r.thumbnailUrl!,
                                                 fit: BoxFit.cover,
                                                 memCacheWidth: 420,
-                                                errorWidget: const ColoredBox(color: Color(0xFF0F172A)),
+                                                errorWidget: (_) => const ColoredBox(color: Color(0xFF0F172A)),
                                               )
                                             else
                                               const ColoredBox(color: Color(0xFF0F172A)),

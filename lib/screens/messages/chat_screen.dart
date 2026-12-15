@@ -345,7 +345,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
                                   child: EnnvoMediaImage(
-                                    url: m.mediaUrl!,
+                                    source: m.mediaUrl!,
                                     width: 190,
                                     height: 120,
                                     fit: BoxFit.cover,

@@ -201,7 +201,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     child: _profile.banner.isNotEmpty
                         ? EnnvoMediaImage(
-                            url: _profile.banner,
+                            source: _profile.banner,
                             fit: BoxFit.cover,
                             memCacheWidth: 900,
                           )
@@ -434,10 +434,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               fit: StackFit.expand,
                               children: [
                                 EnnvoMediaImage(
-                                  url: thumb,
+                                  source: thumb,
                                   fit: BoxFit.cover,
                                   memCacheWidth: 320,
-                                  errorWidget: Container(color: EnnvoColors.softBlueWash),
+                                  errorWidget: (_) => Container(color: EnnvoColors.softBlueWash),
                                 ),
                                 if (item.type == 'reel')
                                   const Positioned(

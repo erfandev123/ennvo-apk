@@ -292,10 +292,10 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                       children: [
                         if (story.mediaUrl.isNotEmpty)
                           EnnvoMediaImage(
-                            url: story.mediaUrl,
+                            source: story.mediaUrl,
                             fit: BoxFit.cover,
                             memCacheWidth: 900,
-                            errorWidget: ColoredBox(color: _parseBg(story.bgColor)),
+                            errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
                           )
                         else
                           Container(

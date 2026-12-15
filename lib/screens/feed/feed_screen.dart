@@ -354,10 +354,10 @@ class _StorySquircleCard extends StatelessWidget {
           children: [
             if (story.mediaUrl.isNotEmpty)
               EnnvoMediaImage(
-                url: story.mediaUrl,
+                source: story.mediaUrl,
                 fit: BoxFit.cover,
                 memCacheWidth: 260,
-                errorWidget: const ColoredBox(color: EnnvoColors.royalBlue),
+                errorWidget: (_) => const ColoredBox(color: EnnvoColors.royalBlue),
               )
             else
               Container(
