@@ -293,7 +293,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => _showAttachMenu = false);
     if (_uploadingMedia) return;
     try {
-      final res = await FilePicker.platform.pickFiles(withData: false);
+      final res = await FilePicker.pickFiles(withData: false);
       if (res == null || res.files.isEmpty || !mounted) return;
       final file = res.files.first;
       final path = file.path;
