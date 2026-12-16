@@ -235,24 +235,57 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
+      - name: Read app version from pubspec.yaml
+        run: |
+          RAW_VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          VER_NAME="${RAW_VER%%+*}"
+          BUILD_NUM="${RAW_VER##*+}"
+          if [ "$VER_NAME" = "$BUILD_NUM" ]; then
+            BUILD_NUM="1"
+          fi
+          APK_FILE="Ennvo-v${VER_NAME}-b${BUILD_NUM}.apk"
+          echo "VER_NAME=${VER_NAME}" >> "$GITHUB_ENV"
+          echo "BUILD_NUM=${BUILD_NUM}" >> "$GITHUB_ENV"
+          echo "APK_FILE=${APK_FILE}" >> "$GITHUB_ENV"
+          echo "Building release APK: ${APK_FILE}"
+
       - name: Build release Android APK
         run: |
           flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk Ennvo-Android.apk
+          cp build/app/outputs/flutter-apk/app-release.apk "${{ env.APK_FILE }}"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Ennvo-Android-APK
-          path: Ennvo-Android.apk
+          name: Ennvo-v${{ env.VER_NAME }}-b${{ env.BUILD_NUM }}-APK
+          path: ${{ env.APK_FILE }}
           retention-days: 30
 
-      - name: Publish GitHub Release with APK
+      - name: Publish versioned GitHub Release with APK
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER_NAME }}-b${{ env.BUILD_NUM }}
+          name: Ennvo Android v${{ env.VER_NAME }} (Build ${{ env.BUILD_NUM }})
+          body: Automated release APK built via GitHub Actions for Ennvo Android v${{ env.VER_NAME }} (Build ${{ env.BUILD_NUM }}) — Auth, Reels, Feed, Stories, Search & Nearby, Messages & Profile.
+          files: ${{ env.APK_FILE }}
+          make_latest: true
+          overwrite_files: true
+
+      - name: Clean stale unversioned APK from latest release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete-asset latest Ennvo-Android.apk --yes || true
+
+      - name: Update latest release tag with versioned APK
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Ennvo Android APK (Latest)
-          body: Automated release APK built via GitHub Actions for Ennvo Android (Auth, Reels, Feed, Stories, Search & Nearby, Messages & Profile).
-          files: Ennvo-Android.apk
+          name: Ennvo Android v${{ env.VER_NAME }} (Build ${{ env.BUILD_NUM }})
+          body: Latest automated Android release APK (`${{ env.APK_FILE }}`) for Ennvo Android.
+          files: ${{ env.APK_FILE }}
+          make_latest: false
           overwrite_files: true

@@ -542,7 +542,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
 
             const SizedBox(height: 16),
-            if (_matches('privacy activity online status private account blocked data saver performance cache')) ...[
+            if (_matches('privacy activity online status private account blocked data saver performance cache version about build')) ...[
               _SectionHeading(title: 'PRIVACY & PERFORMANCE', muted: muted),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -596,6 +596,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: Text('Free up temporary image memory', style: TextStyle(fontSize: 12.5, color: muted)),
                 trailing: Icon(Icons.chevron_right_rounded, color: muted),
                 onTap: _clearCache,
+              ),
+              Divider(height: 1, color: divider),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.info_outline_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
+                subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
+                trailing: Text(
+                  'v2.5.0 (Build 6)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
+                ),
               ),
               Divider(height: 1, color: divider),
             ],
