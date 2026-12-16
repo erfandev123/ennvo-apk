@@ -13,7 +13,6 @@ import '../../services/media_upload_service.dart';
 import '../../services/search_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
-import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';

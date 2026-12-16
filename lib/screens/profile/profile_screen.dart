@@ -18,7 +18,6 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
-import '../../widgets/ennvo_pickers.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../create/reel_story_studio_screen.dart';
@@ -233,67 +232,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           initialIndex: index,
           showBackButton: true,
           onOpenProfile: _openUserProfile,
-        ),
-      ),
-    );
-  }
-
-  void _openPostModal(ReelPost post) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isDark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: DraggableScrollableSheet(
-          initialChildSize: 0.86,
-          minChildSize: 0.55,
-          maxChildSize: 0.96,
-          expand: false,
-          builder: (_, scrollCtrl) => ListView(
-            controller: scrollCtrl,
-            padding: const EdgeInsets.only(top: 10, bottom: 28),
-            children: [
-              Center(
-                child: Container(
-                  width: 42,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              FeedPostCard(
-                post: post,
-                currentUser: widget.currentUser,
-                isFollowingAuthor: _following,
-                onOpenProfile: (u) {
-                  Navigator.of(ctx).pop();
-                  _openUserProfile(u);
-                },
-                onHashtagTap: (tag) {
-                  Navigator.of(ctx).pop();
-                  _openHashtagSearch(tag);
-                },
-                onPrivacyChanged: _isOwn
-                    ? (nextPrivacy) {
-                        Navigator.of(ctx).pop();
-                        _setPostPrivacy(post, nextPrivacy);
-                      }
-                    : null,
-                onDeleted: () {
-                  Navigator.of(ctx).pop();
-                  setState(() => _posts.removeWhere((p) => p.id == post.id));
-                },
-              ),
-            ],
-          ),
         ),
       ),
     );

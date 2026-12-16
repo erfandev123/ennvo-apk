@@ -923,6 +923,8 @@ class ReelInteractionActor {
   });
 
   ReelInteractionActor copyWith({
+    String? name,
+    String? avatar,
     String? note,
     int? likesCount,
     bool? likedByMe,
@@ -930,8 +932,8 @@ class ReelInteractionActor {
   }) {
     return ReelInteractionActor(
       uid: uid,
-      name: name,
-      avatar: avatar,
+      name: name ?? this.name,
+      avatar: avatar ?? this.avatar,
       type: type,
       note: note ?? this.note,
       likesCount: likesCount ?? this.likesCount,
