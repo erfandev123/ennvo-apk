@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
+import '../utils/discovery_logic.dart';
 import '../utils/ennvo_formatters.dart';
 
 class GoogleSignInPendingOnboarding {
@@ -193,6 +194,14 @@ class AuthService {
     var generatedUsername = (username != null && username.trim().isNotEmpty)
         ? sanitizeUsername(username)
         : sanitizeUsername(authEmail);
+    if (username != null &&
+        username.trim().isNotEmpty &&
+        isReservedUsername(generatedUsername)) {
+      throw Exception('Username @$generatedUsername is reserved and cannot be used');
+    }
+    if (isReservedUsername(generatedUsername)) {
+      generatedUsername = '${generatedUsername}_${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
+    }
     final unique = await isUsernameUnique(generatedUsername);
     if (!unique) {
       generatedUsername = '${generatedUsername}_${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
@@ -306,6 +315,9 @@ class AuthService {
     final cleanUsername = username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
     if (cleanUsername.length < 3) {
       throw Exception('Username must be at least 3 characters');
+    }
+    if (isReservedUsername(cleanUsername)) {
+      throw Exception('Username @$cleanUsername is reserved and cannot be used');
     }
     final unique = await isUsernameUnique(cleanUsername);
     if (!unique) {

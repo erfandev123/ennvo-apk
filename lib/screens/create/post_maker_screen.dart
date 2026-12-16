@@ -6,9 +6,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/audio_playback_service.dart';
+import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
@@ -116,84 +118,52 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     );
   }
 
-  Future<void> _openMediaPickerChoice() async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(isDark),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.4),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text('Add 4K Photo or Video', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg)),
-                const SizedBox(height: 12),
-                ListTile(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  leading: const Icon(Icons.photo_library_rounded, color: Color(0xFF10B981)),
-                  title: Text('Pick Photos (Multi-select)', style: TextStyle(color: fg)),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _pickMultiplePhotos();
-                  },
-                ),
-                ListTile(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  leading: const Icon(Icons.crop_rotate_rounded, color: EnnvoColors.primaryBlue),
-                  title: Text('Pick & Crop Single Photo', style: TextStyle(color: fg)),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _pickSinglePhotoAndCrop();
-                  },
-                ),
-                ListTile(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  leading: const Icon(Icons.video_library_rounded, color: Color(0xFF8B5CF6)),
-                  title: Text('Pick Video from Device', style: TextStyle(color: fg)),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    _pickDeviceVideo();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  bool _isVideoFilename(String path) {
+    final l = path.toLowerCase();
+    return l.endsWith('.mp4') ||
+        l.endsWith('.mov') ||
+        l.endsWith('.webm') ||
+        l.endsWith('.mkv') ||
+        l.endsWith('.m4v') ||
+        l.endsWith('.avi');
   }
 
-  Future<void> _pickMultiplePhotos() async {
+  /// Opens device Gallery directly (no extra modal) supporting multi-photo 4K selection or video.
+  Future<void> _pickMediaFromGallery() async {
     try {
-      final files = await _picker.pickMultiImage(imageQuality: 95);
-      if (files.isEmpty) return;
-      final remainingSlots = (6 - _photos.length).clamp(0, 6);
+      final remainingSlots = (6 - _photos.length).clamp(1, 6);
+      final picked = await _picker.pickMultipleMedia(limit: remainingSlots, imageQuality: 100);
+      if (picked.isEmpty || !mounted) return;
+
+      final firstVideo = picked.where((f) => _isVideoFilename(f.path)).toList();
+      if (firstVideo.isNotEmpty) {
+        final vFile = firstVideo.first;
+        await _videoCtrl?.dispose();
+        final ctrl = VideoPlayerController.file(File(vFile.path));
+        _videoCtrl = ctrl;
+        setState(() {
+          _photos.clear();
+          _bigTextMode = false;
+          _selectedBgColor = '';
+          _videoPath = vFile.path;
+          _videoReady = false;
+          _error = null;
+        });
+        await ctrl.initialize();
+        await ctrl.setLooping(true);
+        await ctrl.play();
+        if (mounted) setState(() => _videoReady = true);
+        return;
+      }
+
       final added = <_LocalPostPhoto>[];
-      for (final file in files.take(remainingSlots)) {
+      for (final file in picked.take(remainingSlots)) {
         final bytes = await file.readAsBytes();
         if (bytes.isNotEmpty) {
           added.add(
             _LocalPostPhoto(
               bytes: bytes,
-              dataUri: 'data:image/jpeg;base64,${base64Encode(bytes)}',
+              dataUri: encodeImageDataUri(bytes, filename: file.name),
               name: file.name.isNotEmpty ? file.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
             ),
           );
@@ -212,47 +182,51 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not load photos from gallery.');
-    }
-  }
-
-  Future<void> _pickSinglePhotoAndCrop() async {
-    try {
-      final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
-      if (file == null || !mounted) return;
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || !mounted) return;
-      final cropped = await openEnnvoImageCropEditor(
-        context,
-        imageBytes: bytes,
-        aspectRatio: 4 / 5,
-        title: 'Crop & Edit Photo',
-      );
-      if (cropped != null && mounted) {
-        final comma = cropped.indexOf(',');
-        final croppedBytes = comma != -1 ? base64Decode(cropped.substring(comma + 1)) : bytes;
-        await _videoCtrl?.dispose();
-        _videoCtrl = null;
-        setState(() {
-          _videoPath = null;
-          _videoReady = false;
-          _bigTextMode = false;
-          _selectedBgColor = '';
-          final item = _LocalPostPhoto(
-            bytes: croppedBytes,
-            dataUri: cropped,
-            name: file.name.isNotEmpty ? file.name : 'photo_cropped.jpg',
-          );
-          if (_photos.length < 6) {
-            _photos.add(item);
-          } else {
-            _photos[_photos.length - 1] = item;
+      try {
+        final single = await _picker.pickMedia(imageQuality: 100);
+        if (single == null || !mounted) return;
+        if (_isVideoFilename(single.path)) {
+          await _videoCtrl?.dispose();
+          final ctrl = VideoPlayerController.file(File(single.path));
+          _videoCtrl = ctrl;
+          setState(() {
+            _photos.clear();
+            _bigTextMode = false;
+            _selectedBgColor = '';
+            _videoPath = single.path;
+            _videoReady = false;
+            _error = null;
+          });
+          await ctrl.initialize();
+          await ctrl.setLooping(true);
+          await ctrl.play();
+          if (mounted) setState(() => _videoReady = true);
+        } else {
+          final bytes = await single.readAsBytes();
+          if (bytes.isNotEmpty && mounted) {
+            await _videoCtrl?.dispose();
+            _videoCtrl = null;
+            setState(() {
+              _videoPath = null;
+              _videoReady = false;
+              _bigTextMode = false;
+              _selectedBgColor = '';
+              if (_photos.length < 6) {
+                _photos.add(
+                  _LocalPostPhoto(
+                    bytes: bytes,
+                    dataUri: encodeImageDataUri(bytes, filename: single.name),
+                    name: single.name.isNotEmpty ? single.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
+                  ),
+                );
+              }
+              _error = null;
+            });
           }
-          _error = null;
-        });
+        }
+      } catch (_) {
+        if (mounted) setState(() => _error = 'Could not load photos or video from gallery.');
       }
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Unable to pick photo from device.');
     }
   }
 
@@ -278,33 +252,6 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     } catch (_) {}
   }
 
-  Future<void> _pickDeviceVideo() async {
-    try {
-      final file = await _picker.pickVideo(
-        source: ImageSource.gallery,
-        maxDuration: const Duration(minutes: 3),
-      );
-      if (file == null || !mounted) return;
-      await _videoCtrl?.dispose();
-      final ctrl = VideoPlayerController.file(File(file.path));
-      _videoCtrl = ctrl;
-      setState(() {
-        _photos.clear();
-        _bigTextMode = false;
-        _selectedBgColor = '';
-        _videoPath = file.path;
-        _videoReady = false;
-        _error = null;
-      });
-      await ctrl.initialize();
-      await ctrl.setLooping(true);
-      await ctrl.play();
-      if (mounted) setState(() => _videoReady = true);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not pick video from gallery.');
-    }
-  }
-
   Future<void> _openSongSheet() async {
     final chosen = await showEnnvoSongPicker(
       context,
@@ -312,14 +259,19 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       initialSelectedTitle: _songTitle,
     );
     if (chosen != null && mounted) {
+      var url = chosen.previewUrl.trim();
+      if (url.isEmpty) {
+        url = await SavedSongsService.instance.resolvePlayableUrl(chosen);
+      }
+      if (!mounted) return;
       setState(() {
         _songTitle = chosen.title;
         _songArtist = chosen.artist;
-        _songUrl = chosen.previewUrl;
+        _songUrl = url;
       });
-      if (chosen.previewUrl.trim().isNotEmpty) {
+      if (url.isNotEmpty) {
         EnnvoAudioPlaybackService.instance.playUrl(
-          chosen.previewUrl,
+          url,
           loop: true,
           toggleIfSame: false,
         );
@@ -669,15 +621,22 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
   }
 
   Widget _buildPhotoBox(int idx, {double height = 166}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Stack(
-        children: [
-          SizedBox(
-            height: height,
-            width: double.infinity,
-            child: EnnvoMediaImage(source: _photos[idx].dataUri, fit: BoxFit.cover),
-          ),
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        height: height,
+        width: double.infinity,
+        color: isDark ? Colors.black54 : const Color(0xFFF1F5F9),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            EnnvoMediaImage(
+              source: _photos[idx].dataUri,
+              height: height,
+              width: double.infinity,
+              fit: BoxFit.contain,
+            ),
           Positioned(
             top: 8,
             left: 8,
@@ -710,6 +669,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -1256,10 +1216,10 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                                 title: _photos.isNotEmpty
                                     ? 'Add Photo/Video (${_photos.length}/6 photos)'
                                     : (_videoPath != null ? 'Video Attached' : 'Add Photo/Video'),
-                                subtitle: 'Original 4K photos collage, cropper, or HD video',
+                                subtitle: 'Open Gallery directly for 4K photos or HD video',
                                 fg: fg,
                                 muted: muted,
-                                onTap: _openMediaPickerChoice,
+                                onTap: _pickMediaFromGallery,
                               ),
                               _MakerActionTile(
                                 icon: Icons.music_note_rounded,

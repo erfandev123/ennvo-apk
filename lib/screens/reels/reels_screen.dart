@@ -1231,15 +1231,13 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         final viewW = constraints.maxWidth;
         final viewH = constraints.maxHeight;
         final sysBottom = MediaQuery.of(context).viewPadding.bottom;
-        // Scaffold(extendBody: true) already includes the Floating Glass Nav height inside mediaPad.bottom,
-        // so we use math.max(mediaPad.bottom, sysBottom + 62) to avoid double-adding 62px and keep overlays snugly above the Glass pill.
-        final glassNavClearance = math.max(mediaPad.bottom, sysBottom + 62.0);
-        final bottomClearance = widget.hasFloatingGlassNav
-            ? glassNavClearance + 8.0
-            : (widget.showExternalCommentBar ? sysBottom + 62.0 : 12.0);
-        final timelineBottom = widget.hasFloatingGlassNav
-            ? glassNavClearance
-            : (widget.showExternalCommentBar ? sysBottom + 56.0 : 0.0);
+        final glassInsets = computeReelGlassBottomInsets(
+          hasFloatingGlassNav: widget.hasFloatingGlassNav,
+          showExternalCommentBar: widget.showExternalCommentBar,
+          sysBottom: sysBottom,
+        );
+        final bottomClearance = glassInsets.bottomClearance;
+        final timelineBottom = glassInsets.timelineBottom;
         final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
         final captionTokens = splitCaptionTokens(widget.reel.text);
         final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
@@ -1292,7 +1290,6 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                 itemBuilder: (_, idx) => EnnvoMediaImage(
                                   source: widget.reel.media[idx],
                                   fit: BoxFit.contain,
-                                  memCacheWidth: 1080,
                                   errorWidget: (_) => const ColoredBox(color: Colors.black),
                                 ),
                               )
@@ -1314,13 +1311,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                 ),
                               ),
                             ] else ...[
-                              if (widget.reel.thumbnailUrl != null && widget.reel.thumbnailUrl!.isNotEmpty)
-                                EnnvoMediaImage(
-                                  source: widget.reel.thumbnailUrl!,
-                                  fit: BoxFit.contain,
-                                  memCacheWidth: 720,
-                                  errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                ),
+                              const ColoredBox(color: Colors.black),
                               const Center(
                                 child: SizedBox(
                                   width: 30,

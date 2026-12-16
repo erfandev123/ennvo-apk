@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ennvo_app/models/chat_models.dart';
 import 'package:ennvo_app/models/ennvo_user.dart';
@@ -567,5 +568,72 @@ void main() {
     expect(creator.isCreator, true);
     expect(creator.isVerified, true);
     expect(creator.isCeo, false);
+
+    final ordinaryEnnvo = EnnvoUser.fromMap({
+      'uid': 'u-ord',
+      'name': 'User',
+      'username': 'ennvo',
+    });
+    expect(ordinaryEnnvo.isCeo, false);
+    expect(ordinaryEnnvo.isVerified, false);
+
+    final explicitlyDemotedErfan = EnnvoUser.fromMap({
+      'uid': 'u-e2',
+      'name': 'Erfan',
+      'username': 'erfan',
+      'isCeo': false,
+    });
+    expect(explicitlyDemotedErfan.isCeo, false);
+  });
+
+  test('isReservedUsername and canClaimUsername protect official handles', () {
+    expect(isReservedUsername('ennvo'), true);
+    expect(isReservedUsername('erfan'), true);
+    expect(isReservedUsername('admin'), true);
+    expect(isReservedUsername('support'), true);
+    expect(isReservedUsername('ennvoofficial'), true);
+    expect(isReservedUsername('rafi_dev'), false);
+
+    expect(canClaimUsername('ennvo'), false);
+    expect(canClaimUsername('ennvo', isCeo: true), true);
+    expect(canClaimUsername('support', existingUsername: 'support'), true);
+    expect(canClaimUsername('maya_bd'), true);
+    expect(validateSignUpStep(step: 0, firstName: 'Fake', lastName: 'Account', username: 'ennvo'), isNotNull);
+  });
+
+  test('detectImageMimeType identifies PNG, WebP, GIF, and JPEG magic bytes accurately', () {
+    expect(detectImageMimeType(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D])), 'image/png');
+    expect(
+      detectImageMimeType(Uint8List.fromList([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])),
+      'image/webp',
+    );
+    expect(detectImageMimeType(Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39])), 'image/gif');
+    expect(detectImageMimeType(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])), 'image/jpeg');
+  });
+
+  test('computeReelGlassBottomInsets keeps Glass Nav reel overlay compactly positioned above nav pill', () {
+    final glassInsets = computeReelGlassBottomInsets(
+      hasFloatingGlassNav: true,
+      showExternalCommentBar: false,
+      sysBottom: 24.0,
+    );
+    expect(glassInsets.timelineBottom, 79.0);
+    expect(glassInsets.bottomClearance, 84.0);
+
+    final externalInsets = computeReelGlassBottomInsets(
+      hasFloatingGlassNav: false,
+      showExternalCommentBar: true,
+      sysBottom: 16.0,
+    );
+    expect(externalInsets.timelineBottom, 70.0);
+    expect(externalInsets.bottomClearance, 78.0);
+
+    final defaultInsets = computeReelGlassBottomInsets(
+      hasFloatingGlassNav: false,
+      showExternalCommentBar: false,
+      sysBottom: 24.0,
+    );
+    expect(defaultInsets.timelineBottom, 0.0);
+    expect(defaultInsets.bottomClearance, 10.0);
   });
 }

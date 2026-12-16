@@ -211,7 +211,7 @@ class _FeedScreenState extends State<FeedScreen> {
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6, bottom: 12),
                       child: SizedBox(
-                        height: 146,
+                        height: 152,
                         child: ListView.separated(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           scrollDirection: Axis.horizontal,
@@ -262,6 +262,7 @@ class _FeedScreenState extends State<FeedScreen> {
                               post: post,
                               currentUser: widget.currentUser,
                               isFollowingAuthor: _followingIds.contains(post.authorId),
+                              followingIds: _followingIds,
                               onOpenProfile: widget.onOpenProfile,
                               onOpenSettings: widget.onOpenSettings,
                               onRequireAccount: widget.onRequireAccount,
@@ -299,10 +300,10 @@ class _AddStoryCard extends StatelessWidget {
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(30),
+      borderRadius: BorderRadius.circular(32),
       child: Container(
-        width: 96,
-        height: 146,
+        width: 100,
+        height: 152,
         color: surface,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -356,10 +357,10 @@ class _StorySquircleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(30),
+      borderRadius: BorderRadius.circular(32),
       child: SizedBox(
-        width: 96,
-        height: 146,
+        width: 100,
+        height: 152,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -367,7 +368,7 @@ class _StorySquircleCard extends StatelessWidget {
               EnnvoMediaImage(
                 source: story.mediaUrl,
                 fit: BoxFit.cover,
-                memCacheWidth: 280,
+                memCacheWidth: 480,
                 errorWidget: (_) => const ColoredBox(color: EnnvoColors.royalBlue),
               )
             else

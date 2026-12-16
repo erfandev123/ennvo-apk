@@ -92,7 +92,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _pickAndCrop({required bool isBanner}) async {
     final file = await _picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 96,
+      imageQuality: 100,
     );
     if (file == null || !mounted) return;
     final bytes = await file.readAsBytes();
@@ -143,7 +143,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       return;
     }
 
-    final files = await _picker.pickMultiImage(imageQuality: 96);
+    final files = await _picker.pickMultiImage(imageQuality: 100);
     if (files.isEmpty || !mounted) return;
 
     setState(() => _uploadingHighlight = true);

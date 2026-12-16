@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../services/sticker_service.dart';
@@ -92,6 +94,7 @@ String? validateSignUpStep({
       if (lastName.trim().isEmpty) return 'Please enter your last name';
       final cleanUser = username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
       if (cleanUser.length < 3) return 'Username must be at least 3 characters (letters, numbers, _)';
+      if (isReservedUsername(cleanUser)) return '@$cleanUser is a reserved username';
       return null;
     case 1:
       final c = contact.trim();
@@ -330,4 +333,94 @@ Map<String, double> applyMoodSignalUpdate(
     next[aKey] = ((next[aKey] ?? 0.0) + (delta * 0.75)).clamp(-4.0, 5.0);
   }
   return next;
+}
+
+const Set<String> kReservedEnnvoUsernames = {
+  'erfan',
+  'ennvo',
+  'admin',
+  'support',
+  'official',
+  'ennvoofficial',
+};
+
+bool isReservedUsername(String username) {
+  final clean = username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+  return kReservedEnnvoUsernames.contains(clean);
+}
+
+bool canClaimUsername(
+  String desiredUsername, {
+  String? existingUsername,
+  bool isCeo = false,
+}) {
+  final clean = desiredUsername.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+  if (clean.length < 3) return false;
+  if (isCeo) return true;
+  if (existingUsername != null &&
+      existingUsername.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '') == clean) {
+    return true;
+  }
+  return !isReservedUsername(clean);
+}
+
+String detectImageMimeType(Uint8List bytes, {String? filename}) {
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return 'image/png';
+  }
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  if (bytes.length >= 4 &&
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x38) {
+    return 'image/gif';
+  }
+  if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+    return 'image/jpeg';
+  }
+  final lower = (filename ?? '').trim().toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
+String encodeImageDataUri(Uint8List bytes, {String? filename}) {
+  final mime = detectImageMimeType(bytes, filename: filename);
+  return 'data:$mime;base64,${base64Encode(bytes)}';
+}
+
+({double timelineBottom, double bottomClearance}) computeReelGlassBottomInsets({
+  required bool hasFloatingGlassNav,
+  required bool showExternalCommentBar,
+  required double sysBottom,
+}) {
+  if (hasFloatingGlassNav) {
+    return (
+      timelineBottom: sysBottom + 55.0,
+      bottomClearance: sysBottom + 60.0,
+    );
+  }
+  if (showExternalCommentBar) {
+    return (
+      timelineBottom: sysBottom + 54.0,
+      bottomClearance: sysBottom + 62.0,
+    );
+  }
+  return (timelineBottom: 0.0, bottomClearance: 10.0);
 }

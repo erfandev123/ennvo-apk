@@ -83,8 +83,7 @@ class EnnvoUser {
         map['isCEO'] == true ||
         role == 'ceo' ||
         badge == 'ceo' ||
-        username == 'erfan' ||
-        username == 'ennvo';
+        (username == 'erfan' && map['isCeo'] != false);
     final isCreator = map['isCreator'] == true ||
         role == 'creator' ||
         badge == 'creator';

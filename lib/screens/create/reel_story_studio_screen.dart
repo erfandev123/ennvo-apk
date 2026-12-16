@@ -14,6 +14,7 @@ import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
@@ -312,9 +313,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     if (mounted) setState(() => _cameraReady = false);
     await prev?.dispose();
 
-    final ctrl = CameraController(
+    CameraController ctrl = CameraController(
       _cameras[idx],
-      _highResolution ? ResolutionPreset.high : ResolutionPreset.medium,
+      _highResolution ? ResolutionPreset.veryHigh : ResolutionPreset.high,
       enableAudio: true,
     );
     try {
@@ -333,6 +334,31 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       });
     } catch (_) {
       await ctrl.dispose();
+      if (_highResolution) {
+        final fallback = CameraController(
+          _cameras[idx],
+          ResolutionPreset.high,
+          enableAudio: true,
+        );
+        try {
+          await fallback.initialize();
+          await fallback.setFlashMode(_flashMode);
+          if (!mounted) {
+            await fallback.dispose();
+            return;
+          }
+          _cameraRetryTimer?.cancel();
+          setState(() {
+            _cameraCtrl = fallback;
+            _cameraReady = true;
+            _showRetryCamera = false;
+            _cameraError = null;
+          });
+          return;
+        } catch (_) {
+          await fallback.dispose();
+        }
+      }
       if (mounted) {
         setState(() {
           _cameraReady = false;
@@ -440,7 +466,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         final shot = await ctrl.takePicture();
         final bytes = await shot.readAsBytes();
         if (bytes.isNotEmpty && mounted) {
-          final uri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+          final uri = encodeImageDataUri(bytes, filename: shot.name);
           setState(() {
             _videoPath = null;
             if (_photoDataUris.length < 5) _photoDataUris.add(uri);
@@ -503,7 +529,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   /// Direct system gallery picker allowing EITHER photos or video with zero extra modal step.
   Future<void> _pickFromGallery() async {
     try {
-      final picked = await _picker.pickMultipleMedia(limit: 5, imageQuality: 95);
+      final picked = await _picker.pickMultipleMedia(limit: 5, imageQuality: 100);
       if (picked.isEmpty || !mounted) return;
 
       final firstVideo = picked.where((f) => _isVideoFilename(f.path)).toList();
@@ -523,7 +549,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       for (final f in picked.take(5 - _photoDataUris.length)) {
         final bytes = await f.readAsBytes();
         if (bytes.isNotEmpty) {
-          added.add('data:image/jpeg;base64,${base64Encode(bytes)}');
+          added.add(encodeImageDataUri(bytes, filename: f.name));
         }
       }
       if (added.isNotEmpty && mounted) {
@@ -540,7 +566,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       }
     } catch (_) {
       try {
-        final single = await _picker.pickMedia(imageQuality: 95);
+        final single = await _picker.pickMedia(imageQuality: 100);
         if (single == null || !mounted) return;
         if (_isVideoFilename(single.path)) {
           setState(() {
@@ -553,7 +579,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         } else {
           final bytes = await single.readAsBytes();
           if (bytes.isNotEmpty && mounted) {
-            final uri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+            final uri = encodeImageDataUri(bytes, filename: single.name);
             await _videoPreviewCtrl?.dispose();
             _videoPreviewCtrl = null;
             setState(() {
@@ -597,7 +623,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     try {
       final file = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 95,
+        imageQuality: 100,
       );
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
@@ -621,14 +647,19 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       initialSelectedTitle: _songTitle.isNotEmpty ? _songTitle : null,
     );
     if (chosen != null && mounted) {
+      var url = chosen.previewUrl.trim();
+      if (url.isEmpty) {
+        url = await SavedSongsService.instance.resolvePlayableUrl(chosen);
+      }
+      if (!mounted) return;
       setState(() {
         _songTitle = chosen.title;
         _songArtist = chosen.artist;
-        _songUrl = chosen.previewUrl;
+        _songUrl = url;
       });
-      if (_songUrl.isNotEmpty) {
+      if (url.isNotEmpty) {
         unawaited(
-          EnnvoAudioPlaybackService.instance.playUrl(_songUrl, loop: true, toggleIfSame: false),
+          EnnvoAudioPlaybackService.instance.playUrl(url, loop: true, toggleIfSame: false),
         );
       }
     }
@@ -2058,22 +2089,23 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Container(
-                            width: 52,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: active ? EnnvoColors.skyAccent : Colors.white24,
-                                width: active ? 2.2 : 1,
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: Colors.black,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: active ? EnnvoColors.skyAccent : Colors.white24,
+                                  width: active ? 2.2 : 1,
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: EnnvoMediaImage(
+                                source: _photoDataUris[idx],
+                                fit: BoxFit.contain,
                               ),
                             ),
-                            clipBehavior: Clip.antiAlias,
-                            child: EnnvoMediaImage(
-                              source: _photoDataUris[idx],
-                              fit: BoxFit.cover,
-                            ),
-                          ),
                           Positioned(
                             top: -4,
                             right: -4,

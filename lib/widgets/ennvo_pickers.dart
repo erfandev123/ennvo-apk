@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
-import 'package:video_player/video_player.dart';
 import '../models/ennvo_user.dart';
+import '../services/audio_playback_service.dart';
 import '../services/drafts_and_songs_service.dart';
 import '../services/search_service.dart';
 import '../theme/ennvo_theme.dart';
@@ -127,7 +127,6 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   List<EnnvoSongItem> _saved = const [];
   bool _loading = true;
 
-  VideoPlayerController? _audioCtrl;
   String? _playingKey;
   bool _loadingAudio = false;
 
@@ -165,35 +164,44 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   }
 
   Future<void> _togglePreview(EnnvoSongItem song) async {
-    if (song.previewUrl.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Selected "${song.title}"'),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1000),
-        ),
-      );
-      return;
-    }
-
     if (_playingKey == song.normalizedKey) {
       await _stopPreview();
       return;
     }
 
     await _stopPreview();
+    if (!mounted) return;
     setState(() {
       _playingKey = song.normalizedKey;
       _loadingAudio = true;
     });
 
-    final ctrl = VideoPlayerController.networkUrl(Uri.parse(song.previewUrl));
-    _audioCtrl = ctrl;
     try {
-      await ctrl.initialize();
-      await ctrl.setLooping(true);
-      await ctrl.play();
-      if (mounted) setState(() => _loadingAudio = false);
+      final url = await SavedSongsService.instance.resolvePlayableUrl(song);
+      if (!mounted) return;
+      if (url.isEmpty) {
+        setState(() {
+          _playingKey = null;
+          _loadingAudio = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Selected "${song.title}"'),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(milliseconds: 1000),
+          ),
+        );
+        return;
+      }
+      await EnnvoAudioPlaybackService.instance.setMuted(false);
+      await EnnvoAudioPlaybackService.instance.playUrl(
+        url,
+        loop: true,
+        toggleIfSame: false,
+      );
+      if (mounted) {
+        setState(() => _loadingAudio = false);
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -205,8 +213,6 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   }
 
   Future<void> _stopPreview() async {
-    final prev = _audioCtrl;
-    _audioCtrl = null;
     if (mounted) {
       setState(() {
         _playingKey = null;
@@ -214,7 +220,7 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
       });
     }
     try {
-      await prev?.dispose();
+      await EnnvoAudioPlaybackService.instance.stop();
     } catch (_) {}
   }
 
@@ -231,7 +237,7 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   void dispose() {
     _debounce?.cancel();
     _searchCtrl.dispose();
-    _audioCtrl?.dispose();
+    EnnvoAudioPlaybackService.instance.stop();
     super.dispose();
   }
 
@@ -592,8 +598,9 @@ class _EnnvoSongActionSheet extends StatefulWidget {
 
 class _EnnvoSongActionSheetState extends State<_EnnvoSongActionSheet> {
   bool _isSaved = false;
-  VideoPlayerController? _previewCtrl;
   bool _playing = false;
+  bool _loadingAudio = false;
+  String? _resolvedUrl;
 
   @override
   void initState() {
@@ -610,27 +617,40 @@ class _EnnvoSongActionSheetState extends State<_EnnvoSongActionSheet> {
   }
 
   Future<void> _togglePreview() async {
-    if (widget.song.previewUrl.isEmpty) return;
     if (_playing) {
-      await _previewCtrl?.pause();
+      await EnnvoAudioPlaybackService.instance.stop();
       if (mounted) setState(() => _playing = false);
       return;
     }
-    if (_previewCtrl == null) {
-      final ctrl = VideoPlayerController.networkUrl(Uri.parse(widget.song.previewUrl));
-      _previewCtrl = ctrl;
-      try {
-        await ctrl.initialize();
-        await ctrl.setLooping(true);
-      } catch (_) {}
+    setState(() => _loadingAudio = true);
+    final url = (_resolvedUrl != null && _resolvedUrl!.isNotEmpty)
+        ? _resolvedUrl!
+        : await SavedSongsService.instance.resolvePlayableUrl(widget.song);
+    if (!mounted) return;
+    if (url.isEmpty) {
+      setState(() => _loadingAudio = false);
+      return;
     }
-    await _previewCtrl?.play();
-    if (mounted) setState(() => _playing = true);
+    _resolvedUrl = url;
+    await EnnvoAudioPlaybackService.instance.setMuted(false);
+    await EnnvoAudioPlaybackService.instance.playUrl(
+      url,
+      loop: true,
+      toggleIfSame: false,
+    );
+    if (mounted) {
+      setState(() {
+        _playing = true;
+        _loadingAudio = false;
+      });
+    }
   }
 
   @override
   void dispose() {
-    _previewCtrl?.dispose();
+    if (_playing) {
+      EnnvoAudioPlaybackService.instance.stop();
+    }
     super.dispose();
   }
 
@@ -695,15 +715,20 @@ class _EnnvoSongActionSheetState extends State<_EnnvoSongActionSheet> {
                       ],
                     ),
                   ),
-                  if (widget.song.previewUrl.isNotEmpty)
-                    IconButton(
-                      onPressed: _togglePreview,
-                      icon: Icon(
-                        _playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
-                        color: EnnvoColors.primaryBlue,
-                        size: 36,
-                      ),
-                    ),
+                  IconButton(
+                    onPressed: _loadingAudio ? null : _togglePreview,
+                    icon: _loadingAudio
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2.2),
+                          )
+                        : Icon(
+                            _playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
+                            color: EnnvoColors.primaryBlue,
+                            size: 36,
+                          ),
+                  ),
                 ],
               ),
               const SizedBox(height: 20),

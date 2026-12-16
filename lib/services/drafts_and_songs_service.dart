@@ -363,4 +363,29 @@ class SavedSongsService {
             s.artist.toLowerCase().contains(lower))
         .toList();
   }
+
+  final Map<String, String> _resolvedPreviewCache = <String, String>{};
+
+  Future<String> resolvePlayableUrl(EnnvoSongItem song) async {
+    final direct = song.previewUrl.trim();
+    if (direct.isNotEmpty) return direct;
+    final key = song.normalizedKey;
+    final cached = _resolvedPreviewCache[key];
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    try {
+      for (final query in ['${song.title} ${song.artist}', song.title]) {
+        final q = query.trim();
+        if (q.isEmpty) continue;
+        final matches = await searchOnlineSongs(q);
+        for (final item in matches) {
+          if (item.previewUrl.trim().isNotEmpty) {
+            _resolvedPreviewCache[key] = item.previewUrl.trim();
+            return item.previewUrl.trim();
+          }
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
 }

@@ -216,7 +216,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _captureCameraPhoto() async {
     if (_uploadingMedia) return;
     try {
-      final picked = await _picker.pickImage(source: ImageSource.camera, imageQuality: 95);
+      final picked = await _picker.pickImage(source: ImageSource.camera, imageQuality: 100);
       if (picked == null || !mounted) return;
       setState(() => _uploadingMedia = true);
       final bytes = await picked.readAsBytes();
@@ -245,7 +245,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => _showAttachMenu = false);
     if (_uploadingMedia) return;
     try {
-      final files = await _picker.pickMultiImage(imageQuality: 95);
+      final files = await _picker.pickMultiImage(imageQuality: 100);
       if (files.isEmpty || !mounted) return;
       setState(() => _uploadingMedia = true);
       final urls = <String>[];
@@ -958,63 +958,6 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
 
-                // Compact Floating Attachment Menu ABOVE Input Bar
-                if (_showAttachMenu)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF131A2C).withValues(alpha: 0.96)
-                              : Colors.white.withValues(alpha: 0.97),
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.16),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _AttachTile(
-                              icon: Icons.photo_library_rounded,
-                              color: EnnvoColors.primaryBlue,
-                              label: 'Photo',
-                              fg: fg,
-                              onTap: _pickPhotosFromGallery,
-                            ),
-                            const SizedBox(width: 14),
-                            _AttachTile(
-                              icon: Icons.video_library_rounded,
-                              color: const Color(0xFF8B5CF6),
-                              label: 'Video',
-                              fg: fg,
-                              onTap: _pickVideoFromGallery,
-                            ),
-                            const SizedBox(width: 14),
-                            _AttachTile(
-                              icon: Icons.insert_drive_file_rounded,
-                              color: const Color(0xFF10B981),
-                              label: 'File',
-                              fg: fg,
-                              onTap: _pickDocumentOrFile,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // Live Stickers Drawer above input
-                if (_showStickerDrawer)
-                  _buildStickerDrawer(isDark: isDark, fg: fg, muted: muted),
-
                 // Uploading Progress Strip
                 if (_uploadingMedia)
                   const Padding(
@@ -1025,194 +968,262 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
 
-                // FRAMELESS ON-SCREEN INPUT COMPOSER (no heavy box background wrapper!)
+                // FRAMELESS ON-SCREEN INPUT COMPOSER (input bar stays on top; attachment/sticker drawers open cleanly BELOW it)
                 SafeArea(
                   top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-                    child: _isRecordingVoice
-                        ? Row(
-                            children: [
-                              GestureDetector(
-                                onTap: _cancelVoice,
-                                child: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: EnnvoColors.danger.withValues(alpha: 0.18),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Container(
-                                  height: 44,
-                                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                                  decoration: BoxDecoration(
-                                    color: EnnvoColors.danger.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(Icons.mic_rounded, color: EnnvoColors.danger, size: 20),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Recording 0:${_recordSec.toString().padLeft(2, '0')}',
-                                        style: TextStyle(color: fg, fontWeight: FontWeight.w600),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              GestureDetector(
-                                onTap: _stopAndSendVoice,
-                                child: Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: const BoxDecoration(
-                                    color: EnnvoColors.primaryBlue,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: const EnnvoSendIcon(size: 19, color: Colors.white),
-                                ),
-                              ),
-                            ],
-                          )
-                        : Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              // Rounded Camera Icon on Left
-                              GestureDetector(
-                                onTap: _captureCameraPhoto,
-                                child: Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: EnnvoColors.primaryBlue,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 20),
-                                ),
-                              ),
-                              const SizedBox(width: 7),
-                              // File Menu Icon
-                              GestureDetector(
-                                onTap: () => setState(() {
-                                  _showAttachMenu = !_showAttachMenu;
-                                  _showStickerDrawer = false;
-                                }),
-                                child: Container(
-                                  width: 40,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: _showAttachMenu
-                                        ? EnnvoColors.primaryBlue.withValues(alpha: 0.22)
-                                        : (isDark
-                                            ? Colors.white.withValues(alpha: 0.12)
-                                            : Colors.black.withValues(alpha: 0.06)),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Icon(
-                                    _showAttachMenu ? Icons.close_rounded : Icons.add_rounded,
-                                    color: _showAttachMenu ? EnnvoColors.primaryBlue : fg,
-                                    size: 22,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 7),
-
-                              // Clean Transparent-Glass Pill Input + Sticker button
-                              Expanded(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: isDark
-                                        ? Colors.white.withValues(alpha: 0.10)
-                                        : Colors.white.withValues(alpha: 0.86),
-                                    borderRadius: BorderRadius.circular(24),
-                                    border: Border.all(
-                                      color: isDark
-                                          ? Colors.white.withValues(alpha: 0.14)
-                                          : Colors.black.withValues(alpha: 0.08),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _msgCtrl,
-                                          focusNode: _focusNode,
-                                          style: TextStyle(fontSize: 14.5, color: fg),
-                                          maxLines: 4,
-                                          minLines: 1,
-                                          textInputAction: TextInputAction.send,
-                                          onSubmitted: (_) => _sendMessage(),
-                                          onTap: () {
-                                            if (_showAttachMenu || _showStickerDrawer) {
-                                              setState(() {
-                                                _showAttachMenu = false;
-                                                _showStickerDrawer = false;
-                                              });
-                                            }
-                                          },
-                                          decoration: InputDecoration(
-                                            hintText: 'Message...',
-                                            hintStyle: TextStyle(color: muted, fontSize: 14),
-                                            border: InputBorder.none,
-                                            isDense: true,
-                                            contentPadding: const EdgeInsets.fromLTRB(15, 10, 4, 10),
-                                          ),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () {
-                                          FocusScope.of(context).unfocus();
-                                          setState(() {
-                                            _showStickerDrawer = !_showStickerDrawer;
-                                            _showAttachMenu = false;
-                                          });
-                                        },
-                                        icon: Icon(
-                                          Icons.sticky_note_2_outlined,
-                                          size: 21,
-                                          color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 7),
-
-                              // Right Button: Voice when empty -> morphs into Send when typed!
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: _msgCtrl,
-                                builder: (_, val, __) {
-                                  final hasText = val.text.trim().isNotEmpty;
-                                  return GestureDetector(
-                                    onTap: hasText ? _sendMessage : _startOrSendVoice,
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 160),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                        child: _isRecordingVoice
+                            ? Row(
+                                children: [
+                                  GestureDetector(
+                                    onTap: _cancelVoice,
+                                    child: Container(
                                       width: 42,
                                       height: 42,
+                                      decoration: BoxDecoration(
+                                        color: EnnvoColors.danger.withValues(alpha: 0.18),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Container(
+                                      height: 44,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      decoration: BoxDecoration(
+                                        color: EnnvoColors.danger.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.mic_rounded, color: EnnvoColors.danger, size: 20),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            'Recording 0:${_recordSec.toString().padLeft(2, '0')}',
+                                            style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  GestureDetector(
+                                    onTap: _stopAndSendVoice,
+                                    child: Container(
+                                      width: 44,
+                                      height: 44,
                                       decoration: const BoxDecoration(
                                         color: EnnvoColors.primaryBlue,
                                         shape: BoxShape.circle,
                                       ),
                                       alignment: Alignment.center,
-                                      child: hasText
-                                          ? const EnnvoSendIcon(size: 18, color: Colors.white)
-                                          : const Icon(Icons.mic_rounded, color: Colors.white, size: 21),
+                                      child: const EnnvoSendIcon(size: 19, color: Colors.white),
                                     ),
-                                  );
-                                },
+                                  ),
+                                ],
+                              )
+                            : Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  // Rounded Camera Icon on Left
+                                  GestureDetector(
+                                    onTap: _captureCameraPhoto,
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: EnnvoColors.primaryBlue,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 20),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  // File Menu Icon
+                                  GestureDetector(
+                                    onTap: () {
+                                      FocusScope.of(context).unfocus();
+                                      setState(() {
+                                        _showAttachMenu = !_showAttachMenu;
+                                        _showStickerDrawer = false;
+                                      });
+                                    },
+                                    child: Container(
+                                      width: 40,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: _showAttachMenu
+                                            ? EnnvoColors.primaryBlue.withValues(alpha: 0.22)
+                                            : (isDark
+                                                ? Colors.white.withValues(alpha: 0.12)
+                                                : Colors.black.withValues(alpha: 0.06)),
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: Icon(
+                                        _showAttachMenu ? Icons.close_rounded : Icons.attach_file_rounded,
+                                        color: _showAttachMenu ? EnnvoColors.primaryBlue : fg,
+                                        size: 21,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+
+                                  // Clean Transparent-Glass Pill Input + Sticker button
+                                  Expanded(
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? Colors.white.withValues(alpha: 0.10)
+                                            : Colors.white.withValues(alpha: 0.86),
+                                        borderRadius: BorderRadius.circular(24),
+                                        border: Border.all(
+                                          color: isDark
+                                              ? Colors.white.withValues(alpha: 0.14)
+                                              : Colors.black.withValues(alpha: 0.08),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _msgCtrl,
+                                              focusNode: _focusNode,
+                                              style: TextStyle(fontSize: 14.5, color: fg),
+                                              maxLines: 4,
+                                              minLines: 1,
+                                              textInputAction: TextInputAction.send,
+                                              onSubmitted: (_) => _sendMessage(),
+                                              onTap: () {
+                                                if (_showAttachMenu || _showStickerDrawer) {
+                                                  setState(() {
+                                                    _showAttachMenu = false;
+                                                    _showStickerDrawer = false;
+                                                  });
+                                                }
+                                              },
+                                              decoration: InputDecoration(
+                                                hintText: 'Message...',
+                                                hintStyle: TextStyle(color: muted, fontSize: 14),
+                                                border: InputBorder.none,
+                                                isDense: true,
+                                                contentPadding: const EdgeInsets.fromLTRB(15, 10, 4, 10),
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () {
+                                              FocusScope.of(context).unfocus();
+                                              setState(() {
+                                                _showStickerDrawer = !_showStickerDrawer;
+                                                _showAttachMenu = false;
+                                              });
+                                            },
+                                            icon: Icon(
+                                              Icons.sticky_note_2_outlined,
+                                              size: 21,
+                                              color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+
+                                  // Right Button: Voice when empty -> morphs into Send when typed!
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _msgCtrl,
+                                    builder: (_, val, __) {
+                                      final hasText = val.text.trim().isNotEmpty;
+                                      return GestureDetector(
+                                        onTap: hasText ? _sendMessage : _startOrSendVoice,
+                                        child: AnimatedContainer(
+                                          duration: const Duration(milliseconds: 160),
+                                          width: 42,
+                                          height: 42,
+                                          decoration: const BoxDecoration(
+                                            color: EnnvoColors.primaryBlue,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: hasText
+                                              ? const EnnvoSendIcon(size: 18, color: Colors.white)
+                                              : const Icon(Icons.mic_rounded, color: Colors.white, size: 21),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
                               ),
-                            ],
+                      ),
+
+                      // Attachment Menu BELOW Input Bar (Photo, Video, File, Document)
+                      if (_showAttachMenu)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF131A2C).withValues(alpha: 0.96)
+                                  : Colors.white.withValues(alpha: 0.97),
+                              borderRadius: BorderRadius.circular(24),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.16),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                _AttachTile(
+                                  icon: Icons.photo_library_rounded,
+                                  color: EnnvoColors.primaryBlue,
+                                  label: 'Photo',
+                                  fg: fg,
+                                  onTap: _pickPhotosFromGallery,
+                                ),
+                                _AttachTile(
+                                  icon: Icons.video_library_rounded,
+                                  color: const Color(0xFF8B5CF6),
+                                  label: 'Video',
+                                  fg: fg,
+                                  onTap: _pickVideoFromGallery,
+                                ),
+                                _AttachTile(
+                                  icon: Icons.folder_open_rounded,
+                                  color: const Color(0xFF10B981),
+                                  label: 'File',
+                                  fg: fg,
+                                  onTap: _pickDocumentOrFile,
+                                ),
+                                _AttachTile(
+                                  icon: Icons.description_rounded,
+                                  color: const Color(0xFFF59E0B),
+                                  label: 'Document',
+                                  fg: fg,
+                                  onTap: _pickDocumentOrFile,
+                                ),
+                              ],
+                            ),
                           ),
+                        ),
+
+                      // Live Stickers Drawer BELOW Input Bar
+                      if (_showStickerDrawer)
+                        _buildStickerDrawer(isDark: isDark, fg: fg, muted: muted),
+                    ],
                   ),
                 ),
               ],
@@ -1466,7 +1477,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
             children: [
               Center(
                 child: InteractiveViewer(
-                  child: EnnvoMediaImage(source: url, fit: BoxFit.contain, memCacheWidth: 2048),
+                  child: EnnvoMediaImage(source: url, fit: BoxFit.contain),
                 ),
               ),
               Positioned(
@@ -1682,8 +1693,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: 230, maxHeight: 280),
                 child: EnnvoMediaImage(
                   source: m.mediaUrl!,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 900,
+                  fit: BoxFit.contain,
                 ),
               ),
             ),

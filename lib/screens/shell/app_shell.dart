@@ -345,6 +345,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
         child: Scaffold(
+          resizeToAvoidBottomInset: !isReels,
           extendBody: isGlass && !hideBottomNav,
           backgroundColor: isReels
               ? Colors.black
@@ -652,7 +653,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.only(bottom: 4),
         child: Center(
           heightFactor: 1,
           child: GestureDetector(
@@ -666,7 +667,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                 filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                 child: Container(
                   width: _pillWidth,
-                  height: 54,
+                  height: 50,
                   padding: const EdgeInsets.all(_pillPad),
                   decoration: BoxDecoration(
                     color: pillBg,

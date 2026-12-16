@@ -103,7 +103,7 @@ class _EnnvoImageCropEditorPageState extends State<_EnnvoImageCropEditorPage> {
         if (mounted) Navigator.of(context).pop();
         return;
       }
-      final ratio = widget.isCircle ? 1.55 : 1.5;
+      final ratio = widget.isCircle ? 2.6 : 3.0;
       final ui.Image img = await boundary.toImage(pixelRatio: ratio);
       final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) {

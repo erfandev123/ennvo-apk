@@ -391,7 +391,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: EnnvoMediaImage(
                       source: _profile.avatar,
                       fit: BoxFit.cover,
-                      memCacheWidth: 1200,
                     ),
                   ),
                 ),
@@ -577,6 +576,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final publicFeedPosts = _posts.where((p) => p.type != 'reel' && p.privacy != 'private').toList();
     final publicReelPosts = _posts.where((p) => p.type == 'reel' && p.privacy != 'private').toList();
     final privatePosts = _posts.where((p) => p.privacy == 'private').toList();
+    final showPrivateTab = _isOwn && privatePosts.isNotEmpty;
+    final activeTab = (_tab == 4 && !showPrivateTab) ? 0 : _tab;
     final topPad = MediaQuery.of(context).padding.top;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -612,7 +613,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             EnnvoMediaImage(
                               source: _profile.banner,
                               fit: BoxFit.cover,
-                              memCacheWidth: 1600,
                             ),
                           // Ambient top-to-bottom adaptive glow fade into canvas
                           DecoratedBox(
@@ -620,22 +620,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                stops: const [0.0, 0.38, 0.74, 1.0],
+                                stops: const [0.0, 0.34, 0.68, 0.90, 1.0],
                                 colors: [
-                                  Colors.black.withValues(alpha: isDark ? 0.28 : 0.14),
+                                  Colors.black.withValues(alpha: isDark ? 0.28 : 0.12),
                                   Colors.transparent,
-                                  bg.withValues(alpha: isDark ? 0.78 : 0.82),
+                                  bg.withValues(alpha: isDark ? 0.56 : 0.64),
+                                  bg.withValues(alpha: isDark ? 0.94 : 0.96),
                                   bg,
                                 ],
                               ),
                             ),
                           ),
-                          // Soft subtle bottom glow rim matching mode
+                          // Soft luminous bottom glow rim matching light/dark theme
                           Positioned(
                             left: 0,
                             right: 0,
                             bottom: 0,
-                            height: 26,
+                            height: 44,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
@@ -643,6 +644,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   end: Alignment.bottomCenter,
                                   colors: [
                                     bg.withValues(alpha: 0.0),
+                                    bg.withValues(alpha: 0.85),
                                     bg,
                                   ],
                                 ),
@@ -947,7 +949,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _ProfileTabButton(
                               icon: Icons.dynamic_feed_rounded,
                               label: 'Feed',
-                              active: _tab == 0,
+                              active: activeTab == 0,
                               fg: fg,
                               muted: muted,
                               onTap: () => setState(() => _tab = 0),
@@ -955,7 +957,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _ProfileTabButton(
                               icon: Icons.play_circle_outline_rounded,
                               label: 'Reels',
-                              active: _tab == 1,
+                              active: activeTab == 1,
                               fg: fg,
                               muted: muted,
                               onTap: () => setState(() => _tab = 1),
@@ -963,7 +965,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _ProfileTabButton(
                               icon: Icons.repeat_rounded,
                               label: 'Reposts',
-                              active: _tab == 2,
+                              active: activeTab == 2,
                               fg: fg,
                               muted: muted,
                               onTap: () => setState(() => _tab = 2),
@@ -972,16 +974,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               _ProfileTabButton(
                                 icon: Icons.bookmark_border_rounded,
                                 label: 'Saved',
-                                active: _tab == 3,
+                                active: activeTab == 3,
                                 fg: fg,
                                 muted: muted,
                                 onTap: () => setState(() => _tab = 3),
                               ),
-                            if (_isOwn)
+                            if (showPrivateTab)
                               _ProfileTabButton(
                                 icon: Icons.lock_outline_rounded,
-                                label: privatePosts.isNotEmpty ? 'Private (${privatePosts.length})' : 'Private',
-                                active: _tab == 4,
+                                label: 'Private (${privatePosts.length})',
+                                active: activeTab == 4,
                                 fg: fg,
                                 muted: muted,
                                 onTap: () => setState(() => _tab = 4),
@@ -1003,6 +1005,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 )
               else ..._buildActiveTabSlivers(
+                activeTab: activeTab,
                 isDark: isDark,
                 fg: fg,
                 muted: muted,
@@ -1019,6 +1022,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   List<Widget> _buildActiveTabSlivers({
+    required int activeTab,
     required bool isDark,
     required Color fg,
     required Color muted,
@@ -1028,7 +1032,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required List<ReelPost> privatePosts,
   }) {
     // Tab 0: Feed posts rendered natively like Home Feed
-    if (_tab == 0) {
+    if (activeTab == 0) {
       if (publicFeedPosts.isEmpty) {
         return [_EmptySliver(icon: Icons.dynamic_feed_rounded, message: 'No feed posts yet', muted: muted)];
       }
@@ -1086,7 +1090,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     // Tab 1: Reels fast 3-column grid
-    if (_tab == 1) {
+    if (activeTab == 1) {
       if (publicReelPosts.isEmpty) {
         return [_EmptySliver(icon: Icons.play_circle_outline_rounded, message: 'No reels yet', muted: muted)];
       }
@@ -1117,7 +1121,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     // Tab 2: Reposts
-    if (_tab == 2) {
+    if (activeTab == 2) {
       if (_reposts.isEmpty) {
         return [_EmptySliver(icon: Icons.repeat_rounded, message: 'No reposts yet', muted: muted)];
       }
@@ -1220,7 +1224,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     // Tab 3: Saved (Reels, Posts, Songs, Stickers, Drafts)
-    if (_tab == 3) {
+    if (activeTab == 3) {
       final savedReels = _savedPosts.where((p) => p.type == 'reel').toList();
       final savedFeed = _savedPosts.where((p) => p.type != 'reel').toList();
 

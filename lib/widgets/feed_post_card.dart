@@ -9,6 +9,7 @@ import '../screens/create/reel_story_studio_screen.dart';
 import '../screens/reels/comments_sheet.dart';
 import '../screens/reels/share_sheet.dart';
 import '../services/audio_playback_service.dart';
+import '../services/drafts_and_songs_service.dart';
 import '../services/feed_service.dart';
 import '../services/reels_service.dart';
 import '../theme/ennvo_theme.dart';
@@ -22,6 +23,7 @@ class FeedPostCard extends StatefulWidget {
   final ReelPost post;
   final EnnvoUser currentUser;
   final bool isFollowingAuthor;
+  final Set<String> followingIds;
   final ValueChanged<EnnvoUser> onOpenProfile;
   final VoidCallback? onOpenSettings;
   final ValueChanged<String>? onRequireAccount;
@@ -33,6 +35,7 @@ class FeedPostCard extends StatefulWidget {
     required this.post,
     required this.currentUser,
     required this.isFollowingAuthor,
+    this.followingIds = const {},
     required this.onOpenProfile,
     this.onOpenSettings,
     this.onRequireAccount,
@@ -86,7 +89,10 @@ class _FeedPostCardState extends State<FeedPostCard> {
         authorId: widget.post.authorId,
         userId: widget.currentUser.uid,
       ),
-      FeedService.instance.fetchPreviewComment(postId: widget.post.id),
+      FeedService.instance.fetchPreviewComment(
+        postId: widget.post.id,
+        followingIds: widget.followingIds,
+      ),
     ]);
     if (!mounted) return;
     final st = results[0] as ({bool liked, bool saved, bool reposted, bool following});
@@ -533,18 +539,21 @@ class _FeedPostCardState extends State<FeedPostCard> {
   }
 
   Widget _buildMultiPhotoBox(List<String> photos, int index, {double height = 166}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
       onTap: () => _openFullScreenGallery(photos, index),
       onDoubleTap: _triggerDoubleTapLike,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: SizedBox(
+        borderRadius: BorderRadius.circular(24),
+        child: Container(
           height: height,
           width: double.infinity,
+          color: isDark ? const Color(0xFF0A0F1A) : const Color(0xFFF1F5F9),
           child: EnnvoMediaImage(
             source: photos[index],
-            fit: BoxFit.cover,
-            memCacheWidth: 900,
+            height: height,
+            width: double.infinity,
+            fit: BoxFit.contain,
           ),
         ),
       ),
@@ -553,45 +562,28 @@ class _FeedPostCardState extends State<FeedPostCard> {
 
   Widget _buildPhotoMedia(List<String> photos, bool isDark, Color muted) {
     if (photos.length == 1) {
-      final ratio = widget.post.mediaAspectRatio;
       return GestureDetector(
         onTap: () => _openFullScreenGallery(photos, 0),
         onDoubleTap: _triggerDoubleTapLike,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(30),
           child: Container(
             width: double.infinity,
             color: isDark ? const Color(0xFF0A0F1A) : const Color(0xFFF1F5F9),
-            constraints: const BoxConstraints(maxHeight: 440, minHeight: 170),
+            constraints: const BoxConstraints(maxHeight: 480, minHeight: 170),
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (ratio != null && ratio > 0.35 && ratio < 2.5)
-                  AspectRatio(
-                    aspectRatio: ratio,
-                    child: EnnvoMediaImage(
-                      source: photos.first,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 1440,
-                      errorWidget: (_) => Container(
-                        height: 200,
-                        alignment: Alignment.center,
-                        child: Icon(Icons.image_outlined, color: muted),
-                      ),
-                    ),
-                  )
-                else
-                  EnnvoMediaImage(
-                    source: photos.first,
-                    width: double.infinity,
-                    fit: BoxFit.contain,
-                    memCacheWidth: 1440,
-                    errorWidget: (_) => Container(
-                      height: 200,
-                      alignment: Alignment.center,
-                      child: Icon(Icons.image_outlined, color: muted),
-                    ),
+                EnnvoMediaImage(
+                  source: photos.first,
+                  width: double.infinity,
+                  fit: BoxFit.contain,
+                  errorWidget: (_) => Container(
+                    height: 200,
+                    alignment: Alignment.center,
+                    child: Icon(Icons.image_outlined, color: muted),
                   ),
+                ),
                 if (_showHeartBurst)
                   const EnnvoHeartIcon(size: 74, color: EnnvoColors.primaryBlue, filled: true),
               ],
@@ -760,9 +752,56 @@ class _FeedPostCardState extends State<FeedPostCard> {
     );
   }
 
+  String? _resolvedSongUrl;
+
+  Future<void> _toggleSongPlayback() async {
+    final audio = EnnvoAudioPlaybackService.instance;
+    final direct = (widget.post.songUrl ?? '').trim();
+    var targetUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
+    if (targetUrl.isEmpty) {
+      targetUrl = await SavedSongsService.instance.resolvePlayableUrl(
+        EnnvoSongItem(
+          id: '${widget.post.songTitle.hashCode}',
+          title: widget.post.songTitle,
+          artist: widget.post.songArtist,
+        ),
+      );
+      if (targetUrl.isNotEmpty && mounted) {
+        setState(() => _resolvedSongUrl = targetUrl);
+      }
+    }
+    if (targetUrl.isNotEmpty) {
+      await audio.playUrl(targetUrl, loop: true);
+    } else if (mounted) {
+      showEnnvoSongActionSheet(
+        context,
+        currentUserId: widget.currentUser.uid,
+        songTitle: widget.post.songTitle,
+        songArtist: widget.post.songArtist,
+        songUrl: widget.post.songUrl,
+        coverUrl: widget.post.authorAvatar,
+        onUseSong: (song) {
+          if (!_ensureSignedIn('create with this song')) return;
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ReelStoryStudioScreen(
+                currentUser: widget.currentUser,
+                initialMode: 'Reel',
+                initialSongTitle: song.title,
+                initialSongArtist: song.artist,
+                initialSongUrl: song.previewUrl,
+              ),
+            ),
+          );
+        },
+      );
+    }
+  }
+
   Widget _buildSongRow(bool isDark) {
     final audio = EnnvoAudioPlaybackService.instance;
-    final hasPlayableUrl = widget.post.songUrl != null && widget.post.songUrl!.trim().isNotEmpty;
+    final direct = (widget.post.songUrl ?? '').trim();
+    final effectiveUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
 
     return ValueListenableBuilder<String?>(
       valueListenable: audio.activeUrl,
@@ -773,41 +812,14 @@ class _FeedPostCardState extends State<FeedPostCard> {
             return ValueListenableBuilder<bool>(
               valueListenable: audio.isMuted,
               builder: (_, isMuted, __) {
-                final thisPlaying = hasPlayableUrl && activeUrl == widget.post.songUrl!.trim() && isPlaying;
+                final thisPlaying = effectiveUrl.isNotEmpty && activeUrl == effectiveUrl && isPlaying;
                 return Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     GestureDetector(
-                      onTap: () {
-                        if (hasPlayableUrl) {
-                          audio.playUrl(widget.post.songUrl!, loop: true);
-                        } else {
-                          showEnnvoSongActionSheet(
-                            context,
-                            currentUserId: widget.currentUser.uid,
-                            songTitle: widget.post.songTitle,
-                            songArtist: widget.post.songArtist,
-                            songUrl: widget.post.songUrl,
-                            coverUrl: widget.post.authorAvatar,
-                            onUseSong: (song) {
-                              if (!_ensureSignedIn('create with this song')) return;
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => ReelStoryStudioScreen(
-                                    currentUser: widget.currentUser,
-                                    initialMode: 'Reel',
-                                    initialSongTitle: song.title,
-                                    initialSongArtist: song.artist,
-                                    initialSongUrl: song.previewUrl,
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        }
-                      },
+                      onTap: _toggleSongPlayback,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
                         decoration: BoxDecoration(
                           color: thisPlaying
                               ? EnnvoColors.primaryBlue
@@ -818,15 +830,13 @@ class _FeedPostCardState extends State<FeedPostCard> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              hasPlayableUrl
-                                  ? (thisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded)
-                                  : Icons.music_note_rounded,
-                              size: 15,
+                              thisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              size: 16,
                               color: thisPlaying ? Colors.white : EnnvoColors.primaryBlue,
                             ),
                             const SizedBox(width: 5),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 190),
+                              constraints: const BoxConstraints(maxWidth: 195),
                               child: Text(
                                 widget.post.songTitle,
                                 maxLines: 1,
@@ -842,25 +852,23 @@ class _FeedPostCardState extends State<FeedPostCard> {
                         ),
                       ),
                     ),
-                    if (hasPlayableUrl) ...[
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: audio.toggleMute,
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                            size: 14,
-                            color: EnnvoColors.primaryBlue,
-                          ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: audio.toggleMute,
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                          size: 14,
+                          color: EnnvoColors.primaryBlue,
                         ),
                       ),
-                    ],
+                    ),
                   ],
                 );
               },
@@ -1009,15 +1017,15 @@ class _FeedPostCardState extends State<FeedPostCard> {
                   onDoubleTap: _triggerDoubleTapLike,
                   child: Container(
                     width: double.infinity,
-                    constraints: const BoxConstraints(minHeight: 228),
-                    padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 34),
+                    constraints: const BoxConstraints(minHeight: 248),
+                    padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 38),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: _resolveCardGradient(widget.post.bgColor!),
                       ),
-                      borderRadius: BorderRadius.circular(30),
+                      borderRadius: BorderRadius.circular(32),
                     ),
                     child: Stack(
                       alignment: Alignment.center,

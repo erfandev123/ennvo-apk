@@ -8,6 +8,7 @@ import '../../models/ennvo_user.dart';
 import '../../models/story_item.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
@@ -106,14 +107,31 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       _progressCtrl.duration = const Duration(seconds: 6);
     }
 
-    if (story.songUrl != null && story.songUrl!.trim().isNotEmpty) {
+    final rawSongUrl = (story.songUrl ?? '').trim();
+    if (rawSongUrl.isNotEmpty) {
       unawaited(
         EnnvoAudioPlaybackService.instance.playUrl(
-          story.songUrl!,
+          rawSongUrl,
           loop: true,
           toggleIfSame: false,
         ),
       );
+    } else if ((story.songTitle ?? '').trim().isNotEmpty) {
+      unawaited(() async {
+        final resolved = await SavedSongsService.instance.resolvePlayableUrl(
+          EnnvoSongItem(
+            id: '${story.songTitle.hashCode}',
+            title: story.songTitle!.trim(),
+            artist: (story.songArtist ?? 'Artist').trim(),
+          ),
+        );
+        if (!mounted || _stories[_index].id != story.id || resolved.isEmpty) return;
+        await EnnvoAudioPlaybackService.instance.playUrl(
+          resolved,
+          loop: true,
+          toggleIfSame: false,
+        );
+      }());
     }
 
     if (mounted) {
@@ -415,7 +433,6 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                               fit: BoxFit.contain,
                               width: double.infinity,
                               height: double.infinity,
-                              memCacheWidth: 1440,
                               errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
                             ),
                           )

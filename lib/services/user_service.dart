@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../utils/discovery_logic.dart';
 import 'auth_service.dart';
 import 'feed_service.dart';
 import 'reels_service.dart';
@@ -121,6 +122,13 @@ class UserService {
     final cleanUsername = username != null && username.trim().isNotEmpty
         ? username.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '')
         : currentUser.username;
+    if (!canClaimUsername(
+      cleanUsername,
+      existingUsername: currentUser.username,
+      isCeo: currentUser.isCeo,
+    )) {
+      throw Exception('Username @$cleanUsername is reserved and cannot be used');
+    }
     final updated = currentUser.copyWith(
       name: name.trim().isNotEmpty ? name.trim() : currentUser.name,
       username: cleanUsername.isNotEmpty ? cleanUsername : currentUser.username,
