@@ -9,8 +9,10 @@ class SearchService {
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   List<EnnvoUser> _cachedUsers = const [];
+  List<ReelPost> _cachedDiscoverPosts = const [];
 
   List<EnnvoUser> get cachedUsers => _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
+  List<ReelPost> get cachedDiscoverPosts => _cachedDiscoverPosts;
 
   static const List<EnnvoUser> fallbackCreators = [
     EnnvoUser(
@@ -74,7 +76,11 @@ class SearchService {
 
   Future<List<EnnvoUser>> fetchUsersDirectory({int limitCount = 80}) async {
     try {
-      final snap = await _db.collection('users').limit(limitCount).get();
+      final snap = await _db
+          .collection('users')
+          .limit(limitCount)
+          .get()
+          .timeout(const Duration(seconds: 4));
       final list = snap.docs.map(EnnvoUser.fromDoc).toList();
       final resolved = list.isEmpty ? fallbackCreators : list;
       _cachedUsers = resolved;
@@ -87,19 +93,23 @@ class SearchService {
     }
   }
 
-  Future<List<ReelPost>> fetchDiscoverPosts({int limitCount = 60}) async {
+  Future<List<ReelPost>> fetchDiscoverPosts({int limitCount = 80}) async {
     try {
       final snap = await _db
           .collection('posts')
           .orderBy('createdAt', descending: true)
           .limit(limitCount)
-          .get();
-      return snap.docs
+          .get()
+          .timeout(const Duration(seconds: 4));
+      final list = snap.docs
           .map(ReelPost.fromDoc)
           .where((p) => p.privacy != 'private')
           .toList();
-    } catch (_) {
-      return const [];
-    }
+      if (list.isNotEmpty) {
+        _cachedDiscoverPosts = list;
+        return list;
+      }
+    } catch (_) {}
+    return _cachedDiscoverPosts;
   }
 }

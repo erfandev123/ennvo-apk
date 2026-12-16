@@ -138,6 +138,28 @@ class ChatConversation {
 
   bool isBlockedFor(String myUid) => blockedBy.contains(myUid);
 
+  Map<String, dynamic> toCacheMap() => {
+        'id': id,
+        'participantIds': participantIds,
+        'participantNames': participantNames,
+        'participantAvatars': participantAvatars,
+        'lastMessage': lastMessage,
+        'lastMessageType': lastMessageType,
+        'lastSenderId': lastSenderId,
+        'updatedAt': updatedAt?.millisecondsSinceEpoch,
+        'unreadCount': unreadCount,
+        if (groupName != null) 'groupName': groupName,
+        if (groupAvatar != null) 'groupAvatar': groupAvatar,
+        'isGroup': isGroup,
+        if (themeId != null) 'themeId': themeId,
+        if (themeType != null) 'themeType': themeType,
+        if (themeValue != null) 'themeValue': themeValue,
+        'themeBlur': themeBlur,
+        'themeBrightness': themeBrightness,
+        if (mutedBy.isNotEmpty) 'mutedBy': mutedBy,
+        if (blockedBy.isNotEmpty) 'blockedBy': blockedBy,
+      };
+
   ChatConversation copyWith({
     String? themeId,
     String? themeType,

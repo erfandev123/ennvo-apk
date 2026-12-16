@@ -136,7 +136,8 @@ class UserService {
           .collection('posts')
           .where('authorId', isEqualTo: uid)
           .limit(80)
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 5));
       final list = snap.docs.map(ReelPost.fromDoc).toList();
       list.sort((a, b) {
         final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
@@ -158,17 +159,21 @@ class UserService {
           .collection('reposts')
           .orderBy('createdAt', descending: true)
           .limit(40)
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 5));
       final results = <ReelPost>[];
-      for (final d in snap.docs) {
-        final note = (d.data()['text'] ?? '').toString();
-        final postSnap = await _db.collection('posts').doc(d.id).get();
-        if (postSnap.exists) {
+      final fetched = await Future.wait(
+        snap.docs.map((d) async {
+          final note = (d.data()['text'] ?? '').toString();
+          final postSnap = await _db.collection('posts').doc(d.id).get().timeout(const Duration(seconds: 4));
+          if (!postSnap.exists) return null;
           final parsed = ReelPost.fromDoc(postSnap);
-          if (parsed.privacy != 'private' || parsed.authorId == uid) {
-            results.add(parsed.copyWith(repostNote: note.isNotEmpty ? note : null));
-          }
-        }
+          if (parsed.privacy == 'private' && parsed.authorId != uid) return null;
+          return parsed.copyWith(repostNote: note.isNotEmpty ? note : null);
+        }),
+      );
+      for (final item in fetched) {
+        if (item != null) results.add(item);
       }
       return results;
     } catch (_) {
@@ -179,13 +184,20 @@ class UserService {
   Future<List<ReelPost>> fetchSavedPosts(String uid) async {
     if (uid.isEmpty || uid.startsWith('demo-')) return const [];
     try {
-      final favSnap = await _db.collection('users').doc(uid).collection('favorites').limit(50).get();
-      final posts = <ReelPost>[];
-      for (final d in favSnap.docs) {
-        final pSnap = await _db.collection('posts').doc(d.id).get();
-        if (pSnap.exists) posts.add(ReelPost.fromDoc(pSnap));
-      }
-      return posts;
+      final favSnap = await _db
+          .collection('users')
+          .doc(uid)
+          .collection('favorites')
+          .limit(50)
+          .get()
+          .timeout(const Duration(seconds: 5));
+      final fetched = await Future.wait(
+        favSnap.docs.map((d) async {
+          final pSnap = await _db.collection('posts').doc(d.id).get().timeout(const Duration(seconds: 4));
+          return pSnap.exists ? ReelPost.fromDoc(pSnap) : null;
+        }),
+      );
+      return fetched.whereType<ReelPost>().toList();
     } catch (_) {
       return const [];
     }
@@ -193,10 +205,44 @@ class UserService {
 
   Future<void> updatePostPrivacy({
     required String postId,
-    required String privacy, // 'public' | 'private'
+    required String privacy, // 'public' | 'friends' | 'private'
   }) async {
     if (postId.isEmpty || postId.startsWith('demo-') || postId.startsWith('showcase-')) return;
     await _db.collection('posts').doc(postId).update({'privacy': privacy});
+  }
+
+  Future<void> updatePostSettings({
+    required String postId,
+    String? privacy,
+    bool? allowComments,
+    bool? allowReposts,
+    bool? hideLikeCount,
+  }) async {
+    if (postId.isEmpty || postId.startsWith('demo-') || postId.startsWith('showcase-')) return;
+    final updates = <String, dynamic>{};
+    if (privacy != null) updates['privacy'] = privacy;
+    if (allowComments != null) updates['allowComments'] = allowComments;
+    if (allowReposts != null) updates['allowReposts'] = allowReposts;
+    if (hideLikeCount != null) updates['hideLikeCount'] = hideLikeCount;
+    if (updates.isEmpty) return;
+    await _db.collection('posts').doc(postId).update(updates);
+  }
+
+  Future<void> reportPost({
+    required String postId,
+    required String reporterUid,
+    required String authorId,
+    required String reason,
+  }) async {
+    if (reporterUid.isEmpty || reporterUid.startsWith('demo-') || postId.isEmpty) return;
+    await _db.collection('reports').add({
+      'postId': postId,
+      'authorId': authorId,
+      'reporterId': reporterUid,
+      'reason': reason.trim(),
+      'type': 'content',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
   }
 
   Future<EnnvoUser> updateProfile({
@@ -330,7 +376,13 @@ class UserService {
     if (uid.isEmpty || uid.startsWith('demo-')) return const [];
     final col = followers ? 'followers' : 'following';
     try {
-      final snap = await _db.collection('users').doc(uid).collection(col).limit(80).get();
+      final snap = await _db
+          .collection('users')
+          .doc(uid)
+          .collection(col)
+          .limit(80)
+          .get()
+          .timeout(const Duration(seconds: 4));
       final list = snap.docs.map((d) {
         final data = d.data();
         final cached = resolveLiveUser(d.id);
@@ -353,7 +405,13 @@ class UserService {
   Future<Set<String>> fetchFollowerIds(String uid) async {
     if (uid.isEmpty || uid.startsWith('demo-')) return const <String>{};
     try {
-      final snap = await _db.collection('users').doc(uid).collection('followers').limit(200).get();
+      final snap = await _db
+          .collection('users')
+          .doc(uid)
+          .collection('followers')
+          .limit(200)
+          .get()
+          .timeout(const Duration(seconds: 4));
       return snap.docs.map((d) => d.id).toSet();
     } catch (_) {
       return const <String>{};
@@ -366,7 +424,13 @@ class UserService {
   }) async {
     if (myUid.isEmpty || targetUid.isEmpty || myUid.startsWith('demo-')) return false;
     try {
-      final doc = await _db.collection('users').doc(myUid).collection('followers').doc(targetUid).get();
+      final doc = await _db
+          .collection('users')
+          .doc(myUid)
+          .collection('followers')
+          .doc(targetUid)
+          .get()
+          .timeout(const Duration(seconds: 4));
       return doc.exists;
     } catch (_) {
       return false;

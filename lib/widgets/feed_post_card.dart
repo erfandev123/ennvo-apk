@@ -9,6 +9,7 @@ import '../screens/create/reel_story_studio_screen.dart';
 import '../screens/reels/comments_sheet.dart';
 import '../screens/reels/share_sheet.dart';
 import '../services/audio_playback_service.dart';
+import '../services/device_media_saver.dart';
 import '../services/drafts_and_songs_service.dart';
 import '../services/feed_service.dart';
 import '../services/reels_service.dart';
@@ -25,6 +26,7 @@ class FeedPostCard extends StatefulWidget {
   final ReelPost post;
   final EnnvoUser currentUser;
   final bool isFollowingAuthor;
+  final bool isFocusedPost;
   final Set<String> followingIds;
   final ValueChanged<EnnvoUser> onOpenProfile;
   final VoidCallback? onOpenSettings;
@@ -39,6 +41,7 @@ class FeedPostCard extends StatefulWidget {
     required this.post,
     required this.currentUser,
     required this.isFollowingAuthor,
+    this.isFocusedPost = false,
     this.followingIds = const {},
     required this.onOpenProfile,
     this.onOpenSettings,
@@ -71,6 +74,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
   bool _feedVideoReady = false;
   bool _feedVideoMuted = false;
 
+  bool get _hasCustomSong =>
+      (widget.post.songUrl != null && widget.post.songUrl!.trim().isNotEmpty) ||
+      (widget.post.songTitle.trim().isNotEmpty &&
+          !widget.post.songTitle.toLowerCase().startsWith('original audio'));
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +90,41 @@ class _FeedPostCardState extends State<FeedPostCard> {
     _currentPrivacy = widget.post.privacy;
     _hydrateState();
     _initFeedVideoIfNeeded();
+    if (widget.isFocusedPost) {
+      _autoPlayFocusedSongIfAny();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedPostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isFocusedPost && widget.isFocusedPost) {
+      _autoPlayFocusedSongIfAny();
+    }
+  }
+
+  Future<void> _autoPlayFocusedSongIfAny() async {
+    if (!_hasCustomSong) return;
+    final audio = EnnvoAudioPlaybackService.instance;
+    if (audio.isMuted.value) return;
+    final direct = (widget.post.songUrl ?? '').trim();
+    var targetUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
+    if (targetUrl.isEmpty) {
+      targetUrl = await SavedSongsService.instance.resolvePlayableUrl(
+        EnnvoSongItem(
+          id: '${widget.post.songTitle.hashCode}',
+          title: widget.post.songTitle,
+          artist: widget.post.songArtist,
+        ),
+      );
+      if (targetUrl.isNotEmpty && mounted) {
+        setState(() => _resolvedSongUrl = targetUrl);
+      }
+    }
+    if (!mounted || !widget.isFocusedPost || targetUrl.isEmpty) return;
+    if (audio.activeUrl.value != targetUrl || !audio.isPlaying.value) {
+      await audio.playUrl(targetUrl, loop: true, toggleIfSame: false);
+    }
   }
 
   @override
@@ -300,6 +343,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
 
   void _openFullScreenGallery(List<String> photos, int initialIndex) {
     final controller = PageController(initialPage: initialIndex);
+    var currentIdx = initialIndex;
     showGeneralDialog(
       context: context,
       barrierDismissible: true,
@@ -315,6 +359,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
                 PageView.builder(
                   controller: controller,
                   itemCount: photos.length,
+                  onPageChanged: (i) => currentIdx = i,
                   itemBuilder: (_, idx) => Center(
                     child: InteractiveViewer(
                       minScale: 0.9,
@@ -330,18 +375,110 @@ class _FeedPostCardState extends State<FeedPostCard> {
                 ),
                 Positioned(
                   top: MediaQuery.of(ctx).padding.top + 12,
+                  left: 16,
                   right: 16,
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(ctx).pop(),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.58),
-                        shape: BoxShape.circle,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GestureDetector(
+                        onTap: () => Navigator.of(ctx).pop(),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.58),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                        ),
                       ),
-                      child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
-                    ),
+                      PopupMenuButton<String>(
+                        color: const Color(0xFF141925),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                        onSelected: (choice) async {
+                          final activePhoto = photos[currentIdx.clamp(0, photos.length - 1)];
+                          if (choice == 'download') {
+                            final res = await DeviceMediaSaver.saveMediaToDevice(
+                              source: activePhoto,
+                              isVideo: false,
+                              filenamePrefix: 'Ennvo_Photo',
+                            );
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text(res.message), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          } else if (choice == 'share') {
+                            final postUrl = 'https://ennvo.vercel.app/posts/${widget.post.id}';
+                            SharePlus.instance.share(
+                              ShareParams(text: '${widget.post.authorName} on Ennvo: $postUrl'),
+                            );
+                          } else if (choice == 'copy') {
+                            final postUrl = 'https://ennvo.vercel.app/posts/${widget.post.id}';
+                            await Clipboard.setData(ClipboardData(text: postUrl));
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                const SnackBar(content: Text('Link copied'), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          } else if (choice == 'profile') {
+                            Navigator.of(ctx).pop();
+                            _openProfile();
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'download',
+                            child: Row(
+                              children: [
+                                Icon(Icons.download_rounded, color: Colors.white, size: 19),
+                                SizedBox(width: 10),
+                                Text('Save to Device', style: TextStyle(color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'share',
+                            child: Row(
+                              children: [
+                                Icon(Icons.share_rounded, color: Colors.white, size: 19),
+                                SizedBox(width: 10),
+                                Text('Share', style: TextStyle(color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'copy',
+                            child: Row(
+                              children: [
+                                Icon(Icons.link_rounded, color: Colors.white, size: 19),
+                                SizedBox(width: 10),
+                                Text('Copy Link', style: TextStyle(color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'profile',
+                            child: Row(
+                              children: [
+                                Icon(Icons.person_outline_rounded, color: Colors.white, size: 19),
+                                SizedBox(width: 10),
+                                Text('View Profile', style: TextStyle(color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                        ],
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.58),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 22),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (widget.post.text.trim().isNotEmpty)
@@ -667,47 +804,34 @@ class _FeedPostCardState extends State<FeedPostCard> {
 
   Widget _buildPhotoMedia(List<String> photos, bool isDark, Color muted) {
     if (photos.length == 1) {
-      final ratio = widget.post.mediaAspectRatio;
-      final useExplicitRatio = ratio != null && ratio > 0.35;
+      final rawRatio = widget.post.mediaAspectRatio;
+      final effectiveRatio = (rawRatio != null && rawRatio > 0.35)
+          ? rawRatio.clamp(0.62, 1.9)
+          : 1.05;
       return GestureDetector(
         onTap: () => _openFullScreenGallery(photos, 0),
         onDoubleTap: _triggerDoubleTapLike,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(30),
+          borderRadius: BorderRadius.circular(28),
           child: Container(
             width: double.infinity,
             color: isDark ? const Color(0xFF0A0F1A) : const Color(0xFFF1F5F9),
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (useExplicitRatio)
-                  AspectRatio(
-                    aspectRatio: ratio.clamp(0.62, 1.9),
-                    child: EnnvoMediaImage(
-                      source: photos.first,
-                      width: double.infinity,
-                      height: double.infinity,
-                      fit: BoxFit.cover,
-                      errorWidget: (_) => Container(
-                        alignment: Alignment.center,
-                        child: Icon(Icons.image_outlined, color: muted),
-                      ),
-                    ),
-                  )
-                else
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 460, minHeight: 170),
-                    child: EnnvoMediaImage(
-                      source: photos.first,
-                      width: double.infinity,
-                      fit: BoxFit.cover,
-                      errorWidget: (_) => Container(
-                        height: 200,
-                        alignment: Alignment.center,
-                        child: Icon(Icons.image_outlined, color: muted),
-                      ),
+                AspectRatio(
+                  aspectRatio: effectiveRatio,
+                  child: EnnvoMediaImage(
+                    source: photos.first,
+                    width: double.infinity,
+                    height: double.infinity,
+                    fit: BoxFit.cover,
+                    errorWidget: (_) => Container(
+                      alignment: Alignment.center,
+                      child: Icon(Icons.image_outlined, color: muted),
                     ),
                   ),
+                ),
                 if (_showHeartBurst)
                   const EnnvoHeartIcon(size: 74, color: EnnvoColors.primaryBlue, filled: true),
               ],
@@ -943,7 +1067,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
                     GestureDetector(
                       onTap: _toggleSongPlayback,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                         decoration: BoxDecoration(
                           color: thisPlaying
                               ? EnnvoColors.primaryBlue
@@ -954,21 +1078,21 @@ class _FeedPostCardState extends State<FeedPostCard> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              thisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              size: 16,
+                              thisPlaying ? Icons.pause_rounded : Icons.music_note_rounded,
+                              size: 13.5,
                               color: thisPlaying ? Colors.white : EnnvoColors.primaryBlue,
                             ),
-                            const SizedBox(width: 5),
+                            const SizedBox(width: 4),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 195),
+                              constraints: const BoxConstraints(maxWidth: 92),
                               child: Text(
                                 widget.post.songTitle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   color: thisPlaying ? Colors.white : EnnvoColors.primaryBlue,
-                                  fontWeight: FontWeight.w500,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
@@ -976,19 +1100,19 @@ class _FeedPostCardState extends State<FeedPostCard> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     GestureDetector(
                       onTap: audio.toggleMute,
                       child: Container(
-                        width: 28,
-                        height: 28,
+                        width: 24,
+                        height: 24,
                         decoration: BoxDecoration(
                           color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                          size: 14,
+                          size: 13,
                           color: EnnvoColors.primaryBlue,
                         ),
                       ),
@@ -1141,6 +1265,10 @@ class _FeedPostCardState extends State<FeedPostCard> {
                           ),
                         ),
                       ),
+                      if (_hasCustomSong) ...[
+                        _buildSongRow(isDark),
+                        const SizedBox(width: 4),
+                      ],
                       if (!isOwn && !_following)
                         GestureDetector(
                           onTap: _toggleFollow,
@@ -1218,13 +1346,12 @@ class _FeedPostCardState extends State<FeedPostCard> {
                     ),
                   ],
 
-                  if (hasCustomSong || widget.post.mentions.isNotEmpty) ...[
-                    const SizedBox(height: 9),
+                  if (widget.post.mentions.isNotEmpty) ...[
+                    const SizedBox(height: 8),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        if (hasCustomSong) _buildSongRow(isDark),
                         for (final mention in widget.post.mentions)
                           GestureDetector(
                             onTap: () => _openMentionHandle(mention),
@@ -1335,56 +1462,55 @@ class _FeedPostCardState extends State<FeedPostCard> {
                   ),
 
                   if (_previewComment != null && widget.post.allowComments) ...[
-                    const SizedBox(height: 11),
+                    const SizedBox(height: 10),
                     GestureDetector(
                       onTap: _openComments,
                       behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF3F7FD),
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            EnnvoAvatar(
-                              imageUrl: previewAuthorAvatar,
-                              fallbackName: previewAuthorName,
-                              radius: 13,
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  Text(
-                                    previewAuthorName,
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: fg),
-                                  ),
-                                  EnnvoUserBadges(
-                                    isVerified: previewVerified,
-                                    isCeo: previewCeo,
-                                    isCreator: previewCreator,
-                                    size: 12.5,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      _previewCommentLabel(_previewComment!),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 12.5, color: muted),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          EnnvoAvatar(
+                            imageUrl: previewAuthorAvatar,
+                            fallbackName: previewAuthorName,
+                            radius: 13.5,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      previewAuthorName,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: fg,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                    EnnvoUserBadges(
+                                      isVerified: previewVerified,
+                                      isCeo: previewCeo,
+                                      isCreator: previewCreator,
+                                      size: 12.5,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  _previewCommentLabel(_previewComment!),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12.5, color: muted, height: 1.3),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 8),
                     GestureDetector(
                       onTap: () => _openComments(autoFocus: true),
                       behavior: HitTestBehavior.opaque,

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../services/reels_service.dart';
@@ -453,8 +454,8 @@ String encodeImageDataUri(Uint8List bytes, {String? filename}) {
 }) {
   if (hasFloatingGlassNav) {
     return (
-      timelineBottom: sysBottom + 55.0,
-      bottomClearance: sysBottom + 60.0,
+      timelineBottom: sysBottom + 72.0,
+      bottomClearance: sysBottom + 80.0,
     );
   }
   if (showExternalCommentBar) {
@@ -496,4 +497,128 @@ List<ReelComment> orderCommentsWithHighlight(
   final hit = reordered.removeAt(idx);
   reordered.insert(0, hit);
   return reordered;
+}
+
+/// Resolves exact follow button text between two users ('Friends', 'Following', 'Follow Back', 'Follow').
+String resolveProfileRelationshipLabel({
+  required bool isFollowing,
+  required bool followsMe,
+}) {
+  if (isFollowing && followsMe) return 'Friends';
+  if (isFollowing) return 'Following';
+  if (followsMe) return 'Follow Back';
+  return 'Follow';
+}
+
+/// Multi-signal YouTube + Pinterest style search & discovery ranker across
+/// creator names, handles, captions, hashtags, categories, songs, and locations.
+List<ReelPost> rankSearchDiscoveryResults(List<ReelPost> posts, String query) {
+  final rawQ = query.trim().toLowerCase();
+  if (rawQ.isEmpty) {
+    final ranked = List<ReelPost>.from(posts);
+    ranked.sort((a, b) {
+      final scoreA = (a.isPromoted ? 400.0 : 0.0) +
+          (a.viewsCount * 0.08) +
+          (a.likesCount * 1.4) +
+          (a.commentsCount * 2.5);
+      final scoreB = (b.isPromoted ? 400.0 : 0.0) +
+          (b.viewsCount * 0.08) +
+          (b.likesCount * 1.4) +
+          (b.commentsCount * 2.5);
+      return scoreB.compareTo(scoreA);
+    });
+    return ranked;
+  }
+
+  final cleanQ = rawQ.startsWith('#') || rawQ.startsWith('@') ? rawQ.substring(1) : rawQ;
+  final tokens = cleanQ.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+  final scored = <({ReelPost post, double score})>[];
+
+  for (final p in posts) {
+    final textLower = p.text.toLowerCase();
+    final authorLower = p.authorName.toLowerCase();
+    final handleLower = p.authorUsername.toLowerCase();
+    final catLower = (p.category ?? '').toLowerCase();
+    final songLower = '${p.songTitle} ${p.songArtist}'.toLowerCase();
+    final locLower = (p.location ?? '').toLowerCase();
+    final combined = '$textLower $authorLower @$handleLower $catLower $songLower $locLower';
+
+    var matched = false;
+    var score = 0.0;
+
+    if (handleLower == cleanQ || authorLower == cleanQ) {
+      score += 220;
+      matched = true;
+    }
+    if (textLower.contains(rawQ) || textLower.contains('#$cleanQ')) {
+      score += 140;
+      matched = true;
+    }
+    if (catLower.contains(cleanQ)) {
+      score += 110;
+      matched = true;
+    }
+    if (songLower.contains(cleanQ)) {
+      score += 95;
+      matched = true;
+    }
+    if (locLower.contains(cleanQ)) {
+      score += 80;
+      matched = true;
+    }
+
+    var tokenHits = 0;
+    for (final tok in tokens) {
+      if (combined.contains(tok)) {
+        tokenHits += 1;
+        score += 45;
+      }
+    }
+    if (tokens.isNotEmpty && tokenHits == tokens.length) {
+      matched = true;
+      score += 65;
+    }
+
+    if (!matched) continue;
+    score += (p.likesCount * 0.4) + (p.viewsCount * 0.02);
+    scored.add((post: p, score: score));
+  }
+
+  scored.sort((a, b) => b.score.compareTo(a.score));
+  return scored.map((e) => e.post).toList();
+}
+
+/// Clamps normalized [0..1] crop rectangle inside image bounds with minimum size
+/// and optional aspect-ratio locking for finger-drag cropper handles.
+Rect clampNormalizedCropRect(
+  Rect rect, {
+  double? aspectRatio,
+  double minSize = 0.16,
+}) {
+  final safeMin = minSize.clamp(0.08, 0.85);
+  var left = rect.left.clamp(0.0, 1.0 - safeMin);
+  var top = rect.top.clamp(0.0, 1.0 - safeMin);
+  var right = rect.right.clamp(left + safeMin, 1.0);
+  var bottom = rect.bottom.clamp(top + safeMin, 1.0);
+
+  if (aspectRatio != null && aspectRatio > 0) {
+    var w = right - left;
+    var h = w / aspectRatio;
+    if (h < safeMin) {
+      h = safeMin;
+      w = h * aspectRatio;
+    }
+    if (top + h > 1.0) {
+      h = 1.0 - top;
+      w = h * aspectRatio;
+    }
+    if (left + w > 1.0) {
+      w = 1.0 - left;
+      h = w / aspectRatio;
+    }
+    right = (left + w).clamp(left + safeMin * 0.5, 1.0);
+    bottom = (top + h).clamp(top + safeMin * 0.5, 1.0);
+  }
+
+  return Rect.fromLTRB(left, top, right, bottom);
 }

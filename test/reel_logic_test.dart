@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ennvo_app/models/chat_models.dart';
 import 'package:ennvo_app/models/ennvo_user.dart';
@@ -618,8 +619,8 @@ void main() {
       showExternalCommentBar: false,
       sysBottom: 24.0,
     );
-    expect(glassInsets.timelineBottom, 79.0);
-    expect(glassInsets.bottomClearance, 84.0);
+    expect(glassInsets.timelineBottom, 96.0);
+    expect(glassInsets.bottomClearance, 104.0);
 
     final externalInsets = computeReelGlassBottomInsets(
       hasFloatingGlassNav: false,
@@ -688,5 +689,67 @@ void main() {
 
     final untouched = orderCommentsWithHighlight(comments, highlightId: 'missing');
     expect(untouched.map((c) => c.id).toList(), ['c1', 'c2', 'c3']);
+  });
+
+  test('resolveProfileRelationshipLabel distinguishes Friends, Following, Follow Back, and Follow', () {
+    expect(resolveProfileRelationshipLabel(isFollowing: true, followsMe: true), 'Friends');
+    expect(resolveProfileRelationshipLabel(isFollowing: true, followsMe: false), 'Following');
+    expect(resolveProfileRelationshipLabel(isFollowing: false, followsMe: true), 'Follow Back');
+    expect(resolveProfileRelationshipLabel(isFollowing: false, followsMe: false), 'Follow');
+  });
+
+  test('rankSearchDiscoveryResults ranks YouTube/Pinterest matches by relevance and popularity', () {
+    const posts = [
+      ReelPost(
+        id: 'p1',
+        authorId: 'u1',
+        authorName: 'Nadia',
+        authorUsername: 'nadiacreates',
+        authorAvatar: '',
+        text: 'Evening skyline in Dhaka #travel',
+        media: ['https://example.com/p1.jpg'],
+        likesCount: 80,
+        viewsCount: 900,
+      ),
+      ReelPost(
+        id: 'p2',
+        authorId: 'u2',
+        authorName: 'Erfan',
+        authorUsername: 'erfan',
+        authorAvatar: '',
+        text: 'Acoustic sunset #music',
+        media: ['https://example.com/p2.mp4'],
+        songTitle: 'Sunset Beats',
+        likesCount: 240,
+        viewsCount: 2500,
+        isPromoted: true,
+      ),
+    ];
+
+    final emptyRanked = rankSearchDiscoveryResults(posts, '');
+    expect(emptyRanked.first.id, 'p2');
+
+    final dhakaMatch = rankSearchDiscoveryResults(posts, 'dhaka');
+    expect(dhakaMatch.map((p) => p.id).toList(), ['p1']);
+
+    final songMatch = rankSearchDiscoveryResults(posts, 'Sunset Beats');
+    expect(songMatch.map((p) => p.id).toList(), ['p2']);
+  });
+
+  test('clampNormalizedCropRect constrains crop bounds and preserves minimum size & aspect', () {
+    final clamped = clampNormalizedCropRect(
+      const Rect.fromLTRB(-0.2, -0.1, 1.4, 1.3),
+      aspectRatio: 1.0,
+      minSize: 0.16,
+    );
+    expect(clamped.left, greaterThanOrEqualTo(0.0));
+    expect(clamped.top, greaterThanOrEqualTo(0.0));
+    expect(clamped.right, lessThanOrEqualTo(1.0));
+    expect(clamped.bottom, lessThanOrEqualTo(1.0));
+    expect(clamped.width, closeTo(clamped.height, 0.001));
+
+    final tiny = clampNormalizedCropRect(const Rect.fromLTRB(0.5, 0.5, 0.51, 0.51), minSize: 0.16);
+    expect(tiny.width, greaterThanOrEqualTo(0.16));
+    expect(tiny.height, greaterThanOrEqualTo(0.16));
   });
 }

@@ -35,7 +35,7 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  static const List<String> _tabs = ['All', 'People', 'Nearby', 'Posts', 'Reels'];
+  static const List<String> _tabs = ['All', 'People', 'Nearby', 'Reels', 'Posts'];
   static const List<String> _trendingTags = ['#ennvo', '#dhaka', '#music', '#tech', '#travel', '#vibes'];
   static const List<({String label, double? km})> _radii = [
     (label: 'All', km: null),
@@ -70,15 +70,19 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _load() async {
-    final results = await Future.wait([
-      SearchService.instance.fetchUsersDirectory(),
-      SearchService.instance.fetchDiscoverPosts(),
-    ]);
-    final fetchedUsers = results[0] as List<EnnvoUser>;
-    final fetchedPosts = results[1] as List<ReelPost>;
+    List<EnnvoUser> fetchedUsers = _users;
+    List<ReelPost> fetchedPosts = const [];
+    try {
+      final results = await Future.wait([
+        SearchService.instance.fetchUsersDirectory(),
+        SearchService.instance.fetchDiscoverPosts(),
+      ]).timeout(const Duration(seconds: 5));
+      fetchedUsers = results[0] as List<EnnvoUser>;
+      fetchedPosts = results[1] as List<ReelPost>;
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
-      _users = fetchedUsers;
+      if (fetchedUsers.isNotEmpty) _users = fetchedUsers;
       _posts = fetchedPosts.isNotEmpty
           ? fetchedPosts
           : [...FeedService.fallbackFeedPosts, ...ReelsService.fallbackShowcaseReels];
@@ -150,9 +154,11 @@ class _SearchScreenState extends State<SearchScreen> {
       maxRadiusKm: _radiusKm,
       query: query,
     );
-    final filteredPosts = filterPostsByQuery(_posts, query);
+    final filteredPosts = rankSearchDiscoveryResults(_posts, query);
     final onlyReels = filteredPosts.where((p) => p.type == 'reel').toList();
     final onlyFeed = filteredPosts.where((p) => p.type != 'reel').toList();
+    final photoPins = onlyFeed.where((p) => p.media.isNotEmpty && !isVideoUrl(p.media.first)).toList();
+    final textOrVideoFeed = onlyFeed.where((p) => p.media.isEmpty || isVideoUrl(p.media.first)).toList();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
@@ -414,112 +420,75 @@ class _SearchScreenState extends State<SearchScreen> {
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                                 child: Text(
-                                  'Reels',
-                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+                                  'Reels & Videos',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg),
                                 ),
                               ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 14),
-                                child: GridView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
-                                    crossAxisSpacing: 8,
-                                    mainAxisSpacing: 8,
-                                    childAspectRatio: 0.72,
+                              for (var idx = 0; idx < (_selectedTab == 'All' ? onlyReels.take(4).length : onlyReels.length); idx++)
+                                _YouTubeReelDiscoveryCard(
+                                  reel: onlyReels[idx],
+                                  onTap: () => _openReelViewer(onlyReels, idx),
+                                  onAuthorTap: () => widget.onOpenProfile(
+                                    EnnvoUser(
+                                      uid: onlyReels[idx].authorId,
+                                      name: onlyReels[idx].authorName,
+                                      username: onlyReels[idx].authorUsername,
+                                      email: '',
+                                      avatar: onlyReels[idx].authorAvatar,
+                                      isVerified: onlyReels[idx].authorVerified,
+                                      isCeo: onlyReels[idx].authorCeo,
+                                      isCreator: onlyReels[idx].authorCreator,
+                                    ),
                                   ),
-                                  itemCount: onlyReels.length,
-                                  itemBuilder: (_, idx) {
-                                    final r = onlyReels[idx];
-                                    return GestureDetector(
-                                      onTap: () => _openReelViewer(onlyReels, idx),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(22),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            if (r.thumbnailUrl != null && r.thumbnailUrl!.isNotEmpty)
-                                              EnnvoMediaImage(
-                                                source: r.thumbnailUrl!,
-                                                fit: BoxFit.cover,
-                                                memCacheWidth: 420,
-                                                errorWidget: (_) => const ColoredBox(color: Color(0xFF0F172A)),
-                                              )
-                                            else
-                                              const ColoredBox(color: Color(0xFF0F172A)),
-                                            DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                gradient: LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [Colors.transparent, Colors.black.withValues(alpha: 0.72)],
-                                                ),
-                                              ),
-                                            ),
-                                            Positioned(
-                                              left: 10,
-                                              right: 10,
-                                              bottom: 10,
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    r.authorName,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
-                                                  ),
-                                                  Text(
-                                                    r.text,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            Positioned(
-                                              top: 8,
-                                              right: 8,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withValues(alpha: 0.45),
-                                                  borderRadius: BorderRadius.circular(999),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    const EnnvoBrowseIcon(size: 12, color: Colors.white),
-                                                    const SizedBox(width: 4),
-                                                    Text(
-                                                      formatCompactCount(r.viewsCount),
-                                                      style: const TextStyle(color: Colors.white, fontSize: 10.5),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
                                 ),
-                              ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 10),
                             ],
 
                             if ((_selectedTab == 'All' || _selectedTab == 'Posts') && onlyFeed.isNotEmpty) ...[
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                                 child: Text(
-                                  'Posts',
-                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: muted),
+                                  photoPins.isNotEmpty ? 'Explore Visuals & Posts' : 'Posts',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg),
                                 ),
                               ),
-                              ...onlyFeed.map(
+                              if (photoPins.isNotEmpty) ...[
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          children: [
+                                            for (var i = 0; i < photoPins.length; i += 2)
+                                              _PinterestPostPinCard(
+                                                post: photoPins[i],
+                                                tall: i % 4 == 0,
+                                                onTap: () => _openPostDetailModal(photoPins[i]),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          children: [
+                                            for (var i = 1; i < photoPins.length; i += 2)
+                                              _PinterestPostPinCard(
+                                                post: photoPins[i],
+                                                tall: i % 4 == 3,
+                                                onTap: () => _openPostDetailModal(photoPins[i]),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              ...textOrVideoFeed.map(
                                 (p) => RepaintBoundary(
                                   child: FeedPostCard(
                                     key: ValueKey('search_${p.id}'),
@@ -539,6 +508,61 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
       ),
+      ),
+    );
+  }
+
+  void _openPostDetailModal(ReelPost post) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: (isDark ? Colors.white24 : Colors.black26),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: FeedPostCard(
+                    post: post,
+                    currentUser: widget.currentUser,
+                    isFollowingAuthor: _followingIds.contains(post.authorId),
+                    onOpenProfile: (u) {
+                      Navigator.of(ctx).pop();
+                      widget.onOpenProfile(u);
+                    },
+                    onHashtagTap: (tag) {
+                      Navigator.of(ctx).pop();
+                      _queryCtrl.text = tag.replaceFirst('#', '');
+                      setState(() => _selectedTab = 'All');
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -627,6 +651,260 @@ class _UserDiscoveryRow extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _YouTubeReelDiscoveryCard extends StatelessWidget {
+  final ReelPost reel;
+  final VoidCallback onTap;
+  final VoidCallback onAuthorTap;
+
+  const _YouTubeReelDiscoveryCard({
+    required this.reel,
+    required this.onTap,
+    required this.onAuthorTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final thumb = reel.thumbnailUrl?.trim() ?? '';
+    final cat = (reel.category ?? '').trim();
+
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (thumb.isNotEmpty)
+                      EnnvoMediaImage(
+                        source: thumb,
+                        fit: BoxFit.cover,
+                        memCacheWidth: 720,
+                        errorWidget: (_) => const ColoredBox(color: Color(0xFF0F172A)),
+                      )
+                    else
+                      const ColoredBox(color: Color(0xFF0F172A)),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black.withValues(alpha: 0.42)],
+                        ),
+                      ),
+                    ),
+                    Center(
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.46),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                      ),
+                    ),
+                    Positioned(
+                      left: 10,
+                      top: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: EnnvoColors.primaryBlue.withValues(alpha: 0.88),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            EnnvoReelsPlayIcon(size: 11, color: Colors.white),
+                            SizedBox(width: 4),
+                            Text('Reel', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${formatCompactCount(reel.viewsCount)} views',
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: onAuthorTap,
+                  child: EnnvoAvatar(
+                    imageUrl: reel.authorAvatar,
+                    fallbackName: reel.authorName,
+                    radius: 18,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        reel.text.trim().isNotEmpty ? reel.text.trim() : '${reel.authorName} · ${reel.songTitle}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14.2, fontWeight: FontWeight.w600, color: fg, height: 1.25),
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              '${reel.authorName} · @${reel.authorUsername}${cat.isNotEmpty ? ' · $cat' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: muted),
+                            ),
+                          ),
+                          EnnvoUserBadges(
+                            isVerified: reel.authorVerified,
+                            isCeo: reel.authorCeo,
+                            isCreator: reel.authorCreator,
+                            size: 12.5,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PinterestPostPinCard extends StatelessWidget {
+  final ReelPost post;
+  final bool tall;
+  final VoidCallback onTap;
+
+  const _PinterestPostPinCard({
+    required this.post,
+    required this.tall,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final aspect = post.mediaAspectRatio ?? (tall ? 0.74 : 0.96);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: AspectRatio(
+                aspectRatio: aspect.clamp(0.65, 1.35),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    EnnvoMediaImage(
+                      source: post.media.first,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 480,
+                    ),
+                    if (post.media.length > 1)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.56),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '+${post.media.length - 1}',
+                            style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (post.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                post.text.trim(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.2, fontWeight: FontWeight.w500, color: fg, height: 1.25),
+              ),
+            ],
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                EnnvoAvatar(
+                  imageUrl: post.authorAvatar,
+                  fallbackName: post.authorName,
+                  radius: 9.5,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    post.authorName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: muted),
+                  ),
+                ),
+                Icon(Icons.favorite_rounded, size: 12, color: muted),
+                const SizedBox(width: 2),
+                Text(
+                  formatCompactCount(post.likesCount),
+                  style: TextStyle(fontSize: 10.5, color: muted),
+                ),
+              ],
             ),
           ],
         ),

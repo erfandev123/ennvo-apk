@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
+import '../../services/audio_playback_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/user_service.dart';
@@ -20,6 +21,7 @@ import 'story_viewer_screen.dart';
 
 class FeedScreen extends StatefulWidget {
   final EnnvoUser currentUser;
+  final bool isScreenVisible;
   final VoidCallback onOpenSearch;
   final ValueChanged<EnnvoUser> onOpenProfile;
   final VoidCallback? onOpenSettings;
@@ -28,6 +30,7 @@ class FeedScreen extends StatefulWidget {
   const FeedScreen({
     super.key,
     required this.currentUser,
+    this.isScreenVisible = true,
     required this.onOpenSearch,
     required this.onOpenProfile,
     this.onOpenSettings,
@@ -40,6 +43,7 @@ class FeedScreen extends StatefulWidget {
 
 class _FeedScreenState extends State<FeedScreen> {
   final ScrollController _scrollCtrl = ScrollController();
+  final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   StreamSubscription<List<ReelPost>>? _postsSub;
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<Set<String>>? _followingSub;
@@ -51,6 +55,8 @@ class _FeedScreenState extends State<FeedScreen> {
   int _visibleCount = 8;
   bool _loading = true;
   bool _refreshing = false;
+  String? _focusedPostId;
+  Timer? _focusDebounce;
 
   @override
   void initState() {
@@ -58,6 +64,22 @@ class _FeedScreenState extends State<FeedScreen> {
     _scrollCtrl.addListener(_onScroll);
     _init();
   }
+
+  @override
+  void didUpdateWidget(covariant FeedScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isScreenVisible != widget.isScreenVisible) {
+      if (!widget.isScreenVisible) {
+        EnnvoAudioPlaybackService.instance.stop();
+        if (mounted) setState(() => _focusedPostId = null);
+      } else {
+        _scheduleFocusEvaluation();
+      }
+    }
+  }
+
+  GlobalKey _keyForPost(String postId) =>
+      _cardKeys.putIfAbsent(postId, () => GlobalKey());
 
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
@@ -69,6 +91,41 @@ class _FeedScreenState extends State<FeedScreen> {
           _visibleCount = (_visibleCount + 8).clamp(8, totalVisible);
         });
       }
+    }
+    _scheduleFocusEvaluation();
+  }
+
+  void _scheduleFocusEvaluation() {
+    _focusDebounce?.cancel();
+    _focusDebounce = Timer(const Duration(milliseconds: 180), _evaluateFrontPost);
+  }
+
+  void _evaluateFrontPost() {
+    if (!mounted || !widget.isScreenVisible) return;
+    final screenH = MediaQuery.of(context).size.height;
+    final targetY = screenH * 0.42;
+    String? bestId;
+    var bestDist = double.infinity;
+
+    for (final entry in _cardKeys.entries) {
+      final ctx = entry.value.currentContext;
+      if (ctx == null) continue;
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      final offset = ro.localToGlobal(Offset.zero);
+      final top = offset.dy;
+      final bottom = top + ro.size.height;
+      if (bottom < 80 || top > screenH - 70) continue;
+      final centerY = (top + bottom) * 0.5;
+      final dist = (centerY - targetY).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestId = entry.key;
+      }
+    }
+
+    if (bestId != _focusedPostId && mounted) {
+      setState(() => _focusedPostId = bestId);
     }
   }
 
@@ -84,24 +141,26 @@ class _FeedScreenState extends State<FeedScreen> {
         _stories = FeedService.fallbackStories;
         _loading = false;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFrontPost());
     }
 
     _postsSub = FeedService.instance.subscribeFeedPosts().listen((items) {
       if (!mounted) return;
       setState(() => _posts = items.where((p) => p.type != 'reel').toList());
-    });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFrontPost());
+    }, onError: (_) {});
 
     _storiesSub = FeedService.instance.subscribeStories().listen((items) {
       if (!mounted) return;
       setState(() => _stories = items);
-    });
+    }, onError: (_) {});
 
     _followingSub = ReelsService.instance
         .subscribeFollowingIds(widget.currentUser.uid)
         .listen((ids) {
       if (!mounted) return;
       setState(() => _followingIds = ids);
-    });
+    }, onError: (_) {});
   }
 
   Future<void> _handleRefresh() async {
@@ -123,6 +182,7 @@ class _FeedScreenState extends State<FeedScreen> {
 
   @override
   void dispose() {
+    _focusDebounce?.cancel();
     _scrollCtrl.dispose();
     _postsSub?.cancel();
     _storiesSub?.cancel();
@@ -316,10 +376,11 @@ class _FeedScreenState extends State<FeedScreen> {
                           final post = visiblePosts[idx];
                           return RepaintBoundary(
                             child: FeedPostCard(
-                              key: ValueKey(post.id),
+                              key: _keyForPost(post.id),
                               post: post,
                               currentUser: widget.currentUser,
                               isFollowingAuthor: _followingIds.contains(post.authorId),
+                              isFocusedPost: widget.isScreenVisible && _focusedPostId == post.id,
                               followingIds: _followingIds,
                               onOpenProfile: widget.onOpenProfile,
                               onOpenSettings: widget.onOpenSettings,
@@ -370,10 +431,10 @@ class _AddStoryCard extends StatelessWidget {
       builder: (context, liveMap, _) {
         final liveUser = liveMap[currentUser.uid] ?? currentUser;
         return ClipRRect(
-          borderRadius: BorderRadius.circular(32),
+          borderRadius: BorderRadius.circular(26),
           child: Container(
-            width: 100,
-            height: 152,
+            width: 96,
+            height: 148,
             color: surface,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -384,7 +445,7 @@ class _AddStoryCard extends StatelessWidget {
                     EnnvoAvatar(
                       imageUrl: liveUser.avatar,
                       fallbackName: liveUser.name,
-                      radius: 28,
+                      radius: 26,
                       ringColor: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
                       ringWidth: 2,
                     ),
@@ -392,27 +453,27 @@ class _AddStoryCard extends StatelessWidget {
                       right: -2,
                       bottom: -2,
                       child: Container(
-                        width: 24,
-                        height: 24,
+                        width: 22,
+                        height: 22,
                         decoration: BoxDecoration(
                           color: EnnvoColors.primaryBlue,
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: isDark ? EnnvoColors.darkSurface : Colors.white,
-                            width: 2.2,
+                            width: 2.0,
                           ),
                         ),
-                        child: const Icon(Icons.add_rounded, color: Colors.white, size: 15),
+                        child: const Icon(Icons.add_rounded, color: Colors.white, size: 14),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Text(
                   'Add Story',
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
                     color: fg,
                   ),
                 ),
@@ -438,10 +499,10 @@ class _StorySquircleCard extends StatelessWidget {
         final authorName = liveAuthor?.name ?? story.authorName;
         final authorAvatar = liveAuthor?.avatar ?? story.authorAvatar;
         return ClipRRect(
-          borderRadius: BorderRadius.circular(32),
+          borderRadius: BorderRadius.circular(26),
           child: SizedBox(
-            width: 100,
-            height: 152,
+            width: 96,
+            height: 148,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -479,36 +540,36 @@ class _StorySquircleCard extends StatelessWidget {
                         end: Alignment.bottomCenter,
                         stops: const [0.0, 0.55, 1.0],
                         colors: [
-                          Colors.black.withValues(alpha: 0.14),
+                          Colors.black.withValues(alpha: 0.12),
                           Colors.transparent,
-                          Colors.black.withValues(alpha: 0.68),
+                          Colors.black.withValues(alpha: 0.65),
                         ],
                       ),
                     ),
                   ),
                 ),
                 Positioned(
-                  top: 9,
-                  left: 9,
+                  top: 8,
+                  left: 8,
                   child: EnnvoAvatar(
                     imageUrl: authorAvatar,
                     fallbackName: authorName,
-                    radius: 13.5,
+                    radius: 13,
                     ringColor: EnnvoColors.primaryBlue,
-                    ringWidth: 1.6,
+                    ringWidth: 1.8,
                   ),
                 ),
                 Positioned(
-                  left: 9,
-                  right: 9,
-                  bottom: 9,
+                  left: 8,
+                  right: 8,
+                  bottom: 8,
                   child: Text(
                     authorName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 11.5,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w500,
                     ),
                   ),

@@ -118,26 +118,103 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     );
   }
 
-  bool _isVideoFilename(String path) {
-    final l = path.toLowerCase();
-    return l.endsWith('.mp4') ||
-        l.endsWith('.mov') ||
-        l.endsWith('.webm') ||
-        l.endsWith('.mkv') ||
-        l.endsWith('.m4v') ||
-        l.endsWith('.avi');
-  }
-
-  /// Opens device Gallery directly (no extra modal) supporting multi-photo 4K selection or video.
+  /// Opens a sleek bottom-up Gallery source sheet supporting 4K photos, multi-photo, or HD video without FileManager.
   Future<void> _pickMediaFromGallery() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: muted.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Select from Gallery',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: fg),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => Navigator.of(ctx).pop('photos'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.photo_library_rounded, color: Color(0xFF10B981), size: 30),
+                              const SizedBox(height: 8),
+                              Text('Photos (4K)', style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              Text('Up to 6 photos', style: TextStyle(color: muted, fontSize: 11.5)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => Navigator.of(ctx).pop('video'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 30),
+                              const SizedBox(height: 8),
+                              Text('Video', style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 2),
+                              Text('HD reel or clip', style: TextStyle(color: muted, fontSize: 11.5)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (choice == null || !mounted) return;
     try {
       final remainingSlots = (6 - _photos.length).clamp(1, 6);
-      final picked = await _picker.pickMultipleMedia(limit: remainingSlots, imageQuality: 100);
-      if (picked.isEmpty || !mounted) return;
-
-      final firstVideo = picked.where((f) => _isVideoFilename(f.path)).toList();
-      if (firstVideo.isNotEmpty) {
-        final vFile = firstVideo.first;
+      if (choice == 'video') {
+        final vFile = await _picker.pickVideo(source: ImageSource.gallery);
+        if (vFile == null || !mounted) return;
         await _videoCtrl?.dispose();
         final ctrl = VideoPlayerController.file(File(vFile.path));
         _videoCtrl = ctrl;
@@ -155,6 +232,9 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         if (mounted) setState(() => _videoReady = true);
         return;
       }
+
+      final picked = await _picker.pickMultiImage(limit: remainingSlots, imageQuality: 100);
+      if (picked.isEmpty || !mounted) return;
 
       final added = <_LocalPostPhoto>[];
       for (final file in picked.take(remainingSlots)) {
@@ -183,46 +263,28 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       }
     } catch (_) {
       try {
-        final single = await _picker.pickMedia(imageQuality: 100);
+        final single = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 100);
         if (single == null || !mounted) return;
-        if (_isVideoFilename(single.path)) {
+        final bytes = await single.readAsBytes();
+        if (bytes.isNotEmpty && mounted) {
           await _videoCtrl?.dispose();
-          final ctrl = VideoPlayerController.file(File(single.path));
-          _videoCtrl = ctrl;
+          _videoCtrl = null;
           setState(() {
-            _photos.clear();
+            _videoPath = null;
+            _videoReady = false;
             _bigTextMode = false;
             _selectedBgColor = '';
-            _videoPath = single.path;
-            _videoReady = false;
+            if (_photos.length < 6) {
+              _photos.add(
+                _LocalPostPhoto(
+                  bytes: bytes,
+                  dataUri: encodeImageDataUri(bytes, filename: single.name),
+                  name: single.name.isNotEmpty ? single.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
+                ),
+              );
+            }
             _error = null;
           });
-          await ctrl.initialize();
-          await ctrl.setLooping(true);
-          await ctrl.play();
-          if (mounted) setState(() => _videoReady = true);
-        } else {
-          final bytes = await single.readAsBytes();
-          if (bytes.isNotEmpty && mounted) {
-            await _videoCtrl?.dispose();
-            _videoCtrl = null;
-            setState(() {
-              _videoPath = null;
-              _videoReady = false;
-              _bigTextMode = false;
-              _selectedBgColor = '';
-              if (_photos.length < 6) {
-                _photos.add(
-                  _LocalPostPhoto(
-                    bytes: bytes,
-                    dataUri: encodeImageDataUri(bytes, filename: single.name),
-                    name: single.name.isNotEmpty ? single.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
-                  ),
-                );
-              }
-              _error = null;
-            });
-          }
         }
       } catch (_) {
         if (mounted) setState(() => _error = 'Could not load photos or video from gallery.');

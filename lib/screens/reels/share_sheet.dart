@@ -4,8 +4,10 @@ import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/chat_service.dart';
+import '../../services/device_media_saver.dart';
 import '../../services/feed_service.dart';
 import '../../services/search_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -390,8 +392,21 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                       iconBuilder: (tint) => EnnvoSettingsIcon(size: 21, color: tint),
                       label: 'Settings',
                       onTap: () {
+                        final rootNav = Navigator.of(context, rootNavigator: true);
+                        final hostContext = rootNav.context;
                         Navigator.of(context).pop();
-                        widget.onOpenSettings?.call();
+                        showModalBottomSheet(
+                          context: hostContext,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => _PostReelSettingsSheet(
+                            reel: widget.reel,
+                            currentUser: widget.currentUser,
+                            shareUrl: _shareUrl,
+                            onNotInterested: widget.onNotInterested,
+                            onOpenAppSettings: widget.onOpenSettings,
+                          ),
+                        );
                       },
                     ),
                     if (isOwner && widget.onDelete != null) ...[
@@ -473,6 +488,352 @@ class _ShareActionCircle extends StatelessWidget {
               style: TextStyle(fontSize: 11.5, color: tint),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PostReelSettingsSheet extends StatefulWidget {
+  final ReelPost reel;
+  final EnnvoUser currentUser;
+  final String shareUrl;
+  final VoidCallback onNotInterested;
+  final VoidCallback? onOpenAppSettings;
+
+  const _PostReelSettingsSheet({
+    required this.reel,
+    required this.currentUser,
+    required this.shareUrl,
+    required this.onNotInterested,
+    this.onOpenAppSettings,
+  });
+
+  @override
+  State<_PostReelSettingsSheet> createState() => _PostReelSettingsSheetState();
+}
+
+class _PostReelSettingsSheetState extends State<_PostReelSettingsSheet> {
+  late String _privacy;
+  late bool _allowComments;
+  late bool _allowReposts;
+  late bool _hideLikes;
+  bool _savingMedia = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _privacy = widget.reel.privacy;
+    _allowComments = widget.reel.allowComments;
+    _allowReposts = widget.reel.allowReposts;
+    _hideLikes = widget.reel.hideLikeCount;
+  }
+
+  Future<void> _saveToDevice() async {
+    if (_savingMedia) return;
+    final mediaSrc = widget.reel.type == 'reel'
+        ? widget.reel.videoUrl
+        : (widget.reel.media.isNotEmpty
+            ? widget.reel.media.first
+            : (widget.reel.thumbnailUrl ?? ''));
+    if (mediaSrc.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No downloadable media found'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    setState(() => _savingMedia = true);
+    final res = await DeviceMediaSaver.saveMediaToDevice(
+      source: mediaSrc,
+      isVideo: widget.reel.type == 'reel',
+      filenamePrefix: widget.reel.type == 'reel' ? 'ennvo_reel' : 'ennvo_post',
+    );
+    if (!mounted) return;
+    setState(() => _savingMedia = false);
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(res.message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  Future<void> _showReportPicker() async {
+    const reasons = [
+      'Spam or misleading',
+      'Harassment or bullying',
+      'Inappropriate content',
+      'Intellectual property / copyright',
+      'Misinformation',
+    ];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF0E121B) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Why are you reporting this ${widget.reel.type == 'reel' ? 'reel' : 'post'}?',
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              for (final r in reasons)
+                ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  title: Text(r, style: const TextStyle(fontSize: 14)),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                  onTap: () => Navigator.of(ctx).pop(r),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (reason == null || !mounted) return;
+    await UserService.instance.reportPost(
+      postId: widget.reel.id,
+      reporterUid: widget.currentUser.uid,
+      authorId: widget.reel.authorId,
+      reason: reason,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Thank you. Your report has been submitted.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0E121B) : Colors.white;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final isOwner = widget.reel.authorId == widget.currentUser.uid;
+    final contentLabel = widget.reel.type == 'reel' ? 'Reel' : 'Post';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '$contentLabel Settings',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: fg),
+              ),
+              const SizedBox(height: 12),
+              if (isOwner) ...[
+                Text(
+                  'Audience & Privacy',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: muted),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    for (final opt in [
+                      ('public', 'Public', Icons.public_rounded),
+                      ('friends', 'Friends', Icons.people_outline_rounded),
+                      ('private', 'Only Me', Icons.lock_outline_rounded),
+                    ])
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() => _privacy = opt.$1);
+                            UserService.instance.updatePostSettings(
+                              postId: widget.reel.id,
+                              privacy: opt.$1,
+                            );
+                          },
+                          child: Container(
+                            margin: EdgeInsets.only(right: opt.$1 == 'private' ? 0 : 8),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            decoration: BoxDecoration(
+                              color: _privacy == opt.$1
+                                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.14)
+                                  : (isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF3F6FB)),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: _privacy == opt.$1
+                                    ? EnnvoColors.primaryBlue
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  opt.$3,
+                                  size: 18,
+                                  color: _privacy == opt.$1 ? EnnvoColors.primaryBlue : fg,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  opt.$2,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _privacy == opt.$1 ? EnnvoColors.primaryBlue : fg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _allowComments,
+                  activeTrackColor: EnnvoColors.primaryBlue,
+                  title: Text('Allow Comments', style: TextStyle(fontSize: 14, color: fg)),
+                  onChanged: (v) {
+                    setState(() => _allowComments = v);
+                    UserService.instance.updatePostSettings(
+                      postId: widget.reel.id,
+                      allowComments: v,
+                    );
+                  },
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _allowReposts,
+                  activeTrackColor: EnnvoColors.primaryBlue,
+                  title: Text('Allow Reposts', style: TextStyle(fontSize: 14, color: fg)),
+                  onChanged: (v) {
+                    setState(() => _allowReposts = v);
+                    UserService.instance.updatePostSettings(
+                      postId: widget.reel.id,
+                      allowReposts: v,
+                    );
+                  },
+                ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _hideLikes,
+                  activeTrackColor: EnnvoColors.primaryBlue,
+                  title: Text('Hide Like Count', style: TextStyle(fontSize: 14, color: fg)),
+                  onChanged: (v) {
+                    setState(() => _hideLikes = v);
+                    UserService.instance.updatePostSettings(
+                      postId: widget.reel.id,
+                      hideLikeCount: v,
+                    );
+                  },
+                ),
+                Divider(height: 16, color: muted.withValues(alpha: 0.14)),
+              ],
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: _savingMedia
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: EnnvoColors.primaryBlue),
+                      )
+                    : const Icon(Icons.download_rounded, color: EnnvoColors.primaryBlue),
+                title: Text('Save to Device', style: TextStyle(fontSize: 14.5, color: fg)),
+                subtitle: Text(
+                  widget.reel.type == 'reel' ? 'Download video to Movies/Ennvo' : 'Download to Pictures/Ennvo',
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+                onTap: _saveToDevice,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.link_rounded, color: fg),
+                title: Text('Copy Link', style: TextStyle(fontSize: 14.5, color: fg)),
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: widget.shareUrl));
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Link copied'), behavior: SnackBarBehavior.floating),
+                  );
+                },
+              ),
+              if (!isOwner) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.visibility_off_outlined, color: fg),
+                  title: Text('Not Interested', style: TextStyle(fontSize: 14.5, color: fg)),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onNotInterested();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.block_rounded, color: Colors.orange),
+                  title: Text('Block @${widget.reel.authorUsername}', style: TextStyle(fontSize: 14.5, color: fg)),
+                  onTap: () async {
+                    await UserService.instance.blockUser(
+                      myUid: widget.currentUser.uid,
+                      targetUid: widget.reel.authorId,
+                    );
+                    if (!context.mounted) return;
+                    Navigator.of(context).pop();
+                    widget.onNotInterested();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Blocked @${widget.reel.authorUsername}'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.flag_outlined, color: EnnvoColors.danger),
+                  title: const Text('Report Content', style: TextStyle(fontSize: 14.5, color: EnnvoColors.danger)),
+                  onTap: _showReportPicker,
+                ),
+              ],
+              if (widget.onOpenAppSettings != null) ...[
+                Divider(height: 16, color: muted.withValues(alpha: 0.14)),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: EnnvoSettingsIcon(size: 20, color: muted),
+                  title: Text('App Preferences & Privacy', style: TextStyle(fontSize: 14, color: muted)),
+                  trailing: Icon(Icons.chevron_right_rounded, size: 18, color: muted),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onOpenAppSettings?.call();
+                  },
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

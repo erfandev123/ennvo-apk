@@ -1373,32 +1373,50 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   )
                                 else ...[
                                   if (thumb.isNotEmpty)
-                                    Center(
-                                      child: EnnvoMediaImage(
-                                        source: thumb,
-                                        fit: BoxFit.contain,
-                                        errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                      ),
-                                    ),
-                                  if (ctrl != null && _initialized)
-                                    Center(
-                                      child: FittedBox(
-                                        fit: BoxFit.contain,
-                                        child: SizedBox(
-                                          width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                          height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                          child: VideoPlayer(ctrl),
+                                    Positioned.fill(
+                                      child: Center(
+                                        child: SizedBox.expand(
+                                          child: EnnvoMediaImage(
+                                            source: thumb,
+                                            fit: BoxFit.contain,
+                                            errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                          ),
                                         ),
                                       ),
-                                    )
-                                  else
-                                    const Center(
-                                      child: SizedBox(
-                                        width: 28,
-                                        height: 28,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                          color: EnnvoColors.skyAccent,
+                                    ),
+                                  if (ctrl != null)
+                                    Positioned.fill(
+                                      child: AnimatedOpacity(
+                                        opacity: _initialized ? 1.0 : 0.0,
+                                        duration: const Duration(milliseconds: 180),
+                                        curve: Curves.easeOut,
+                                        child: _initialized
+                                            ? SizedBox.expand(
+                                                child: FittedBox(
+                                                  fit: BoxFit.contain,
+                                                  child: SizedBox(
+                                                    width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                                    height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                                    child: VideoPlayer(ctrl),
+                                                  ),
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ),
+                                  if (!_initialized && thumb.isEmpty)
+                                    const Positioned.fill(
+                                      child: ColoredBox(
+                                        color: Color(0xFF06080F),
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 24,
+                                            height: 24,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.0,
+                                              color: EnnvoColors.skyAccent,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1720,20 +1738,27 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   const SizedBox(height: 8),
                                   GestureDetector(
                                     onTap: _openAudioSheet,
+                                    behavior: HitTestBehavior.opaque,
                                     child: ConstrainedBox(
-                                      constraints: BoxConstraints(maxWidth: viewW * 0.56),
+                                      constraints: BoxConstraints(maxWidth: viewW * 0.58),
                                       child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
                                         decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.36),
+                                          color: Colors.black.withValues(alpha: 0.30),
                                           borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(alpha: 0.14),
+                                            width: 0.8,
+                                          ),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            const Icon(Icons.music_note_rounded,
-                                                size: 13, color: EnnvoColors.skyAccent),
+                                            const Icon(
+                                              Icons.music_note_rounded,
+                                              size: 13.5,
+                                              color: EnnvoColors.skyAccent,
+                                            ),
                                             const SizedBox(width: 5),
                                             Flexible(
                                               child: _MarqueeSongLabel(
@@ -2115,49 +2140,48 @@ class _RepostNoteBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 206),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.34),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const EnnvoRepostIcon(size: 10.5, color: EnnvoColors.skyAccent, active: true),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  '${actor.name.split(' ').first} reposted',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.72),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 196),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const EnnvoRepostIcon(size: 10, color: EnnvoColors.skyAccent, active: true),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '${actor.name.split(' ').first} reposted',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.80),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      shadows: const [Shadow(color: Colors.black87, blurRadius: 6)],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 1.5),
-          Text(
-            actor.note,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.94),
-              fontSize: 11.8,
-              height: 1.25,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 1),
+            Text(
+              actor.note,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.96),
+                fontSize: 11.4,
+                height: 1.24,
+                shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -67,6 +67,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
   late String _privacyMode;
   late String _myStatusNote;
 
+  Timer? _loadingFallbackTimer;
+
   @override
   void initState() {
     super.initState();
@@ -75,45 +77,75 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _myStatusNote = widget.currentUser.statusNote;
     _convScrollCtrl.addListener(_onConvScroll);
     _loadFriendPrefs();
+    _preloadCachedConvs();
     _loadPeople();
+    _loadingFallbackTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted && _convsLoading) {
+        setState(() => _convsLoading = false);
+      }
+    });
     _convsSub = ChatService.instance
         .subscribeConversations(widget.currentUser.uid)
-        .listen((convs) {
-      if (!mounted) return;
-      final peerSeeds = <EnnvoUser>[];
-      for (final c in convs) {
-        if (c.isGroup) continue;
-        final pid = c.otherParticipantId(widget.currentUser.uid);
-        if (pid.isEmpty || pid == widget.currentUser.uid) continue;
-        final name = c.displayTitle(widget.currentUser.uid);
-        final avatar = c.displayAvatar(widget.currentUser.uid);
-        peerSeeds.add(
-          UserService.instance.resolveLiveUser(pid) ??
-              EnnvoUser(
-                uid: pid,
-                name: name,
-                username: sanitizeUsername(name),
-                email: '',
-                avatar: avatar,
-              ),
-        );
-      }
-      if (peerSeeds.isNotEmpty) {
-        UserService.instance.seedUsers(peerSeeds);
-      }
-      setState(() {
-        _conversations = convs;
-        _convsLoading = false;
-      });
-    });
-    _storiesSub = FeedService.instance.subscribeStories().listen((items) {
-      if (mounted) setState(() => _stories = items);
-    });
+        .listen(
+      (convs) {
+        if (!mounted) return;
+        final peerSeeds = <EnnvoUser>[];
+        for (final c in convs) {
+          if (c.isGroup) continue;
+          final pid = c.otherParticipantId(widget.currentUser.uid);
+          if (pid.isEmpty || pid == widget.currentUser.uid) continue;
+          final name = c.displayTitle(widget.currentUser.uid);
+          final avatar = c.displayAvatar(widget.currentUser.uid);
+          peerSeeds.add(
+            UserService.instance.resolveLiveUser(pid) ??
+                EnnvoUser(
+                  uid: pid,
+                  name: name,
+                  username: sanitizeUsername(name),
+                  email: '',
+                  avatar: avatar,
+                ),
+          );
+        }
+        if (peerSeeds.isNotEmpty) {
+          UserService.instance.seedUsers(peerSeeds);
+        }
+        setState(() {
+          _conversations = convs;
+          _convsLoading = false;
+        });
+      },
+      onError: (_) {
+        if (mounted && _convsLoading) {
+          setState(() => _convsLoading = false);
+        }
+      },
+    );
+    _storiesSub = FeedService.instance.subscribeStories().listen(
+      (items) {
+        if (mounted) setState(() => _stories = items);
+      },
+      onError: (_) {},
+    );
     _notifsSub = ChatService.instance
         .subscribeNotifications(widget.currentUser.uid)
-        .listen((items) {
-      if (mounted) setState(() => _notifications = items);
-    });
+        .listen(
+      (items) {
+        if (mounted) setState(() => _notifications = items);
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _preloadCachedConvs() async {
+    final cached = await ChatService.instance.loadCachedConversations(widget.currentUser.uid);
+    if (!mounted) return;
+    if (cached.isNotEmpty) {
+      setState(() {
+        if (_conversations.isEmpty) _conversations = cached;
+        _convsLoading = false;
+      });
+    }
   }
 
   void _onConvScroll() {
@@ -151,11 +183,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
       });
     }
 
-    final results = await Future.wait([
-      SearchService.instance.fetchUsersDirectory(limitCount: 80),
-      UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false),
-      UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true),
-    ]);
+    List<List<EnnvoUser>> results = const [];
+    try {
+      results = await Future.wait([
+        SearchService.instance.fetchUsersDirectory(limitCount: 80),
+        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false),
+        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true),
+      ]).timeout(const Duration(seconds: 4));
+    } catch (_) {
+      results = [SearchService.instance.cachedUsers];
+    }
 
     final byId = <String, EnnvoUser>{};
     for (final list in results) {
@@ -195,6 +232,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   @override
   void dispose() {
+    _loadingFallbackTimer?.cancel();
     _storiesSub?.cancel();
     _notifsSub?.cancel();
     _convsSub?.cancel();
@@ -1758,19 +1796,107 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
                                 final convIdx = q.isEmpty ? idx - 1 : idx;
                                 if (visibleConvs.isEmpty) {
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 48),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        EnnvoIonChatIcon(size: 40, color: muted.withValues(alpha: 0.35)),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          q.isEmpty ? 'No conversations yet' : 'No chats found for "$q"',
-                                          style: TextStyle(fontSize: 15, color: fg),
+                                  final suggestedFriends = (q.isEmpty
+                                          ? _activePeople
+                                          : _activePeople
+                                              .where((u) =>
+                                                  u.name.toLowerCase().contains(q) ||
+                                                  u.username.toLowerCase().contains(q))
+                                              .toList())
+                                      .where((u) => u.uid != me.uid && !_hiddenFriendIds.contains(u.uid))
+                                      .take(16)
+                                      .toList();
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (suggestedFriends.isNotEmpty) ...[
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                                          child: Text(
+                                            'Friends & Creators',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: muted,
+                                            ),
+                                          ),
                                         ),
-                                      ],
-                                    ),
+                                        for (final f in suggestedFriends)
+                                          InkWell(
+                                            onTap: () => _openDirectUser(f),
+                                            onLongPress: () => _openFriendHoldMenu(user: f),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                                              child: Row(
+                                                children: [
+                                                  EnnvoAvatar(
+                                                    imageUrl: f.avatar,
+                                                    fallbackName: f.name,
+                                                    radius: 25,
+                                                    showOnlineDot: f.isOnline,
+                                                    isOnline: f.isOnline,
+                                                  ),
+                                                  const SizedBox(width: 14),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Row(
+                                                          children: [
+                                                            Flexible(
+                                                              child: Text(
+                                                                f.name,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: TextStyle(
+                                                                  fontSize: 15,
+                                                                  fontWeight: FontWeight.w500,
+                                                                  color: fg,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            const SizedBox(width: 4),
+                                                            EnnvoUserBadges(
+                                                              isVerified: f.isVerified,
+                                                              isCeo: f.isCeo,
+                                                              isCreator: f.isCreator,
+                                                              size: 13.5,
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const SizedBox(height: 2),
+                                                        Text(
+                                                          '@${f.username} · Tap to message',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(fontSize: 12.5, color: muted),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                      ] else
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 48),
+                                          child: Center(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                EnnvoIonChatIcon(size: 40, color: muted.withValues(alpha: 0.35)),
+                                                const SizedBox(height: 10),
+                                                Text(
+                                                  q.isEmpty ? 'No conversations yet' : 'No chats found for "$q"',
+                                                  style: TextStyle(fontSize: 15, color: fg),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   );
                                 }
 

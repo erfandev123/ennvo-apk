@@ -13,6 +13,7 @@ import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/in_app_notification_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/sticker_service.dart';
@@ -78,6 +79,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _conv = widget.conversation;
+    InAppNotificationService.instance.setActiveConversation(_conv.id);
     ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
     _convSub = ChatService.instance.subscribeConversation(_conv.id).listen((updated) {
       if (mounted && updated != null) setState(() => _conv = updated);
@@ -122,6 +124,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    InAppNotificationService.instance.setActiveConversation(null);
     _convSub?.cancel();
     _recordTimer?.cancel();
     _audioRecorder.dispose();

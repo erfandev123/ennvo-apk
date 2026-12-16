@@ -8,12 +8,15 @@ import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/in_app_notification_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../feed/feed_screen.dart';
+import '../messages/activity_screen.dart';
+import '../messages/chat_screen.dart';
 import '../messages/messages_screen.dart';
 import '../profile/profile_screen.dart';
 import '../profile/settings_screen.dart';
@@ -80,6 +83,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
         setState(() => _unreadMessages = total);
       }
     });
+    InAppNotificationService.instance.startForUser(_user);
   }
 
   String _sectionForTab(int idx) => switch (idx) {
@@ -142,6 +146,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     ennvoRouteObserver.unsubscribe(this);
     _convSub?.cancel();
+    InAppNotificationService.instance.stop();
     super.dispose();
   }
 
@@ -284,11 +289,39 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
           onThemeModeChanged: widget.onThemeModeChanged,
           onNavStyleChanged: widget.onNavStyleChanged,
           onDataSaverChanged: widget.onDataSaverChanged,
-          onUserUpdated: (updated) => setState(() => _user = updated),
+          onUserUpdated: (updated) {
+            setState(() => _user = updated);
+            InAppNotificationService.instance.startForUser(updated);
+          },
           onSignOut: () async {
+            InAppNotificationService.instance.stop();
             await AuthService.instance.signOut();
             widget.onSignedOut();
           },
+        ),
+      ),
+    );
+  }
+
+  void _handleInAppBannerTap(EnnvoInAppBanner banner) {
+    InAppNotificationService.instance.dismiss();
+    if (banner.kind == 'message' && banner.conversation != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            currentUser: _user,
+            conversation: banner.conversation!,
+            onOpenProfile: _openUserProfile,
+          ),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ActivityScreen(
+          currentUser: _user,
+          onOpenProfile: _openUserProfile,
         ),
       ),
     );
@@ -350,39 +383,153 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
           backgroundColor: isReels
               ? Colors.black
               : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
-          body: IndexedStack(
-            index: _tabIndex,
+          body: Stack(
             children: [
-              ReelsScreen(
-                currentUser: _user,
-                isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
-                hasFloatingGlassNav: isGlass && !hideBottomNav,
-                onOpenSearch: _openSearch,
-                onOpenProfile: _openUserProfile,
-                onOpenSettings: _openSettings,
-                onRequireAccount: _showDemoCreateAccountPrompt,
-                onCommentsSheetChanged: (open) {
-                  if (mounted && _reelsCommentsOpen != open) {
-                    setState(() => _reelsCommentsOpen = open);
-                  }
-                },
-                onRegisterCloseComments: (cb) => _closeReelsComments = cb,
+              IndexedStack(
+                index: _tabIndex,
+                children: [
+                  ReelsScreen(
+                    currentUser: _user,
+                    isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
+                    hasFloatingGlassNav: isGlass && !hideBottomNav,
+                    onOpenSearch: _openSearch,
+                    onOpenProfile: _openUserProfile,
+                    onOpenSettings: _openSettings,
+                    onRequireAccount: _showDemoCreateAccountPrompt,
+                    onCommentsSheetChanged: (open) {
+                      if (mounted && _reelsCommentsOpen != open) {
+                        setState(() => _reelsCommentsOpen = open);
+                      }
+                    },
+                    onRegisterCloseComments: (cb) => _closeReelsComments = cb,
+                  ),
+                  FeedScreen(
+                    currentUser: _user,
+                    isScreenVisible: _tabIndex == 1 && !_coveringRouteOpen && !_appInBackground,
+                    onOpenSearch: _openSearch,
+                    onOpenProfile: _openUserProfile,
+                    onOpenSettings: _openSettings,
+                    onRequireAccount: _showDemoCreateAccountPrompt,
+                  ),
+                  MessagesScreen(
+                    currentUser: _user,
+                    onOpenProfile: _openUserProfile,
+                  ),
+                  ProfileScreen(
+                    currentUser: _user,
+                    onOpenSettings: _openSettings,
+                    onUserUpdated: (updated) => setState(() => _user = updated),
+                  ),
+                ],
               ),
-              FeedScreen(
-                currentUser: _user,
-                onOpenSearch: _openSearch,
-                onOpenProfile: _openUserProfile,
-                onOpenSettings: _openSettings,
-                onRequireAccount: _showDemoCreateAccountPrompt,
-              ),
-              MessagesScreen(
-                currentUser: _user,
-                onOpenProfile: _openUserProfile,
-              ),
-              ProfileScreen(
-                currentUser: _user,
-                onOpenSettings: _openSettings,
-                onUserUpdated: (updated) => setState(() => _user = updated),
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 8,
+                left: 16,
+                right: 16,
+                child: ValueListenableBuilder<EnnvoInAppBanner?>(
+                  valueListenable: InAppNotificationService.instance.activeBanner,
+                  builder: (context, banner, _) {
+                    return AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 280),
+                      switchInCurve: Curves.easeOutBack,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) {
+                        return FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, -0.35),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: banner == null
+                          ? const SizedBox.shrink()
+                          : Dismissible(
+                              key: ValueKey(banner.id),
+                              direction: DismissDirection.up,
+                              onDismissed: (_) => InAppNotificationService.instance.dismiss(),
+                              child: GestureDetector(
+                                onTap: () => _handleInAppBannerTap(banner),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(24),
+                                  child: BackdropFilter(
+                                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0E1420).withValues(alpha: 0.86),
+                                        borderRadius: BorderRadius.circular(24),
+                                        border: Border.all(
+                                          color: Colors.white.withValues(alpha: 0.16),
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.28),
+                                            blurRadius: 18,
+                                            offset: const Offset(0, 8),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          EnnvoAvatar(
+                                            imageUrl: banner.avatarUrl,
+                                            fallbackName: banner.title,
+                                            radius: 19,
+                                          ),
+                                          const SizedBox(width: 11),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  banner.title,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 1),
+                                                Text(
+                                                  banner.body,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: Colors.white.withValues(alpha: 0.8),
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: BoxDecoration(
+                                              color: banner.kind == 'message'
+                                                  ? EnnvoColors.skyAccent
+                                                  : const Color(0xFFF43F5E),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -586,6 +733,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
   static const double _pillWidth = 326;
   static const double _pillPad = 5;
   int? _dragHoverSlot;
+  double? _dragFraction;
   bool _isDragging = false;
 
   // Map 5 horizontal visual slots -> tab index (0, 1, null/create, 2, 3)
@@ -608,13 +756,13 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
   void _handleDragDx(double localDx) {
     final innerW = _pillWidth - (_pillPad * 2);
     final slotW = innerW / 5.0;
+    final exactFraction = ((localDx - _pillPad - slotW * 0.5) / slotW).clamp(0.0, 4.0);
     final slot = ((localDx - _pillPad) / slotW).floor().clamp(0, 4);
-    if (!_isDragging || _dragHoverSlot != slot) {
-      setState(() {
-        _isDragging = true;
-        _dragHoverSlot = slot;
-      });
-    }
+    setState(() {
+      _isDragging = true;
+      _dragHoverSlot = slot;
+      _dragFraction = exactFraction;
+    });
     final mappedTab = _slotToTabIndex(slot);
     if (mappedTab != null && mappedTab != widget.tabIndex) {
       widget.onSelectTab(mappedTab);
@@ -622,10 +770,11 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
   }
 
   void _endDrag() {
-    if (_isDragging || _dragHoverSlot != null) {
+    if (_isDragging || _dragHoverSlot != null || _dragFraction != null) {
       setState(() {
         _isDragging = false;
         _dragHoverSlot = null;
+        _dragFraction = null;
       });
     }
   }
@@ -633,14 +782,14 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
   @override
   Widget build(BuildContext context) {
     final pillBg = widget.isDarkNav
-        ? Colors.black.withValues(alpha: 0.56)
-        : Colors.white.withValues(alpha: 0.72);
+        ? Colors.black.withValues(alpha: 0.44)
+        : Colors.white.withValues(alpha: 0.78);
     final pillBorder = widget.isDarkNav
-        ? Colors.white.withValues(alpha: 0.22)
-        : Colors.white.withValues(alpha: 0.9);
+        ? Colors.white.withValues(alpha: 0.24)
+        : Colors.white.withValues(alpha: 0.94);
     final activePill = widget.isDarkNav
-        ? Colors.white.withValues(alpha: _isDragging ? 0.30 : 0.22)
-        : EnnvoColors.primaryBlue.withValues(alpha: _isDragging ? 0.20 : 0.14);
+        ? Colors.white.withValues(alpha: _isDragging ? 0.28 : 0.20)
+        : EnnvoColors.primaryBlue.withValues(alpha: _isDragging ? 0.19 : 0.13);
 
     Color iconColor(bool active) {
       if (widget.isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.65);
@@ -649,6 +798,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
 
     final activeSlot = _dragHoverSlot ?? _tabIndexToSlot(widget.tabIndex);
     final slotWidth = (_pillWidth - (_pillPad * 2)) / 5.0;
+    final indicatorLeft = ((_dragFraction ?? activeSlot.toDouble()) * slotWidth)
+        .clamp(0.0, slotWidth * 4.0);
 
     return SafeArea(
       top: false,
@@ -664,7 +815,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                 child: Container(
                   width: _pillWidth,
                   height: 50,
@@ -672,11 +823,11 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                   decoration: BoxDecoration(
                     color: pillBg,
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: pillBorder, width: 1.1),
+                    border: Border.all(color: pillBorder, width: 1.0),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: widget.isDarkNav ? 0.35 : 0.08),
-                        blurRadius: 20,
+                        color: Colors.black.withValues(alpha: widget.isDarkNav ? 0.28 : 0.06),
+                        blurRadius: 22,
                         offset: const Offset(0, 8),
                       ),
                     ],
@@ -684,18 +835,18 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      // Smooth iPhone-like sliding liquid glass indicator orb that scales up on drag
+                      // Soft liquid-glass indicator orb with fluid continuous drag glide
                       AnimatedPositioned(
-                        duration: Duration(milliseconds: _isDragging ? 95 : 200),
-                        curve: Curves.easeOutCubic,
-                        left: activeSlot * slotWidth,
+                        duration: Duration(milliseconds: _isDragging ? 45 : 260),
+                        curve: Curves.easeOutQuint,
+                        left: indicatorLeft,
                         top: 0,
                         bottom: 0,
                         width: slotWidth,
                         child: AnimatedScale(
-                          scale: _isDragging ? 1.18 : 1.0,
-                          duration: const Duration(milliseconds: 130),
-                          curve: Curves.easeOutCubic,
+                          scale: _isDragging ? 1.15 : 1.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutQuint,
                           child: Container(
                             decoration: BoxDecoration(
                               color: activePill,
@@ -703,8 +854,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                               border: _isDragging
                                   ? Border.all(
                                       color: widget.isDarkNav
-                                          ? Colors.white.withValues(alpha: 0.36)
-                                          : EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                                          ? Colors.white.withValues(alpha: 0.34)
+                                          : EnnvoColors.primaryBlue.withValues(alpha: 0.26),
                                       width: 1,
                                     )
                                   : null,

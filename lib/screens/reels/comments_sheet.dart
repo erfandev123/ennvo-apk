@@ -87,7 +87,6 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
   final Set<String> _expandedReplyParents = {};
 
   List<EnnvoStickerItem> _stickers = EnnvoStickerService.builtInStickers;
-  final List<EnnvoStickerItem> _gifs = EnnvoStickerService.builtInGifs;
 
   int _visibleParentCount = 15;
   int _totalParentCount = 0;
@@ -96,7 +95,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
   String? _replyToName;
   String? _editingCommentId;
   bool _showRichDrawer = false;
-  int _richTab = 0; // 0 = Stickers, 1 = GIFs, 2 = Big Emoji
+  int _richTab = 0; // 0 = Stickers, 1 = Big Emoji
 
   bool _uploadingMedia = false;
   bool _isRecordingVoice = false;
@@ -961,107 +960,6 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
             ),
           ),
 
-          if (_showRichDrawer)
-            Container(
-              height: 196,
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF131926) : const Color(0xFFF8FAFC),
-                border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
-              ),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                    child: Row(
-                      children: [
-                        for (final tab in [(0, 'Stickers'), (1, 'GIFs'), (2, 'Big Emoji')])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: GestureDetector(
-                              onTap: () => setState(() => _richTab = tab.$1),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: _richTab == tab.$1
-                                      ? EnnvoColors.primaryBlue
-                                      : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  tab.$2,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _richTab == tab.$1 ? Colors.white : fg,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: _richTab == 2
-                        ? GridView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 6,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                            ),
-                            itemCount: _bigEmojis.length,
-                            itemBuilder: (_, i) => GestureDetector(
-                              onTap: () => _submitComment(
-                                mediaType: 'big_emoji',
-                                bigEmoji: _bigEmojis[i],
-                                overrideText: _bigEmojis[i],
-                              ),
-                              child: Center(
-                                child: Text(_bigEmojis[i], style: const TextStyle(fontSize: 30)),
-                              ),
-                            ),
-                          )
-                        : GridView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 4,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 1.0,
-                            ),
-                            itemCount: _richTab == 1 ? _gifs.length : _stickers.length,
-                            itemBuilder: (_, i) {
-                              final item = _richTab == 1 ? _gifs[i] : _stickers[i];
-                              return GestureDetector(
-                                onTap: () => _submitComment(
-                                  mediaType: _richTab == 1 ? 'gif' : 'sticker',
-                                  mediaUrl: item.url,
-                                  stickerType: item.type,
-                                  overrideText: item.title,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.white,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: EnnvoMediaImage(
-                                    source: item.url,
-                                    fit: BoxFit.contain,
-                                    errorWidget: (_) => Center(
-                                      child: Text(item.fallbackEmoji ?? '✨', style: const TextStyle(fontSize: 28)),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-
           if (_replyToName != null || _editingCommentId != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1093,244 +991,140 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
           if (_uploadingMedia)
             const LinearProgressIndicator(minHeight: 2.5, color: EnnvoColors.primaryBlue),
 
-          // Invariant Single-Slot Composer: guarantees TextField NEVER unmounts when focused!
+          // Invariant Single-Slot Composer above the Stickers/Emoji drawer
           SafeArea(
             top: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
-              ),
-              child: _isRecordingVoice
-                  ? Container(
-                      height: 50,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: EnnvoColors.danger.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(25),
-                      ),
-                      child: Row(
-                        children: [
-                          GestureDetector(
-                            onTap: _cancelVoiceRecording,
-                            child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider)),
+                  ),
+                  child: _isRecordingVoice
+                      ? Container(
+                          height: 50,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.danger.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(25),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ValueListenableBuilder<List<double>>(
-                              valueListenable: _recordLevels,
-                              builder: (_, levels, __) => Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  for (final lvl in levels)
-                                    AnimatedContainer(
-                                      duration: const Duration(milliseconds: 80),
-                                      width: 3,
-                                      height: 6 + (lvl * 22),
-                                      margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                                      decoration: BoxDecoration(
-                                        color: EnnvoColors.danger,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                    ),
-                                ],
+                          child: Row(
+                            children: [
+                              GestureDetector(
+                                onTap: _cancelVoiceRecording,
+                                child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            '0:${_recordSec.toString().padLeft(2, '0')}',
-                            style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(width: 10),
-                          GestureDetector(
-                            onTap: _stopAndSendVoice,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: EnnvoColors.primaryBlue,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: const EnnvoSendIcon(size: 16, color: Colors.white),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: ValueListenableBuilder<Map<String, EnnvoUser>>(
-                            valueListenable: UserService.instance.liveUsers,
-                            builder: (_, liveMap, __) {
-                              final liveMe = liveMap[widget.currentUser.uid] ?? widget.currentUser;
-                              return EnnvoAvatar(
-                                imageUrl: liveMe.avatar,
-                                fallbackName: liveMe.name,
-                                radius: 19,
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF3F6FB),
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            padding: const EdgeInsets.fromLTRB(14, 4, 10, 4),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        key: const ValueKey('comment_composer_field'),
-                                        controller: _commentCtrl,
-                                        focusNode: _focusNode,
-                                        keyboardType: TextInputType.multiline,
-                                        textCapitalization: TextCapitalization.sentences,
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        style: TextStyle(fontSize: 14.5, color: fg, height: 1.35),
-                                        textInputAction: TextInputAction.send,
-                                        onSubmitted: (_) => _submitComment(),
-                                        decoration: InputDecoration(
-                                          hintText: 'Add a comment...',
-                                          hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                                          border: InputBorder.none,
-                                          isDense: true,
-                                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                                        ),
-                                      ),
-                                    ),
-                                    ValueListenableBuilder<bool>(
-                                      valueListenable: _composerExpanded,
-                                      builder: (_, expanded, __) {
-                                        if (expanded) return const SizedBox.shrink();
-                                        return Padding(
-                                          padding: const EdgeInsets.only(bottom: 3),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              GestureDetector(
-                                                onTap: _pickAndUploadCommentPhoto,
-                                                behavior: HitTestBehavior.opaque,
-                                                child: Padding(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-                                                  child: Icon(Icons.photo_outlined, size: 20, color: muted),
-                                                ),
-                                              ),
-                                              GestureDetector(
-                                                onTap: () {
-                                                  setState(() {
-                                                    _showRichDrawer = true;
-                                                    _richTab = 1;
-                                                  });
-                                                  _syncComposerState();
-                                                },
-                                                behavior: HitTestBehavior.opaque,
-                                                child: Container(
-                                                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                                                  decoration: BoxDecoration(
-                                                    borderRadius: BorderRadius.circular(7),
-                                                    border: Border.all(
-                                                      color: (_showRichDrawer && _richTab == 1)
-                                                          ? EnnvoColors.primaryBlue
-                                                          : muted.withValues(alpha: 0.45),
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    'GIF',
-                                                    style: TextStyle(
-                                                      fontSize: 9.8,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: (_showRichDrawer && _richTab == 1)
-                                                          ? EnnvoColors.primaryBlue
-                                                          : muted,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              GestureDetector(
-                                                onTap: () {
-                                                  setState(() => _showRichDrawer = !_showRichDrawer);
-                                                  _syncComposerState();
-                                                },
-                                                behavior: HitTestBehavior.opaque,
-                                                child: Padding(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-                                                  child: Icon(
-                                                    Icons.emoji_emotions_outlined,
-                                                    size: 20,
-                                                    color: _showRichDrawer ? EnnvoColors.primaryBlue : muted,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 2),
-                                              _buildSendOrMicButton(muted),
-                                            ],
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: ValueListenableBuilder<List<double>>(
+                                  valueListenable: _recordLevels,
+                                  builder: (_, levels, __) => Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      for (final lvl in levels)
+                                        AnimatedContainer(
+                                          duration: const Duration(milliseconds: 80),
+                                          width: 3,
+                                          height: 6 + (lvl * 22),
+                                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: EnnvoColors.danger,
+                                            borderRadius: BorderRadius.circular(4),
                                           ),
-                                        );
-                                      },
-                                    ),
-                                  ],
+                                        ),
+                                    ],
+                                  ),
                                 ),
-                                ValueListenableBuilder<bool>(
-                                  valueListenable: _composerExpanded,
-                                  builder: (_, expanded, __) {
-                                    return AnimatedSize(
-                                      duration: const Duration(milliseconds: 140),
-                                      curve: Curves.easeOutCubic,
-                                      child: expanded
-                                          ? Padding(
-                                              padding: const EdgeInsets.only(top: 4, bottom: 3),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '0:${_recordSec.toString().padLeft(2, '0')}',
+                                style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 10),
+                              GestureDetector(
+                                onTap: _stopAndSendVoice,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: EnnvoColors.primaryBlue,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const EnnvoSendIcon(size: 16, color: Colors.white),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: ValueListenableBuilder<Map<String, EnnvoUser>>(
+                                valueListenable: UserService.instance.liveUsers,
+                                builder: (_, liveMap, __) {
+                                  final liveMe = liveMap[widget.currentUser.uid] ?? widget.currentUser;
+                                  return EnnvoAvatar(
+                                    imageUrl: liveMe.avatar,
+                                    fallbackName: liveMe.name,
+                                    radius: 19,
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF3F6FB),
+                                  borderRadius: BorderRadius.circular(26),
+                                ),
+                                padding: const EdgeInsets.fromLTRB(14, 4, 10, 4),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Expanded(
+                                          child: TextField(
+                                            key: const ValueKey('comment_composer_field'),
+                                            controller: _commentCtrl,
+                                            focusNode: _focusNode,
+                                            keyboardType: TextInputType.multiline,
+                                            textCapitalization: TextCapitalization.sentences,
+                                            minLines: 1,
+                                            maxLines: 5,
+                                            style: TextStyle(fontSize: 14.5, color: fg, height: 1.35),
+                                            textInputAction: TextInputAction.send,
+                                            onSubmitted: (_) => _submitComment(),
+                                            decoration: InputDecoration(
+                                              hintText: 'Add a comment...',
+                                              hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                              border: InputBorder.none,
+                                              isDense: true,
+                                              contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                                            ),
+                                          ),
+                                        ),
+                                        ValueListenableBuilder<bool>(
+                                          valueListenable: _composerExpanded,
+                                          builder: (_, expanded, __) {
+                                            if (expanded) return const SizedBox.shrink();
+                                            return Padding(
+                                              padding: const EdgeInsets.only(bottom: 3),
                                               child: Row(
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
                                                   GestureDetector(
                                                     onTap: _pickAndUploadCommentPhoto,
                                                     behavior: HitTestBehavior.opaque,
                                                     child: Padding(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                                                      child: Icon(Icons.photo_outlined, size: 20.5, color: muted),
-                                                    ),
-                                                  ),
-                                                  GestureDetector(
-                                                    onTap: () {
-                                                      setState(() {
-                                                        _showRichDrawer = !(_showRichDrawer && _richTab == 1);
-                                                        _richTab = 1;
-                                                      });
-                                                      _syncComposerState();
-                                                    },
-                                                    behavior: HitTestBehavior.opaque,
-                                                    child: Container(
-                                                      margin: const EdgeInsets.symmetric(horizontal: 5),
-                                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                                                      decoration: BoxDecoration(
-                                                        borderRadius: BorderRadius.circular(7),
-                                                        border: Border.all(
-                                                          color: (_showRichDrawer && _richTab == 1)
-                                                              ? EnnvoColors.primaryBlue
-                                                              : muted.withValues(alpha: 0.45),
-                                                        ),
-                                                      ),
-                                                      child: Text(
-                                                        'GIF',
-                                                        style: TextStyle(
-                                                          fontSize: 10,
-                                                          fontWeight: FontWeight.w700,
-                                                          color: (_showRichDrawer && _richTab == 1)
-                                                              ? EnnvoColors.primaryBlue
-                                                              : muted,
-                                                        ),
-                                                      ),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                                                      child: Icon(Icons.photo_outlined, size: 20, color: muted),
                                                     ),
                                                   ),
                                                   GestureDetector(
@@ -1343,10 +1137,10 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                                                     },
                                                     behavior: HitTestBehavior.opaque,
                                                     child: Padding(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
                                                       child: Icon(
                                                         Icons.sticky_note_2_outlined,
-                                                        size: 20,
+                                                        size: 19.5,
                                                         color: (_showRichDrawer && _richTab == 0)
                                                             ? EnnvoColors.primaryBlue
                                                             : muted,
@@ -1356,38 +1150,225 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                                                   GestureDetector(
                                                     onTap: () {
                                                       setState(() {
-                                                        _showRichDrawer = !(_showRichDrawer && _richTab == 2);
-                                                        _richTab = 2;
+                                                        _showRichDrawer = !(_showRichDrawer && _richTab == 1);
+                                                        _richTab = 1;
                                                       });
                                                       _syncComposerState();
                                                     },
                                                     behavior: HitTestBehavior.opaque,
                                                     child: Padding(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
                                                       child: Icon(
                                                         Icons.emoji_emotions_outlined,
-                                                        size: 20.5,
-                                                        color: (_showRichDrawer && _richTab == 2)
+                                                        size: 20,
+                                                        color: (_showRichDrawer && _richTab == 1)
                                                             ? EnnvoColors.primaryBlue
                                                             : muted,
                                                       ),
                                                     ),
                                                   ),
-                                                  const Spacer(),
+                                                  const SizedBox(width: 2),
                                                   _buildSendOrMicButton(muted),
                                                 ],
                                               ),
-                                            )
-                                          : const SizedBox.shrink(),
-                                    );
-                                  },
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                    ValueListenableBuilder<bool>(
+                                      valueListenable: _composerExpanded,
+                                      builder: (_, expanded, __) {
+                                        return AnimatedSize(
+                                          duration: const Duration(milliseconds: 140),
+                                          curve: Curves.easeOutCubic,
+                                          child: expanded
+                                              ? Padding(
+                                                  padding: const EdgeInsets.only(top: 4, bottom: 3),
+                                                  child: Row(
+                                                    children: [
+                                                      GestureDetector(
+                                                        onTap: _pickAndUploadCommentPhoto,
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(Icons.photo_outlined, size: 20.5, color: muted),
+                                                        ),
+                                                      ),
+                                                      GestureDetector(
+                                                        onTap: () {
+                                                          setState(() {
+                                                            _showRichDrawer = !(_showRichDrawer && _richTab == 0);
+                                                            _richTab = 0;
+                                                          });
+                                                          _syncComposerState();
+                                                        },
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(
+                                                            Icons.sticky_note_2_outlined,
+                                                            size: 20,
+                                                            color: (_showRichDrawer && _richTab == 0)
+                                                                ? EnnvoColors.primaryBlue
+                                                                : muted,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      GestureDetector(
+                                                        onTap: () {
+                                                          setState(() {
+                                                            _showRichDrawer = !(_showRichDrawer && _richTab == 1);
+                                                            _richTab = 1;
+                                                          });
+                                                          _syncComposerState();
+                                                        },
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(
+                                                            Icons.emoji_emotions_outlined,
+                                                            size: 20.5,
+                                                            color: (_showRichDrawer && _richTab == 1)
+                                                                ? EnnvoColors.primaryBlue
+                                                                : muted,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const Spacer(),
+                                                      _buildSendOrMicButton(muted),
+                                                    ],
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: _showRichDrawer
+                      ? Container(
+                          height: 204,
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF131926) : const Color(0xFFF8FAFC),
+                            border: Border(
+                              top: BorderSide(
+                                color: isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                                child: Row(
+                                  children: [
+                                    for (final tab in [(0, 'Stickers'), (1, 'Big Emoji')])
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: GestureDetector(
+                                          onTap: () => setState(() => _richTab = tab.$1),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5.5),
+                                            decoration: BoxDecoration(
+                                              color: _richTab == tab.$1
+                                                  ? EnnvoColors.primaryBlue
+                                                  : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              tab.$2,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: _richTab == tab.$1 ? Colors.white : fg,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    const Spacer(),
+                                    GestureDetector(
+                                      onTap: () {
+                                        setState(() => _showRichDrawer = false);
+                                        _syncComposerState();
+                                      },
+                                      child: Icon(Icons.keyboard_arrow_down_rounded, size: 22, color: muted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                child: _richTab == 1
+                                    ? GridView.builder(
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: 6,
+                                          mainAxisSpacing: 8,
+                                          crossAxisSpacing: 8,
+                                        ),
+                                        itemCount: _bigEmojis.length,
+                                        itemBuilder: (_, i) => GestureDetector(
+                                          onTap: () => _submitComment(
+                                            mediaType: 'big_emoji',
+                                            bigEmoji: _bigEmojis[i],
+                                            overrideText: _bigEmojis[i],
+                                          ),
+                                          child: Center(
+                                            child: Text(_bigEmojis[i], style: const TextStyle(fontSize: 30)),
+                                          ),
+                                        ),
+                                      )
+                                    : GridView.builder(
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: 4,
+                                          mainAxisSpacing: 8,
+                                          crossAxisSpacing: 8,
+                                          childAspectRatio: 1.0,
+                                        ),
+                                        itemCount: _stickers.length,
+                                        itemBuilder: (_, i) {
+                                          final item = _stickers[i];
+                                          return GestureDetector(
+                                            onTap: () => _submitComment(
+                                              mediaType: 'sticker',
+                                              mediaUrl: item.url,
+                                              stickerType: item.type,
+                                              overrideText: item.title,
+                                            ),
+                                            child: Container(
+                                              padding: const EdgeInsets.all(6),
+                                              decoration: BoxDecoration(
+                                                color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.white,
+                                                borderRadius: BorderRadius.circular(16),
+                                              ),
+                                              child: EnnvoMediaImage(
+                                                source: item.url,
+                                                fit: BoxFit.contain,
+                                                errorWidget: (_) => Center(
+                                                  child: Text(item.fallbackEmoji ?? '✨', style: const TextStyle(fontSize: 28)),
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
         ],

@@ -158,7 +158,8 @@ class FeedService {
           .collection('posts')
           .orderBy('createdAt', descending: true)
           .limit(limitCount)
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 4));
       final list = snap.docs
           .map(ReelPost.fromDoc)
           .where((p) => p.privacy != 'private' && p.type != 'reel')
@@ -210,7 +211,8 @@ class FeedService {
           .collection('comments')
           .orderBy('createdAt', descending: true)
           .limit(8)
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 4));
       if (snap.docs.isEmpty) return null;
       final list = snap.docs.map((d) => ReelComment.fromMap(d.data(), fallbackId: d.id)).toList();
       for (final c in list) {

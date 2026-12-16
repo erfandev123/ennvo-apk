@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
@@ -59,6 +61,38 @@ class ChatService {
     _cachedRecentPeerIds = ids;
   }
 
+  Future<List<ChatConversation>> loadCachedConversations(String userId) async {
+    if (userId.isEmpty || userId.startsWith('demo-')) {
+      return demoConversations;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ennvo_cached_convs_$userId');
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final list = decoded
+            .whereType<Map>()
+            .map((e) => ChatConversation.fromMap(Map<String, dynamic>.from(e)))
+            .toList();
+        _recordRecentPeers(list, userId);
+        return list;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _saveCachedConversations(String userId, List<ChatConversation> convs) async {
+    if (userId.isEmpty || userId.startsWith('demo-')) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'ennvo_cached_convs_$userId',
+        jsonEncode(convs.take(30).map((e) => e.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
   Stream<List<ChatConversation>> subscribeConversations(String userId) {
     if (userId.isEmpty || userId.startsWith('demo-')) {
       _recordRecentPeers(demoConversations, userId);
@@ -76,6 +110,7 @@ class ChatService {
         return tb.compareTo(ta);
       });
       _recordRecentPeers(list, userId);
+      _saveCachedConversations(userId, list);
       return list;
     });
   }
