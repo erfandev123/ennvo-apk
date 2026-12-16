@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
+import 'user_service.dart';
 
 class ReelsService {
   ReelsService._();
@@ -285,6 +286,59 @@ class ReelsService {
     }
   }
 
+  Future<void> _emitActivityNotification({
+    String? recipientUid,
+    required EnnvoUser actor,
+    required String type,
+    String targetType = 'post',
+    String? postId,
+    String? postMedia,
+    String? targetId,
+    String? commentId,
+    String? parentId,
+    String content = '',
+  }) async {
+    if (actor.isDemo || actor.uid.isEmpty) return;
+    if (postId != null && (postId.startsWith('showcase-') || postId.startsWith('demo-'))) return;
+    try {
+      var targetOwner = (recipientUid ?? '').trim();
+      var media = (postMedia ?? '').trim();
+      var resolvedTargetType = targetType;
+
+      if ((targetOwner.isEmpty || media.isEmpty) && postId != null && postId.isNotEmpty) {
+        final pDoc = await _db.collection('posts').doc(postId).get();
+        if (pDoc.exists) {
+          final p = ReelPost.fromDoc(pDoc);
+          if (targetOwner.isEmpty) targetOwner = p.authorId;
+          if (media.isEmpty) {
+            media = p.thumbnailUrl ?? (p.media.isNotEmpty ? p.media.first : '');
+          }
+          if (resolvedTargetType == 'post' && p.type == 'reel') {
+            resolvedTargetType = 'reel';
+          }
+        }
+      }
+
+      if (targetOwner.isEmpty || targetOwner == actor.uid || targetOwner.startsWith('demo-')) return;
+
+      await _db.collection('notifications').doc(targetOwner).collection('items').add({
+        'type': type,
+        'targetType': resolvedTargetType,
+        'actorId': actor.uid,
+        'actorName': actor.name,
+        'actorAvatar': actor.avatar,
+        'content': content.trim(),
+        if (postId != null && postId.isNotEmpty) 'postId': postId,
+        if (media.isNotEmpty) 'postMedia': media,
+        if (targetId != null && targetId.isNotEmpty) 'targetId': targetId,
+        if (commentId != null && commentId.isNotEmpty) 'commentId': commentId,
+        if (parentId != null && parentId.isNotEmpty) 'parentId': parentId,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
   Future<void> toggleLike({
     required String postId,
     required EnnvoUser user,
@@ -304,6 +358,13 @@ class ReelsService {
         'userAvatar': user.avatar,
       });
       await postRef.update({'likesCount': FieldValue.increment(1)});
+      unawaited(
+        _emitActivityNotification(
+          actor: user,
+          type: 'like',
+          postId: postId,
+        ),
+      );
     }
   }
 
@@ -321,6 +382,13 @@ class ReelsService {
     } else {
       await favRef.set({'createdAt': FieldValue.serverTimestamp()});
       await postRef.update({'favoritesCount': FieldValue.increment(1)});
+      unawaited(
+        _emitActivityNotification(
+          actor: user,
+          type: 'save',
+          postId: postId,
+        ),
+      );
     }
   }
 
@@ -340,17 +408,26 @@ class ReelsService {
       await userRepostRef.delete();
       await postRef.update({'repostsCount': FieldValue.increment(-1)});
     } else {
+      final cleanNote = (note ?? '').trim();
       final payload = {
         'createdAt': FieldValue.serverTimestamp(),
         'userId': user.uid,
         'userName': user.name,
         'userAvatar': user.avatar,
-        'text': (note ?? '').trim(),
+        'text': cleanNote,
       };
       await repostRef.set(payload);
       await userRepostRef.set(payload);
       if (!currentlyReposted) {
         await postRef.update({'repostsCount': FieldValue.increment(1)});
+        unawaited(
+          _emitActivityNotification(
+            actor: user,
+            type: 'repost',
+            postId: postId,
+            content: cleanNote,
+          ),
+        );
       }
     }
   }
@@ -386,6 +463,15 @@ class ReelsService {
       });
       await meRef.set({'followingCount': FieldValue.increment(1)}, SetOptions(merge: true));
       await themRef.set({'followersCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      unawaited(
+        _emitActivityNotification(
+          recipientUid: targetUserId,
+          actor: currentUser,
+          type: 'follow',
+          targetType: 'profile',
+          content: 'started following you',
+        ),
+      );
     }
   }
 
@@ -441,7 +527,7 @@ class ReelsService {
     final clean = text.trim();
     if (clean.isEmpty && mediaUrl == null && bigEmoji == null) return;
 
-    await _db.collection('posts').doc(postId).collection('comments').add({
+    final addedRef = await _db.collection('posts').doc(postId).collection('comments').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorAvatar': user.avatar,
@@ -466,6 +552,61 @@ class ReelsService {
     await _db.collection('posts').doc(postId).update({
       'commentsCount': FieldValue.increment(1),
     });
+
+    final preview = clean.isNotEmpty ? clean : 'Sent a $mediaType';
+    unawaited(() async {
+      // Notify post owner for top-level comment, or parent comment author + post owner for replies
+      if (parentId != null && parentId.isNotEmpty) {
+        try {
+          final parentSnap = await _db
+              .collection('posts')
+              .doc(postId)
+              .collection('comments')
+              .doc(parentId)
+              .get();
+          final parentAuthor = parentSnap.data()?['authorId']?.toString();
+          await _emitActivityNotification(
+            recipientUid: parentAuthor,
+            actor: user,
+            type: 'comment_reply',
+            targetType: 'comment',
+            postId: postId,
+            targetId: addedRef.id,
+            commentId: addedRef.id,
+            parentId: parentId,
+            content: preview,
+          );
+        } catch (_) {}
+      } else {
+        await _emitActivityNotification(
+          actor: user,
+          type: 'comment',
+          postId: postId,
+          targetId: addedRef.id,
+          commentId: addedRef.id,
+          content: preview,
+        );
+      }
+
+      // Notify @mentioned handles inside comment
+      final handles = extractMentionHandles(clean);
+      for (final h in handles.take(5)) {
+        final mentioned = await UserService.instance.fetchUserByUsername(h);
+        if (mentioned != null && mentioned.uid != user.uid) {
+          await _emitActivityNotification(
+            recipientUid: mentioned.uid,
+            actor: user,
+            type: 'comment_mention',
+            targetType: 'comment',
+            postId: postId,
+            targetId: addedRef.id,
+            commentId: addedRef.id,
+            parentId: parentId,
+            content: preview,
+          );
+        }
+      }
+    }());
   }
 
   Future<void> toggleCommentLike({
@@ -644,6 +785,15 @@ class ReelsService {
     } else {
       await likeRef.set({'createdAt': FieldValue.serverTimestamp(), 'userId': user.uid});
       await repostRef.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      unawaited(
+        _emitActivityNotification(
+          recipientUid: repostOwnerId,
+          actor: user,
+          type: 'repost_like',
+          targetType: 'repost',
+          postId: postId,
+        ),
+      );
     }
   }
 
@@ -684,7 +834,7 @@ class ReelsService {
     final clean = text.trim();
     if (clean.isEmpty || user.isDemo || postId.startsWith('showcase-')) return;
     final repostRef = _db.collection('posts').doc(postId).collection('reposts').doc(repostOwnerId);
-    await repostRef.collection('replies').add({
+    final added = await repostRef.collection('replies').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorAvatar': user.avatar,
@@ -692,6 +842,46 @@ class ReelsService {
       'createdAt': FieldValue.serverTimestamp(),
     });
     await repostRef.set({'repliesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+    unawaited(
+      _emitActivityNotification(
+        recipientUid: repostOwnerId,
+        actor: user,
+        type: 'repost_reply',
+        targetType: 'repost',
+        postId: postId,
+        targetId: added.id,
+        content: clean,
+      ),
+    );
+  }
+
+  Future<void> editRepostReply({
+    required String postId,
+    required String repostOwnerId,
+    required String replyId,
+    required String newText,
+  }) async {
+    final clean = newText.trim();
+    if (clean.isEmpty || postId.startsWith('showcase-') || replyId.startsWith('demo-')) return;
+    await _db
+        .collection('posts')
+        .doc(postId)
+        .collection('reposts')
+        .doc(repostOwnerId)
+        .collection('replies')
+        .doc(replyId)
+        .update({'text': clean, 'editedAt': FieldValue.serverTimestamp()});
+  }
+
+  Future<void> deleteRepostReply({
+    required String postId,
+    required String repostOwnerId,
+    required String replyId,
+  }) async {
+    if (postId.startsWith('showcase-') || replyId.startsWith('demo-')) return;
+    final repostRef = _db.collection('posts').doc(postId).collection('reposts').doc(repostOwnerId);
+    await repostRef.collection('replies').doc(replyId).delete();
+    await repostRef.set({'repliesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
   }
 
   Future<void> incrementViewCount(String postId, String userId) async {

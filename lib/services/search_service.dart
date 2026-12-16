@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import 'user_service.dart';
 
 class SearchService {
   SearchService._();
@@ -77,9 +78,12 @@ class SearchService {
       final list = snap.docs.map(EnnvoUser.fromDoc).toList();
       final resolved = list.isEmpty ? fallbackCreators : list;
       _cachedUsers = resolved;
+      UserService.instance.seedUsers(resolved);
       return resolved;
     } catch (_) {
-      return _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
+      final fallback = _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
+      UserService.instance.seedUsers(fallback);
+      return fallback;
     }
   }
 

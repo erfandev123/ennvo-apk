@@ -192,3 +192,53 @@ class EnnvoSearchSkeletonList extends StatelessWidget {
     );
   }
 }
+
+class EnnvoConversationSkeletonList extends StatelessWidget {
+  final int count;
+  const EnnvoConversationSkeletonList({super.key, this.count = 6});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 92),
+      itemCount: count,
+      itemBuilder: (_, idx) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            const EnnvoShimmerBox(
+              width: 52,
+              height: 52,
+              borderRadius: BorderRadius.all(Radius.circular(999)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  EnnvoShimmerBox(
+                    width: idx.isEven ? 145 : 175,
+                    height: 13.5,
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  ),
+                  const SizedBox(height: 7),
+                  EnnvoShimmerBox(
+                    width: idx.isEven ? 210 : 165,
+                    height: 11,
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            const EnnvoShimmerBox(
+              width: 36,
+              height: 10,
+              borderRadius: BorderRadius.all(Radius.circular(8)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

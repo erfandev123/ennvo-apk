@@ -24,6 +24,7 @@ import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
+import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../reels/reels_screen.dart';
 
@@ -637,15 +638,21 @@ class _ChatScreenState extends State<ChatScreen> {
     final baseBg = isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F9FF);
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-
-    final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
-    final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
     final hasCustomTheme = (_conv.themeValue ?? '').isNotEmpty;
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: ennvoSystemOverlayStyle(isDarkSurface: isDark || hasCustomTheme),
-      child: Scaffold(
-        backgroundColor: baseBg,
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        final livePeer = (!_conv.isGroup && _peerId.isNotEmpty)
+            ? (liveMap[_peerId] ?? _peerUser)
+            : _peerUser;
+        final peerName = livePeer?.name ?? _conv.displayTitle(widget.currentUser.uid);
+        final peerAvatar = livePeer?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: ennvoSystemOverlayStyle(isDarkSurface: isDark || hasCustomTheme),
+          child: Scaffold(
+            backgroundColor: baseBg,
         appBar: AppBar(
           backgroundColor: isDark
               ? EnnvoColors.darkSurface.withValues(alpha: 0.92)
@@ -656,7 +663,7 @@ class _ChatScreenState extends State<ChatScreen> {
             onTap: () {
               if (!_conv.isGroup && widget.onOpenProfile != null && _peerId.isNotEmpty) {
                 widget.onOpenProfile!(
-                  _peerUser ??
+                  livePeer ??
                       EnnvoUser(
                         uid: _peerId,
                         name: peerName,
@@ -675,8 +682,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   imageUrl: peerAvatar,
                   fallbackName: peerName,
                   radius: 19,
-                  showOnlineDot: !_conv.isGroup && (_peerUser?.isOnline ?? true),
-                  isOnline: _peerUser?.isOnline ?? true,
+                  showOnlineDot: !_conv.isGroup && (livePeer?.isOnline ?? true),
+                  isOnline: livePeer?.isOnline ?? true,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -693,12 +700,12 @@ class _ChatScreenState extends State<ChatScreen> {
                               style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: fg),
                             ),
                           ),
-                          if (_peerUser != null) ...[
+                          if (livePeer != null) ...[
                             const SizedBox(width: 4),
                             EnnvoUserBadges(
-                              isVerified: _peerUser!.isVerified,
-                              isCeo: _peerUser!.isCeo,
-                              isCreator: _peerUser!.isCreator,
+                              isVerified: livePeer.isVerified,
+                              isCeo: livePeer.isCeo,
+                              isCreator: livePeer.isCreator,
                               size: 14,
                             ),
                           ],
@@ -707,10 +714,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       Text(
                         _conv.isGroup
                             ? '${_conv.participantIds.length} members'
-                            : ((_peerUser?.isOnline ?? false) ? 'Active now' : 'Ennvo Chat'),
+                            : ((livePeer?.isOnline ?? false) ? 'Active now' : 'Ennvo Chat'),
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: (!_conv.isGroup && (_peerUser?.isOnline ?? false))
+                          color: (!_conv.isGroup && (livePeer?.isOnline ?? false))
                               ? EnnvoColors.success
                               : muted,
                         ),
@@ -759,7 +766,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       _latestMessages = messages;
 
                       if (snapshot.connectionState == ConnectionState.waiting && messages.isEmpty) {
-                        return const Center(child: CircularProgressIndicator(color: EnnvoColors.primaryBlue));
+                        return const EnnvoConversationSkeletonList(count: 6);
                       }
 
                       if (messages.isEmpty) {
@@ -1231,6 +1238,8 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       ),
+        );
+      },
     );
   }
 

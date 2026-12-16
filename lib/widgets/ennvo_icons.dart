@@ -42,24 +42,78 @@ class _VerifiedBadgePainter extends CustomPainter {
       ..close();
 
     final rect = Offset.zero & size;
+
+    // Subtle luminous sapphire outer aura for verified prestige
+    final haloPaint = Paint()
+      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.42)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 1.8 * s);
+    canvas.drawPath(path, haloPaint);
+
     final fillPaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFF38BDF8), Color(0xFF0A84FF), Color(0xFF1D6BFF)],
+        stops: [0.0, 0.34, 0.72, 1.0],
+        colors: [
+          Color(0xFF93C5FD),
+          Color(0xFF38BDF8),
+          Color(0xFF0A84FF),
+          Color(0xFF1D4ED8),
+        ],
       ).createShader(rect);
     canvas.drawPath(path, fillPaint);
+
+    // Subtle upper glossy specular sheen inside badge
+    canvas.save();
+    canvas.clipPath(path);
+    final sheenPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Colors.white.withValues(alpha: 0.34),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height * 0.56));
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(10.5 * s, 6.2 * s),
+        width: 17.5 * s,
+        height: 9.5 * s,
+      ),
+      sheenPaint,
+    );
+    canvas.restore();
+
+    // Crisp luminous inner edge highlight
+    final rimPaint = Paint()
+      ..color = const Color(0xFFE0F2FE).withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.75 * s;
+    canvas.drawPath(path, rimPaint);
+
+    // Soft check drop shadow + crisp white checkmark
+    final check = Path()
+      ..moveTo(7.4 * s, 12.15 * s)
+      ..lineTo(10.5 * s, 15.25 * s)
+      ..lineTo(16.75 * s, 9.0 * s);
+
+    canvas.drawPath(
+      check.shift(Offset(0, 0.45 * s)),
+      Paint()
+        ..color = const Color(0xFF0F172A).withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.25 * s
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
 
     final checkPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.05 * s
+      ..strokeWidth = 2.15 * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final check = Path()
-      ..moveTo(7.4 * s, 12.1 * s)
-      ..lineTo(10.5 * s, 15.2 * s)
-      ..lineTo(16.7 * s, 9.0 * s);
     canvas.drawPath(check, checkPaint);
   }
 

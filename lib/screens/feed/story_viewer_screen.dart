@@ -46,6 +46,17 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   bool _sending = false;
   bool _deleting = false;
   bool _showHeartBurst = false;
+  bool _isClosing = false;
+
+  void _closeViewer([dynamic result]) {
+    if (_isClosing || !mounted) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    _isClosing = true;
+    _progressCtrl.stop();
+    _videoCtrl?.pause();
+    Navigator.of(context).pop(result);
+  }
 
   @override
   void initState() {
@@ -54,7 +65,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
     _index = widget.initialIndex.clamp(0, _stories.length - 1);
     _progressCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 6))
       ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
+        if (status == AnimationStatus.completed && !_isClosing) {
           _nextStory();
         }
       });
@@ -140,15 +151,17 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   }
 
   void _nextStory() {
+    if (_isClosing || !mounted) return;
     if (_index < _stories.length - 1) {
       setState(() => _index += 1);
       _syncCurrentStoryMedia();
     } else {
-      Navigator.of(context).pop();
+      _closeViewer();
     }
   }
 
   void _prevStory() {
+    if (_isClosing || !mounted) return;
     if (_index > 0) {
       setState(() => _index -= 1);
       _syncCurrentStoryMedia();
@@ -192,7 +205,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       if (!mounted) return;
       _stories.removeAt(_index);
       if (_stories.isEmpty) {
-        Navigator.of(context).pop(true);
+        _closeViewer(true);
         return;
       }
       if (_index >= _stories.length) {
@@ -384,275 +397,284 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                 padding: EdgeInsets.fromLTRB(6, topPad + 6, 6, 8),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(30),
-                  child: GestureDetector(
-                    onLongPressStart: (_) {
-                      _progressCtrl.stop();
-                      _videoCtrl?.pause();
-                    },
-                    onLongPressEnd: (_) {
-                      _progressCtrl.forward();
-                      _videoCtrl?.play();
-                    },
-                    onDoubleTap: _toggleLikeStory,
-                    onVerticalDragEnd: (details) {
-                      if ((details.primaryVelocity ?? 0) > 350) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    onTapUp: (details) {
-                      if (_replyFocus.hasFocus) {
-                        _replyFocus.unfocus();
-                        return;
-                      }
-                      final width = MediaQuery.of(context).size.width;
-                      if (details.localPosition.dx < width * 0.3) {
-                        _prevStory();
-                      } else {
-                        _nextStory();
-                      }
-                    },
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const ColoredBox(color: Colors.black),
-                        if (story.isVideo && story.mediaUrl.isNotEmpty)
-                          Center(
-                            child: _videoReady && _videoCtrl != null
-                                ? AspectRatio(
-                                    aspectRatio: _videoCtrl!.value.aspectRatio > 0
-                                        ? _videoCtrl!.value.aspectRatio
-                                        : 9 / 16,
-                                    child: VideoPlayer(_videoCtrl!),
-                                  )
-                                : const CircularProgressIndicator(color: EnnvoColors.skyAccent),
-                          )
-                        else if (story.mediaUrl.isNotEmpty)
-                          Center(
-                            child: EnnvoMediaImage(
-                              source: story.mediaUrl,
-                              fit: BoxFit.contain,
-                              width: double.infinity,
-                              height: double.infinity,
-                              errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
-                            ),
-                          )
-                        else
-                          Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [_parseBg(story.bgColor), EnnvoColors.darkRoyalBlue],
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(horizontal: 28),
-                            child: Text(
-                              story.text,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 25,
-                                fontWeight: FontWeight.w500,
-                                height: 1.35,
-                              ),
-                            ),
-                          ),
-
-                        // Soft top & bottom scrim inside rounded card
-                        IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0.0, 0.22, 0.76, 1.0],
-                                colors: [
-                                  Colors.black.withValues(alpha: 0.56),
-                                  Colors.transparent,
-                                  Colors.transparent,
-                                  Colors.black.withValues(alpha: 0.52),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        if (story.mediaUrl.isNotEmpty && story.text.trim().isNotEmpty)
-                          Positioned(
-                            left: 16,
-                            right: 16,
-                            bottom: 18,
-                            child: Center(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.52),
-                                  borderRadius: BorderRadius.circular(18),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onLongPressStart: (_) {
+                          if (_isClosing) return;
+                          _progressCtrl.stop();
+                          _videoCtrl?.pause();
+                        },
+                        onLongPressEnd: (_) {
+                          if (_isClosing || !mounted) return;
+                          _progressCtrl.forward();
+                          _videoCtrl?.play();
+                        },
+                        onDoubleTap: _toggleLikeStory,
+                        onVerticalDragEnd: (details) {
+                          if ((details.primaryVelocity ?? 0) > 350) {
+                            _closeViewer();
+                          }
+                        },
+                        onTapUp: (details) {
+                          if (_isClosing) return;
+                          if (_replyFocus.hasFocus) {
+                            _replyFocus.unfocus();
+                            return;
+                          }
+                          final width = MediaQuery.of(context).size.width;
+                          if (details.localPosition.dx < width * 0.3) {
+                            _prevStory();
+                          } else {
+                            _nextStory();
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            const ColoredBox(color: Colors.black),
+                            if (story.isVideo && story.mediaUrl.isNotEmpty)
+                              Center(
+                                child: _videoReady && _videoCtrl != null
+                                    ? AspectRatio(
+                                        aspectRatio: _videoCtrl!.value.aspectRatio > 0
+                                            ? _videoCtrl!.value.aspectRatio
+                                            : 9 / 16,
+                                        child: VideoPlayer(_videoCtrl!),
+                                      )
+                                    : const CircularProgressIndicator(color: EnnvoColors.skyAccent),
+                              )
+                            else if (story.mediaUrl.isNotEmpty)
+                              Center(
+                                child: EnnvoMediaImage(
+                                  source: story.mediaUrl,
+                                  fit: BoxFit.contain,
+                                  width: double.infinity,
+                                  height: double.infinity,
+                                  errorWidget: (_) => ColoredBox(color: _parseBg(story.bgColor)),
                                 ),
+                              )
+                            else
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [_parseBg(story.bgColor), EnnvoColors.darkRoyalBlue],
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 28),
                                 child: Text(
                                   story.text,
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(color: Colors.white, fontSize: 14.5),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+
+                            // Soft top & bottom scrim inside rounded card
+                            IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    stops: const [0.0, 0.22, 0.76, 1.0],
+                                    colors: [
+                                      Colors.black.withValues(alpha: 0.56),
+                                      Colors.transparent,
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.52),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
 
-                        if (_showHeartBurst)
-                          const Center(
-                            child: EnnvoHeartIcon(
-                              size: 86,
-                              color: EnnvoColors.primaryBlue,
-                              filled: true,
-                              glow: true,
-                            ),
-                          ),
+                            if (story.mediaUrl.isNotEmpty && story.text.trim().isNotEmpty)
+                              Positioned(
+                                left: 16,
+                                right: 16,
+                                bottom: 18,
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.52),
+                                      borderRadius: BorderRadius.circular(18),
+                                    ),
+                                    child: Text(
+                                      story.text,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(color: Colors.white, fontSize: 14.5),
+                                    ),
+                                  ),
+                                ),
+                              ),
 
-                        // Top inside card: Progress bars + Author info + Delete (own) + Audio Mute + Close X
-                        Positioned(
-                          top: 12,
-                          left: 12,
-                          right: 8,
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(right: 4),
-                                child: AnimatedBuilder(
-                                  animation: _progressCtrl,
-                                  builder: (_, __) => Row(
-                                    children: List.generate(_stories.length, (i) {
-                                      final val = i < _index ? 1.0 : (i == _index ? _progressCtrl.value : 0.0);
-                                      return Expanded(
-                                        child: Container(
-                                          height: 2.8,
-                                          margin: const EdgeInsets.symmetric(horizontal: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white.withValues(alpha: 0.28),
-                                            borderRadius: BorderRadius.circular(2),
+                            if (_showHeartBurst)
+                              const Center(
+                                child: EnnvoHeartIcon(
+                                  size: 86,
+                                  color: EnnvoColors.primaryBlue,
+                                  filled: true,
+                                  glow: true,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+
+                      // Top bar placed OUTSIDE story GestureDetector so hold/tap on X or actions never triggers story gestures or black screen!
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        right: 8,
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: AnimatedBuilder(
+                                animation: _progressCtrl,
+                                builder: (_, __) => Row(
+                                  children: List.generate(_stories.length, (i) {
+                                    final val = i < _index ? 1.0 : (i == _index ? _progressCtrl.value : 0.0);
+                                    return Expanded(
+                                      child: Container(
+                                        height: 2.8,
+                                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.28),
+                                          borderRadius: BorderRadius.circular(2),
+                                        ),
+                                        child: FractionallySizedBox(
+                                          alignment: Alignment.centerLeft,
+                                          widthFactor: val,
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(2),
+                                            ),
                                           ),
-                                          child: FractionallySizedBox(
-                                            alignment: Alignment.centerLeft,
-                                            widthFactor: val,
-                                            child: Container(
-                                              decoration: BoxDecoration(
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                EnnvoAvatar(
+                                  imageUrl: story.authorAvatar,
+                                  fallbackName: story.authorName,
+                                  radius: 17,
+                                  ringColor: EnnvoColors.primaryBlue,
+                                  ringWidth: 1.5,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              story.authorName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
                                                 color: Colors.white,
-                                                borderRadius: BorderRadius.circular(2),
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w500,
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      );
-                                    }),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  EnnvoAvatar(
-                                    imageUrl: story.authorAvatar,
-                                    fallbackName: story.authorName,
-                                    radius: 17,
-                                    ringColor: EnnvoColors.primaryBlue,
-                                    ringWidth: 1.5,
-                                  ),
-                                  const SizedBox(width: 9),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
+                                          EnnvoUserBadges(
+                                            isVerified: story.authorVerified,
+                                            isCeo: story.authorCeo,
+                                            isCreator: story.authorCreator,
+                                            size: 14,
+                                          ),
+                                        ],
+                                      ),
+                                      Row(
+                                        children: [
+                                          Text(
+                                            formatRelativeTime(story.createdAt),
+                                            style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 11),
+                                          ),
+                                          if (story.songTitle != null && story.songTitle!.trim().isNotEmpty) ...[
+                                            const SizedBox(width: 6),
                                             Flexible(
-                                              child: Text(
-                                                story.authorName,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                            ),
-                                            EnnvoUserBadges(
-                                              isVerified: story.authorVerified,
-                                              isCeo: story.authorCeo,
-                                              isCreator: story.authorCreator,
-                                              size: 14,
-                                            ),
-                                          ],
-                                        ),
-                                        Row(
-                                          children: [
-                                            Text(
-                                              formatRelativeTime(story.createdAt),
-                                              style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 11),
-                                            ),
-                                            if (story.songTitle != null && story.songTitle!.trim().isNotEmpty) ...[
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: GestureDetector(
-                                                  onTap: () => _openStoryAudioSheet(story),
-                                                  child: Text(
-                                                    '♪ ${story.songTitle}',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      color: EnnvoColors.skyAccent,
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.w500,
-                                                    ),
+                                              child: GestureDetector(
+                                                onTap: () => _openStoryAudioSheet(story),
+                                                child: Text(
+                                                  '♪ ${story.songTitle}',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: EnnvoColors.skyAccent,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w500,
                                                   ),
                                                 ),
                                               ),
-                                            ],
+                                            ),
                                           ],
-                                        ),
-                                      ],
-                                    ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
-                                  if (hasSong)
-                                    ValueListenableBuilder<bool>(
-                                      valueListenable: EnnvoAudioPlaybackService.instance.isMuted,
-                                      builder: (_, muted, __) => IconButton(
-                                        onPressed: EnnvoAudioPlaybackService.instance.toggleMute,
-                                        tooltip: muted ? 'Unmute Song' : 'Mute Song',
-                                        visualDensity: VisualDensity.compact,
-                                        icon: Icon(
-                                          muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                                          color: Colors.white,
-                                          size: 20,
-                                        ),
+                                ),
+                                if (hasSong)
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: EnnvoAudioPlaybackService.instance.isMuted,
+                                    builder: (_, muted, __) => IconButton(
+                                      onPressed: EnnvoAudioPlaybackService.instance.toggleMute,
+                                      tooltip: muted ? 'Unmute Song' : 'Mute Song',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(
+                                        muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                        color: Colors.white,
+                                        size: 20,
                                       ),
                                     ),
-                                  IconButton(
-                                    onPressed: () => _openStoryAudioSheet(story),
-                                    tooltip: 'Story Audio',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.music_note_rounded, color: Colors.white, size: 21),
                                   ),
-                                  if (isOwnStory)
-                                    IconButton(
-                                      onPressed: () => _confirmDeleteStory(story),
-                                      tooltip: 'Delete Story',
-                                      visualDensity: VisualDensity.compact,
-                                      icon: const EnnvoDeleteIcon(size: 20, color: Color(0xFFFCA5A5)),
-                                    ),
+                                IconButton(
+                                  onPressed: () => _openStoryAudioSheet(story),
+                                  tooltip: 'Story Audio',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.music_note_rounded, color: Colors.white, size: 21),
+                                ),
+                                if (isOwnStory)
                                   IconButton(
-                                    onPressed: () => Navigator.of(context).pop(),
-                                    tooltip: 'Close',
+                                    onPressed: () => _confirmDeleteStory(story),
+                                    tooltip: 'Delete Story',
                                     visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 23),
+                                    icon: const EnnvoDeleteIcon(size: 20, color: Color(0xFFFCA5A5)),
                                   ),
-                                ],
-                              ),
-                            ],
-                          ),
+                                IconButton(
+                                  onPressed: _closeViewer,
+                                  tooltip: 'Close',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.close_rounded, color: Colors.white, size: 23),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),

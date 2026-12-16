@@ -152,6 +152,25 @@ class FeedService {
     });
   }
 
+  Future<List<ReelPost>> refreshFeedPosts({int limitCount = 40}) async {
+    try {
+      final snap = await _db
+          .collection('posts')
+          .orderBy('createdAt', descending: true)
+          .limit(limitCount)
+          .get();
+      final list = snap.docs
+          .map(ReelPost.fromDoc)
+          .where((p) => p.privacy != 'private' && p.type != 'reel')
+          .toList();
+      if (list.isNotEmpty) {
+        await _saveCachedFeedPosts(list);
+        return list;
+      }
+    } catch (_) {}
+    return loadCachedFeedPosts();
+  }
+
   Stream<List<StoryItem>> subscribeStories() {
     return _db
         .collection('stories')

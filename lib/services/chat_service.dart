@@ -584,6 +584,8 @@ class EnnvoActivityNotification {
   final String? postId;
   final String? postMedia;
   final String? targetId;
+  final String? commentId;
+  final String? parentId;
   final bool isRead;
   final DateTime? createdAt;
 
@@ -598,6 +600,8 @@ class EnnvoActivityNotification {
     this.postId,
     this.postMedia,
     this.targetId,
+    this.commentId,
+    this.parentId,
     this.isRead = false,
     this.createdAt,
   });
@@ -619,6 +623,8 @@ class EnnvoActivityNotification {
       postId: map['postId']?.toString(),
       postMedia: map['postMedia']?.toString(),
       targetId: map['targetId']?.toString(),
+      commentId: map['commentId']?.toString(),
+      parentId: map['parentId']?.toString(),
       isRead: map['isRead'] == true,
       createdAt: parsed,
     );

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/story_item.dart';
@@ -10,13 +11,16 @@ import '../../services/chat_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/search_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
+import '../../widgets/ennvo_skeletons.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../feed/story_viewer_screen.dart';
 import 'activity_screen.dart';
@@ -37,13 +41,26 @@ class MessagesScreen extends StatefulWidget {
 }
 
 class _MessagesScreenState extends State<MessagesScreen> {
+  static const String _pinnedKey = 'ennvo_pinned_friends_v1';
+  static const String _mutedKey = 'ennvo_muted_friends_v1';
+  static const String _hiddenKey = 'ennvo_hidden_friends_v1';
+
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _convScrollCtrl = ScrollController();
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<List<EnnvoActivityNotification>>? _notifsSub;
+  StreamSubscription<List<ChatConversation>>? _convsSub;
 
   List<EnnvoUser> _activePeople = [];
   List<StoryItem> _stories = [];
   List<EnnvoActivityNotification> _notifications = [];
+  List<ChatConversation> _conversations = [];
+  bool _convsLoading = true;
+  int _visibleConvCount = 24;
+
+  Set<String> _pinnedFriendIds = {};
+  Set<String> _mutedFriendIds = {};
+  Set<String> _hiddenFriendIds = {};
 
   bool _searchExpanded = false;
   String _query = '';
@@ -57,7 +74,39 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _isOnline = widget.currentUser.isOnline;
     _privacyMode = widget.currentUser.privacyMode;
     _myStatusNote = widget.currentUser.statusNote;
+    _convScrollCtrl.addListener(_onConvScroll);
+    _loadFriendPrefs();
     _loadPeople();
+    _convsSub = ChatService.instance
+        .subscribeConversations(widget.currentUser.uid)
+        .listen((convs) {
+      if (!mounted) return;
+      final peerSeeds = <EnnvoUser>[];
+      for (final c in convs) {
+        if (c.isGroup) continue;
+        final pid = c.otherParticipantId(widget.currentUser.uid);
+        if (pid.isEmpty || pid == widget.currentUser.uid) continue;
+        final name = c.displayTitle(widget.currentUser.uid);
+        final avatar = c.displayAvatar(widget.currentUser.uid);
+        peerSeeds.add(
+          UserService.instance.resolveLiveUser(pid) ??
+              EnnvoUser(
+                uid: pid,
+                name: name,
+                username: sanitizeUsername(name),
+                email: '',
+                avatar: avatar,
+              ),
+        );
+      }
+      if (peerSeeds.isNotEmpty) {
+        UserService.instance.seedUsers(peerSeeds);
+      }
+      setState(() {
+        _conversations = convs;
+        _convsLoading = false;
+      });
+    });
     _storiesSub = FeedService.instance.subscribeStories().listen((items) {
       if (mounted) setState(() => _stories = items);
     });
@@ -68,11 +117,80 @@ class _MessagesScreenState extends State<MessagesScreen> {
     });
   }
 
-  Future<void> _loadPeople() async {
-    final users = await SearchService.instance.fetchUsersDirectory(limitCount: 35);
+  void _onConvScroll() {
+    if (!_convScrollCtrl.hasClients) return;
+    if (_convScrollCtrl.position.pixels >=
+        _convScrollCtrl.position.maxScrollExtent - 260) {
+      if (_visibleConvCount < _conversations.length) {
+        setState(() => _visibleConvCount += 16);
+      }
+    }
+  }
+
+  Future<void> _loadFriendPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _activePeople = users.where((u) => u.uid != widget.currentUser.uid).toList();
+      _pinnedFriendIds = (prefs.getStringList(_pinnedKey) ?? const []).toSet();
+      _mutedFriendIds = (prefs.getStringList(_mutedKey) ?? const []).toSet();
+      _hiddenFriendIds = (prefs.getStringList(_hiddenKey) ?? const []).toSet();
+    });
+  }
+
+  Future<void> _saveFriendPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_pinnedKey, _pinnedFriendIds.toList());
+    await prefs.setStringList(_mutedKey, _mutedFriendIds.toList());
+    await prefs.setStringList(_hiddenKey, _hiddenFriendIds.toList());
+  }
+
+  Future<void> _loadPeople() async {
+    final cached = SearchService.instance.cachedUsers;
+    if (cached.isNotEmpty && mounted) {
+      setState(() {
+        _activePeople = cached.where((u) => u.uid != widget.currentUser.uid).toList();
+      });
+    }
+
+    final results = await Future.wait([
+      SearchService.instance.fetchUsersDirectory(limitCount: 80),
+      UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false),
+      UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true),
+    ]);
+
+    final byId = <String, EnnvoUser>{};
+    for (final list in results) {
+      for (final u in list) {
+        if (u.uid.isEmpty || u.uid == widget.currentUser.uid) continue;
+        byId[u.uid] = u;
+      }
+    }
+    for (final c in _conversations) {
+      if (c.isGroup) continue;
+      final pid = c.otherParticipantId(widget.currentUser.uid);
+      if (pid.isEmpty || pid == widget.currentUser.uid) continue;
+      byId.putIfAbsent(
+        pid,
+        () => EnnvoUser(
+          uid: pid,
+          name: c.displayTitle(widget.currentUser.uid),
+          username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
+          email: '',
+          avatar: c.displayAvatar(widget.currentUser.uid),
+        ),
+      );
+    }
+    if (byId.isEmpty) {
+      for (final u in SearchService.fallbackCreators) {
+        if (u.uid != widget.currentUser.uid) byId[u.uid] = u;
+      }
+    }
+
+    final merged = byId.values.toList();
+    UserService.instance.seedUsers(merged);
+    if (!mounted) return;
+    setState(() {
+      _activePeople = merged;
     });
   }
 
@@ -80,6 +198,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
   void dispose() {
     _storiesSub?.cancel();
     _notifsSub?.cancel();
+    _convsSub?.cancel();
+    _convScrollCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -238,6 +358,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _openCreateGroupSheet() async {
+    if (_activePeople.isEmpty) {
+      _loadPeople();
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
@@ -249,6 +372,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
     var uploadingPhoto = false;
     var creating = false;
 
+    final livePeople = _buildStoryStripFriends(UserService.instance.liveUsers.value)
+        .map((e) => e.user)
+        .toList();
+    final basePeople = livePeople.isNotEmpty
+        ? livePeople
+        : _activePeople.where((u) => !_hiddenFriendIds.contains(u.uid)).toList();
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -257,8 +387,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
         builder: (ctx, setSheetState) {
           final q = filterCtrl.text.trim().toLowerCase();
           final candidates = q.isEmpty
-              ? _activePeople
-              : _activePeople
+              ? basePeople
+              : basePeople
                   .where((u) =>
                       u.name.toLowerCase().contains(q) ||
                       u.username.toLowerCase().contains(q))
@@ -377,65 +507,176 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         ],
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                      child: Row(
-                        children: [
-                          GestureDetector(
-                            onTap: uploadingPhoto ? null : pickGroupPhoto,
-                            child: Container(
-                              width: 58,
-                              height: 58,
-                              decoration: BoxDecoration(
-                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.35),
-                                ),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: uploadingPhoto
-                                  ? const Center(
-                                      child: SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                    // Live Group Card Preview (Photo + Name + Members)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: nameCtrl,
+                      builder: (_, nameVal, __) {
+                        final liveTitle = nameVal.text.trim().isEmpty
+                            ? 'New Ennvo Group'
+                            : nameVal.text.trim();
+                        return Container(
+                          margin: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: isDark
+                                  ? [
+                                      EnnvoColors.primaryBlue.withValues(alpha: 0.20),
+                                      Colors.white.withValues(alpha: 0.04),
+                                    ]
+                                  : [
+                                      EnnvoColors.primaryBlue.withValues(alpha: 0.11),
+                                      Colors.white.withValues(alpha: 0.92),
+                                    ],
+                            ),
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: EnnvoColors.primaryBlue.withValues(alpha: 0.22),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              GestureDetector(
+                                onTap: uploadingPhoto ? null : pickGroupPhoto,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: 58,
+                                      height: 58,
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
+                                        ),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.white.withValues(alpha: 0.6),
+                                          width: 1.5,
+                                        ),
                                       ),
-                                    )
-                                  : (groupAvatarUrl != null && groupAvatarUrl!.isNotEmpty
-                                      ? EnnvoMediaImage(source: groupAvatarUrl!, fit: BoxFit.cover)
-                                      : const Column(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            Icon(Icons.add_a_photo_rounded, color: EnnvoColors.primaryBlue, size: 20),
-                                            SizedBox(height: 2),
-                                            Text('Photo', style: TextStyle(fontSize: 9.5, color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w600)),
-                                          ],
-                                        )),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: nameCtrl,
-                              style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w500),
-                              decoration: InputDecoration(
-                                hintText: 'Group name (e.g. Dhaka Squad)',
-                                hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                                filled: true,
-                                fillColor: isDark
-                                    ? Colors.white.withValues(alpha: 0.08)
-                                    : Colors.black.withValues(alpha: 0.05),
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(18),
-                                  borderSide: BorderSide.none,
+                                      clipBehavior: Clip.antiAlias,
+                                      child: uploadingPhoto
+                                          ? const Center(
+                                              child: SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            )
+                                          : (groupAvatarUrl != null && groupAvatarUrl!.isNotEmpty
+                                              ? EnnvoMediaImage(source: groupAvatarUrl!, fit: BoxFit.cover)
+                                              : Center(
+                                                  child: nameVal.text.trim().isNotEmpty
+                                                      ? Text(
+                                                          nameVal.text.trim()[0].toUpperCase(),
+                                                          style: const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 22,
+                                                            fontWeight: FontWeight.w800,
+                                                          ),
+                                                        )
+                                                      : const Icon(
+                                                          Icons.groups_2_rounded,
+                                                          color: Colors.white,
+                                                          size: 26,
+                                                        ),
+                                                )),
+                                    ),
+                                    Positioned(
+                                      right: -2,
+                                      bottom: -2,
+                                      child: Container(
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: EnnvoColors.primaryBlue,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: isDark ? EnnvoColors.darkSurface : Colors.white,
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 11),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      liveTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: fg,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      selected.isEmpty
+                                          ? 'Tap photo & pick friends below'
+                                          : '${selected.length + 1} members · Live preview',
+                                      style: TextStyle(fontSize: 12, color: muted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (selected.isNotEmpty)
+                                SizedBox(
+                                  width: (selected.take(3).length * 16 + 14).toDouble(),
+                                  height: 28,
+                                  child: Stack(
+                                    children: [
+                                      for (var i = 0; i < selected.take(3).length; i++)
+                                        Positioned(
+                                          right: i * 14.0,
+                                          child: EnnvoAvatar(
+                                            imageUrl: selected[i].avatar,
+                                            fallbackName: selected[i].name,
+                                            radius: 13,
+                                            ringColor: isDark ? EnnvoColors.darkSurface : Colors.white,
+                                            ringWidth: 1.5,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                            ],
                           ),
-                        ],
+                        );
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                      child: TextField(
+                        controller: nameCtrl,
+                        style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w500),
+                        decoration: InputDecoration(
+                          hintText: 'Group name (e.g. Dhaka Squad)',
+                          hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                          prefixIcon: const Icon(Icons.edit_rounded, size: 18, color: EnnvoColors.primaryBlue),
+                          filled: true,
+                          fillColor: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.05),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
                       ),
                     ),
                     if (selected.isNotEmpty)
@@ -970,41 +1211,227 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
-  List<_StoryStripFriend> _buildStoryStripFriends() {
+  void _openFriendHoldMenu({required EnnvoUser user, ChatConversation? conv}) {
+    HapticFeedback.mediumImpact();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final isPinned = _pinnedFriendIds.contains(user.uid);
+    final isMuted = _mutedFriendIds.contains(user.uid) ||
+        (conv != null && conv.mutedBy.contains(widget.currentUser.uid));
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: muted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                child: Row(
+                  children: [
+                    EnnvoAvatar(
+                      imageUrl: user.avatar,
+                      fallbackName: user.name,
+                      radius: 22,
+                      showOnlineDot: user.isOnline,
+                      isOnline: user.isOnline,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  user.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: fg),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              EnnvoUserBadges(
+                                isVerified: user.isVerified,
+                                isCeo: user.isCeo,
+                                isCreator: user.isCreator,
+                                size: 14,
+                              ),
+                            ],
+                          ),
+                          Text('@${user.username}', style: TextStyle(fontSize: 12.5, color: muted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: muted.withValues(alpha: 0.16)),
+              ListTile(
+                leading: Icon(
+                  isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  color: EnnvoColors.primaryBlue,
+                ),
+                title: Text(isPinned ? 'Unpin Friend' : 'Pin to Top', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  setState(() {
+                    if (isPinned) {
+                      _pinnedFriendIds.remove(user.uid);
+                    } else {
+                      _pinnedFriendIds.add(user.uid);
+                    }
+                  });
+                  _saveFriendPrefs();
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                  color: EnnvoColors.primaryBlue,
+                ),
+                title: Text(isMuted ? 'Unmute Notifications' : 'Mute Notifications', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  setState(() {
+                    if (isMuted) {
+                      _mutedFriendIds.remove(user.uid);
+                    } else {
+                      _mutedFriendIds.add(user.uid);
+                    }
+                  });
+                  await _saveFriendPrefs();
+                  if (conv != null && !conv.id.startsWith('demo-')) {
+                    await ChatService.instance.toggleMuteConversation(
+                      conversationId: conv.id,
+                      myUid: widget.currentUser.uid,
+                      mute: !isMuted,
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                leading: const EnnvoSendIcon(size: 19, color: EnnvoColors.primaryBlue),
+                title: Text('Open Chat', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  if (conv != null) {
+                    _openConv(conv);
+                  } else {
+                    _openDirectUser(user);
+                  }
+                },
+              ),
+              if (user.uid.isNotEmpty)
+                ListTile(
+                  leading: Icon(Icons.person_outline_rounded, color: fg),
+                  title: Text('View Profile', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    widget.onOpenProfile(user);
+                  },
+                ),
+              ListTile(
+                leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
+                title: Text(
+                  conv != null ? 'Delete Chat & Hide' : 'Remove from List',
+                  style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  setState(() {
+                    _hiddenFriendIds.add(user.uid);
+                    _pinnedFriendIds.remove(user.uid);
+                    _conversations.removeWhere((c) => !c.isGroup && c.otherParticipantId(widget.currentUser.uid) == user.uid);
+                  });
+                  await _saveFriendPrefs();
+                  if (conv != null && !conv.id.startsWith('demo-')) {
+                    await ChatService.instance.deleteConversation(conv.id);
+                  }
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<_StoryStripFriend> _buildStoryStripFriends(Map<String, EnnvoUser> liveMap) {
     final map = <String, _StoryStripFriend>{};
     for (final s in _stories) {
-      if (s.authorId == widget.currentUser.uid) continue;
-      map.putIfAbsent(
-        s.authorId,
-        () => _StoryStripFriend(
-          user: EnnvoUser(
+      if (s.authorId == widget.currentUser.uid || _hiddenFriendIds.contains(s.authorId)) {
+        continue;
+      }
+      final resolved = liveMap[s.authorId] ??
+          EnnvoUser(
             uid: s.authorId,
             name: s.authorName,
             username: s.authorName.toLowerCase().replaceAll(' ', ''),
             email: '',
             avatar: s.authorAvatar,
             isVerified: s.authorVerified,
-          ),
-          stories: [],
-        ),
+          );
+      map.putIfAbsent(
+        s.authorId,
+        () => _StoryStripFriend(user: resolved, stories: []),
       );
       map[s.authorId]!.stories.add(s);
     }
-    for (final u in _activePeople) {
+    for (final raw in _activePeople) {
+      if (raw.uid == widget.currentUser.uid || _hiddenFriendIds.contains(raw.uid)) continue;
+      final u = liveMap[raw.uid] ?? raw;
       if (map.containsKey(u.uid)) {
         map[u.uid] = _StoryStripFriend(user: u, stories: map[u.uid]!.stories);
       } else {
         map[u.uid] = _StoryStripFriend(user: u, stories: const []);
       }
     }
+    for (final c in _conversations) {
+      if (c.isGroup) continue;
+      final pid = c.otherParticipantId(widget.currentUser.uid);
+      if (pid.isEmpty || pid == widget.currentUser.uid || _hiddenFriendIds.contains(pid)) continue;
+      final u = liveMap[pid] ??
+          EnnvoUser(
+            uid: pid,
+            name: c.displayTitle(widget.currentUser.uid),
+            username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
+            email: '',
+            avatar: c.displayAvatar(widget.currentUser.uid),
+          );
+      map.putIfAbsent(pid, () => _StoryStripFriend(user: u, stories: const []));
+    }
     final list = map.values.toList();
     list.sort((a, b) {
+      final aPinned = _pinnedFriendIds.contains(a.user.uid);
+      final bPinned = _pinnedFriendIds.contains(b.user.uid);
+      if (aPinned != bPinned) return aPinned ? -1 : 1;
       final aHas = a.stories.isNotEmpty;
       final bHas = b.stories.isNotEmpty;
       if (aHas != bHas) return aHas ? -1 : 1;
       if (a.user.statusNote.isNotEmpty != b.user.statusNote.isNotEmpty) {
         return a.user.statusNote.isNotEmpty ? -1 : 1;
       }
+      if (a.user.isOnline != b.user.isOnline) return a.user.isOnline ? -1 : 1;
       return 0;
     });
     return list;
@@ -1018,414 +1445,475 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final headerButtonBg = isDark
         ? Colors.white.withValues(alpha: 0.1)
         : Colors.white.withValues(alpha: 0.78);
-    final storyFriends = _buildStoryStripFriends();
 
-    final unreadActCount = _notifications.where((n) => !n.isRead).length;
-    final latestAct = _notifications.isNotEmpty
-        ? '${_notifications.first.actorName} ${_notifications.first.content}'
-        : 'Notifications & alerts';
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        final me = liveMap[widget.currentUser.uid] ?? widget.currentUser;
+        final storyFriends = _buildStoryStripFriends(liveMap);
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
-      child: Scaffold(
-        body: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: const [0.0, 0.34, 0.8],
-              colors: isDark
-                  ? const [Color(0xFF0E2347), Color(0xFF0A101C), EnnvoColors.darkCanvas]
-                  : const [Color(0xFFDCEEFF), Color(0xFFF3F8FF), Colors.white],
-            ),
-          ),
-          child: SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                // Header: Group (left), Chats v + status dot (center), Search (right)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                  child: _searchExpanded
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _searchCtrl,
-                                autofocus: true,
-                                onChanged: (v) => setState(() => _query = v),
-                                style: TextStyle(fontSize: 14.5, color: fg),
-                                decoration: InputDecoration(
-                                  hintText: 'Search friends or messages...',
-                                  hintStyle: TextStyle(color: muted, fontSize: 13.5),
-                                  prefixIcon: Padding(
-                                    padding: const EdgeInsets.only(left: 12, right: 8),
-                                    child: EnnvoSearchIcon(size: 18, color: muted, bold: true),
-                                  ),
-                                  prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                  filled: true,
-                                  fillColor: isDark
-                                      ? Colors.white.withValues(alpha: 0.08)
-                                      : Colors.white.withValues(alpha: 0.9),
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(999),
-                                    borderSide: BorderSide.none,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() {
-                                  _query = '';
-                                  _searchExpanded = false;
-                                });
-                              },
-                              child: const Text(
-                                'Cancel',
-                                style: TextStyle(
-                                  color: EnnvoColors.primaryBlue,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            GestureDetector(
-                              onTap: _openCreateGroupSheet,
-                              child: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: headerButtonBg,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(Icons.group_add_rounded, color: fg, size: 21),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: _openPresencePrivacySheet,
-                              behavior: HitTestBehavior.opaque,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'Chats',
-                                      style: TextStyle(
-                                        fontSize: 21,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.4,
-                                        color: fg,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Icon(Icons.keyboard_arrow_down_rounded, color: muted, size: 20),
-                                    if (_isOnline) ...[
-                                      const SizedBox(width: 4),
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          color: EnnvoColors.skyAccent,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => setState(() => _searchExpanded = true),
-                              child: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: headerButtonBg,
-                                  shape: BoxShape.circle,
-                                ),
-                                alignment: Alignment.center,
-                                child: EnnvoSearchIcon(size: 19, color: fg, bold: true),
-                              ),
-                            ),
-                          ],
-                        ),
+        final unreadActCount = _notifications.where((n) => !n.isRead).length;
+        final latestAct = _notifications.isNotEmpty
+            ? '${liveMap[_notifications.first.actorId]?.name ?? _notifications.first.actorName} ${_notifications.first.content}'
+            : 'Notifications & alerts';
+
+        final q = _query.trim().toLowerCase();
+        final filteredConvs = _conversations.where((c) {
+          final otherId = c.isGroup ? '' : c.otherParticipantId(me.uid);
+          if (!c.isGroup && _hiddenFriendIds.contains(otherId)) return false;
+          if (q.isEmpty) return true;
+          final livePeer = otherId.isNotEmpty ? liveMap[otherId] : null;
+          final title = (livePeer?.name ?? c.displayTitle(me.uid)).toLowerCase();
+          return title.contains(q) || c.lastMessage.toLowerCase().contains(q);
+        }).toList();
+
+        filteredConvs.sort((a, b) {
+          final aPeer = a.isGroup ? '' : a.otherParticipantId(me.uid);
+          final bPeer = b.isGroup ? '' : b.otherParticipantId(me.uid);
+          final aPinned = aPeer.isNotEmpty && _pinnedFriendIds.contains(aPeer);
+          final bPinned = bPeer.isNotEmpty && _pinnedFriendIds.contains(bPeer);
+          if (aPinned != bPinned) return aPinned ? -1 : 1;
+          final ta = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          return tb.compareTo(ta);
+        });
+
+        final visibleConvs = filteredConvs.take(_visibleConvCount).toList();
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
+          child: Scaffold(
+            body: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.34, 0.8],
+                  colors: isDark
+                      ? const [Color(0xFF0E2347), Color(0xFF0A101C), EnnvoColors.darkCanvas]
+                      : const [Color(0xFFDCEEFF), Color(0xFFF3F8FF), Colors.white],
                 ),
-
-                // Stories + Floating Notes Horizontal Strip
-                if (!_searchExpanded)
-                  SizedBox(
-                    height: 132,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: storyFriends.length + 1,
-                      separatorBuilder: (_, __) => const SizedBox(width: 14),
-                      itemBuilder: (_, idx) {
-                        if (idx == 0) {
-                          return _CurrentUserNoteStorySlot(
-                            currentUser: widget.currentUser,
-                            noteText: _myStatusNote,
-                            isDark: isDark,
-                            fg: fg,
-                            muted: muted,
-                            onTapNote: _openStatusNoteModal,
-                            onTapCreateStory: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => ReelStoryStudioScreen(
-                                    currentUser: widget.currentUser,
-                                    initialMode: 'Story',
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        }
-
-                        final item = storyFriends[idx - 1];
-                        return _FriendNoteStorySlot(
-                          friend: item.user,
-                          hasStory: item.stories.isNotEmpty,
-                          isDark: isDark,
-                          fg: fg,
-                          onTapNote: () => _openFriendNoteSheet(item.user),
-                          onTapAvatar: () {
-                            if (item.stories.isNotEmpty) {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => StoryViewerScreen(
-                                    stories: item.stories,
-                                    initialIndex: 0,
-                                    currentUser: widget.currentUser,
-                                  ),
-                                ),
-                              );
-                            } else {
-                              _openDirectUser(item.user);
-                            }
-                          },
-                        );
-                      },
-                    ),
-                  ),
-
-                // Borderless Activity Row + Conversations Stream
-                Expanded(
-                  child: StreamBuilder<List<ChatConversation>>(
-                    stream: ChatService.instance.subscribeConversations(widget.currentUser.uid),
-                    builder: (context, snapshot) {
-                      final all = snapshot.data ?? const <ChatConversation>[];
-                      final q = _query.trim().toLowerCase();
-                      final list = q.isEmpty
-                          ? all
-                          : all.where((c) {
-                              final title = c.displayTitle(widget.currentUser.uid).toLowerCase();
-                              return title.contains(q) || c.lastMessage.toLowerCase().contains(q);
-                            }).toList();
-
-                      if (snapshot.connectionState == ConnectionState.waiting && list.isEmpty) {
-                        return const Center(
-                          child: CircularProgressIndicator(color: EnnvoColors.primaryBlue),
-                        );
-                      }
-
-                      return ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 92),
-                        itemCount: (q.isEmpty ? 1 : 0) + list.length + (list.isEmpty ? 1 : 0),
-                        itemBuilder: (_, idx) {
-                          if (q.isEmpty && idx == 0) {
-                            return InkWell(
-                              onTap: _openActivitySheet,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 52,
-                                      height: 52,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFF43F5E),
-                                        shape: BoxShape.circle,
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    // Header: Group (left), Chats v + status dot (center), Search (right)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                      child: _searchExpanded
+                          ? Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _searchCtrl,
+                                    autofocus: true,
+                                    onChanged: (v) => setState(() => _query = v),
+                                    style: TextStyle(fontSize: 14.5, color: fg),
+                                    decoration: InputDecoration(
+                                      hintText: 'Search friends or messages...',
+                                      hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                                      prefixIcon: Padding(
+                                        padding: const EdgeInsets.only(left: 12, right: 8),
+                                        child: EnnvoSearchIcon(size: 18, color: muted, bold: true),
                                       ),
-                                      child: const Icon(
-                                        Icons.auto_awesome_rounded,
-                                        color: Colors.white,
-                                        size: 25,
+                                      prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      filled: true,
+                                      fillColor: isDark
+                                          ? Colors.white.withValues(alpha: 0.08)
+                                          : Colors.white.withValues(alpha: 0.9),
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(999),
+                                        borderSide: BorderSide.none,
                                       ),
                                     ),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Activity',
-                                            style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: unreadActCount > 0 ? FontWeight.w700 : FontWeight.w500,
-                                              color: fg,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            latestAct,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              color: unreadActCount > 0 ? fg : muted,
-                                              fontWeight: unreadActCount > 0 ? FontWeight.w500 : FontWeight.w400,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (unreadActCount > 0)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFF43F5E),
-                                          borderRadius: BorderRadius.circular(999),
-                                        ),
-                                        child: Text(
-                                          unreadActCount > 9 ? '9+' : '$unreadActCount',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            );
-                          }
-
-                          final convIdx = q.isEmpty ? idx - 1 : idx;
-                          if (list.isEmpty) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 48),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  EnnvoIonChatIcon(size: 40, color: muted.withValues(alpha: 0.35)),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    q.isEmpty ? 'No conversations yet' : 'No chats found for "$q"',
-                                    style: TextStyle(fontSize: 15, color: fg),
+                                TextButton(
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() {
+                                      _query = '';
+                                      _searchExpanded = false;
+                                    });
+                                  },
+                                  child: const Text(
+                                    'Cancel',
+                                    style: TextStyle(
+                                      color: EnnvoColors.primaryBlue,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ],
-                              ),
-                            );
-                          }
-
-                          final conv = list[convIdx];
-                          final title = conv.displayTitle(widget.currentUser.uid);
-                          final avatar = conv.displayAvatar(widget.currentUser.uid);
-                          final unread = conv.unreadFor(widget.currentUser.uid);
-                          final otherId = conv.otherParticipantId(widget.currentUser.uid);
-                          final peerOnline = !conv.isGroup &&
-                              _activePeople.any((p) => p.uid == otherId && p.isOnline);
-
-                          return InkWell(
-                            onTap: () => _openConv(conv),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                              child: Row(
-                                children: [
-                                  EnnvoAvatar(
-                                    imageUrl: avatar,
-                                    fallbackName: title,
-                                    radius: 27,
-                                    showOnlineDot: peerOnline,
-                                    isOnline: peerOnline,
+                                ),
+                              ],
+                            )
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                GestureDetector(
+                                  onTap: _openCreateGroupSheet,
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: headerButtonBg,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(Icons.group_add_rounded, color: fg, size: 21),
                                   ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                ),
+                                GestureDetector(
+                                  onTap: _openPresencePrivacySheet,
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          'Chats',
                                           style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500,
+                                            fontSize: 21,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.4,
                                             color: fg,
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          conv.lastMessage.isNotEmpty
-                                              ? conv.lastMessage
-                                              : 'Start a conversation',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: unread > 0 ? fg : muted,
-                                            fontWeight: unread > 0 ? FontWeight.w500 : FontWeight.w400,
+                                        const SizedBox(width: 4),
+                                        Icon(Icons.keyboard_arrow_down_rounded, color: muted, size: 20),
+                                        if (_isOnline) ...[
+                                          const SizedBox(width: 4),
+                                          Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: const BoxDecoration(
+                                              color: EnnvoColors.skyAccent,
+                                              shape: BoxShape.circle,
+                                            ),
                                           ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () => setState(() => _searchExpanded = true),
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: headerButtonBg,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: EnnvoSearchIcon(size: 19, color: fg, bold: true),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+
+                    // Stories + Floating Notes + Friends Horizontal Strip
+                    if (!_searchExpanded)
+                      SizedBox(
+                        height: 132,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: storyFriends.length + 1,
+                          separatorBuilder: (_, __) => const SizedBox(width: 14),
+                          itemBuilder: (_, idx) {
+                            if (idx == 0) {
+                              return _CurrentUserNoteStorySlot(
+                                currentUser: me,
+                                noteText: _myStatusNote,
+                                isDark: isDark,
+                                fg: fg,
+                                muted: muted,
+                                onTapNote: _openStatusNoteModal,
+                                onTapCreateStory: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => ReelStoryStudioScreen(
+                                        currentUser: me,
+                                        initialMode: 'Story',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            }
+
+                            final item = storyFriends[idx - 1];
+                            final friend = liveMap[item.user.uid] ?? item.user;
+                            return _FriendNoteStorySlot(
+                              friend: friend,
+                              hasStory: item.stories.isNotEmpty,
+                              isPinned: _pinnedFriendIds.contains(friend.uid),
+                              isMuted: _mutedFriendIds.contains(friend.uid),
+                              isDark: isDark,
+                              fg: fg,
+                              onTapNote: () => _openFriendNoteSheet(friend),
+                              onLongPress: () => _openFriendHoldMenu(user: friend),
+                              onTapAvatar: () {
+                                if (item.stories.isNotEmpty) {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => StoryViewerScreen(
+                                        stories: item.stories,
+                                        initialIndex: 0,
+                                        currentUser: me,
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  _openDirectUser(friend);
+                                }
+                              },
+                            );
+                          },
+                        ),
+                      ),
+
+                    // Borderless Activity Row + Lazy Shimmer / Conversations List
+                    Expanded(
+                      child: _convsLoading && visibleConvs.isEmpty
+                          ? const EnnvoConversationSkeletonList(count: 6)
+                          : ListView.builder(
+                              controller: _convScrollCtrl,
+                              padding: const EdgeInsets.only(bottom: 92),
+                              itemCount: (q.isEmpty ? 1 : 0) +
+                                  visibleConvs.length +
+                                  (visibleConvs.isEmpty ? 1 : 0),
+                              itemBuilder: (_, idx) {
+                                if (q.isEmpty && idx == 0) {
+                                  return InkWell(
+                                    onTap: _openActivitySheet,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 52,
+                                            height: 52,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFFF43F5E),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: const Icon(
+                                              Icons.auto_awesome_rounded,
+                                              color: Colors.white,
+                                              size: 25,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  'Activity',
+                                                  style: TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: unreadActCount > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                    color: fg,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  latestAct,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: unreadActCount > 0 ? fg : muted,
+                                                    fontWeight: unreadActCount > 0 ? FontWeight.w500 : FontWeight.w400,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (unreadActCount > 0)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF43F5E),
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                unreadActCount > 9 ? '9+' : '$unreadActCount',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }
+
+                                final convIdx = q.isEmpty ? idx - 1 : idx;
+                                if (visibleConvs.isEmpty) {
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 48),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        EnnvoIonChatIcon(size: 40, color: muted.withValues(alpha: 0.35)),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          q.isEmpty ? 'No conversations yet' : 'No chats found for "$q"',
+                                          style: TextStyle(fontSize: 15, color: fg),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+
+                                final conv = visibleConvs[convIdx];
+                                final otherId = conv.otherParticipantId(me.uid);
+                                final livePeer = (!conv.isGroup && otherId.isNotEmpty)
+                                    ? liveMap[otherId]
+                                    : null;
+                                final title = livePeer?.name ?? conv.displayTitle(me.uid);
+                                final avatar = livePeer?.avatar ?? conv.displayAvatar(me.uid);
+                                final unread = conv.unreadFor(me.uid);
+                                final peerOnline = !conv.isGroup &&
+                                    ((livePeer?.isOnline ?? false) ||
+                                        _activePeople.any((p) => p.uid == otherId && p.isOnline));
+                                final isPinned = otherId.isNotEmpty && _pinnedFriendIds.contains(otherId);
+                                final isMuted = (otherId.isNotEmpty && _mutedFriendIds.contains(otherId)) ||
+                                    conv.mutedBy.contains(me.uid);
+                                final peerObj = livePeer ??
+                                    EnnvoUser(
+                                      uid: otherId,
+                                      name: title,
+                                      username: sanitizeUsername(title),
+                                      email: '',
+                                      avatar: avatar,
+                                      isOnline: peerOnline,
+                                    );
+
+                                return InkWell(
+                                  onTap: () => _openConv(conv),
+                                  onLongPress: conv.isGroup
+                                      ? null
+                                      : () => _openFriendHoldMenu(user: peerObj, conv: conv),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        EnnvoAvatar(
+                                          imageUrl: avatar,
+                                          fallbackName: title,
+                                          radius: 27,
+                                          showOnlineDot: peerOnline,
+                                          isOnline: peerOnline,
+                                        ),
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      title,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 15,
+                                                        fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                        color: fg,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (livePeer != null) ...[
+                                                    const SizedBox(width: 4),
+                                                    EnnvoUserBadges(
+                                                      isVerified: livePeer.isVerified,
+                                                      isCeo: livePeer.isCeo,
+                                                      isCreator: livePeer.isCreator,
+                                                      size: 13.5,
+                                                    ),
+                                                  ],
+                                                  if (isPinned) ...[
+                                                    const SizedBox(width: 5),
+                                                    const Icon(Icons.push_pin_rounded, size: 13, color: EnnvoColors.primaryBlue),
+                                                  ],
+                                                  if (isMuted) ...[
+                                                    const SizedBox(width: 4),
+                                                    Icon(Icons.notifications_off_rounded, size: 13, color: muted),
+                                                  ],
+                                                ],
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                conv.lastMessage.isNotEmpty
+                                                    ? conv.lastMessage
+                                                    : 'Start a conversation',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: unread > 0 ? fg : muted,
+                                                  fontWeight: unread > 0 ? FontWeight.w500 : FontWeight.w400,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Column(
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              formatRelativeTime(conv.updatedAt),
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: unread > 0 ? EnnvoColors.primaryBlue : muted,
+                                              ),
+                                            ),
+                                            if (unread > 0) ...[
+                                              const SizedBox(height: 5),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: EnnvoColors.primaryBlue,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  unread > 99 ? '99+' : '$unread',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        formatRelativeTime(conv.updatedAt),
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: unread > 0 ? EnnvoColors.primaryBlue : muted,
-                                        ),
-                                      ),
-                                      if (unread > 0) ...[
-                                        const SizedBox(height: 5),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: EnnvoColors.primaryBlue,
-                                            borderRadius: BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            unread > 99 ? '99+' : '$unread',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
-                          );
-                        },
-                      );
-                    },
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1532,18 +2020,24 @@ class _CurrentUserNoteStorySlot extends StatelessWidget {
 class _FriendNoteStorySlot extends StatelessWidget {
   final EnnvoUser friend;
   final bool hasStory;
+  final bool isPinned;
+  final bool isMuted;
   final bool isDark;
   final Color fg;
   final VoidCallback onTapNote;
   final VoidCallback onTapAvatar;
+  final VoidCallback? onLongPress;
 
   const _FriendNoteStorySlot({
     required this.friend,
     required this.hasStory,
+    this.isPinned = false,
+    this.isMuted = false,
     required this.isDark,
     required this.fg,
     required this.onTapNote,
     required this.onTapAvatar,
+    this.onLongPress,
   });
 
   @override
@@ -1559,6 +2053,7 @@ class _FriendNoteStorySlot extends StatelessWidget {
             children: [
               GestureDetector(
                 onTap: onTapAvatar,
+                onLongPress: onLongPress,
                 child: Container(
                   padding: const EdgeInsets.all(2.5),
                   decoration: BoxDecoration(
@@ -1576,6 +2071,8 @@ class _FriendNoteStorySlot extends StatelessWidget {
                     imageUrl: friend.avatar,
                     fallbackName: friend.name,
                     radius: 38,
+                    showOnlineDot: friend.isOnline,
+                    isOnline: friend.isOnline,
                     ringColor: isDark ? EnnvoColors.darkCanvas : Colors.white,
                     ringWidth: 2.5,
                   ),
@@ -1586,12 +2083,33 @@ class _FriendNoteStorySlot extends StatelessWidget {
                   top: -12,
                   child: GestureDetector(
                     onTap: onTapNote,
+                    onLongPress: onLongPress,
                     child: _FloatingNoteBubble(
                       text: friend.statusNote.trim(),
                       isPlaceholder: false,
                       isDark: isDark,
                       fg: fg,
                       muted: fg,
+                    ),
+                  ),
+                ),
+              if (isPinned || isMuted)
+                Positioned(
+                  right: -2,
+                  top: 2,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF171E2E) : Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(color: Colors.black.withValues(alpha: 0.16), blurRadius: 4),
+                      ],
+                    ),
+                    child: Icon(
+                      isPinned ? Icons.push_pin_rounded : Icons.notifications_off_rounded,
+                      size: 11,
+                      color: isPinned ? EnnvoColors.primaryBlue : Colors.grey,
                     ),
                   ),
                 ),

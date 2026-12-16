@@ -6,6 +6,7 @@ import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
@@ -14,6 +15,7 @@ import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../create/post_maker_screen.dart';
 import '../create/reel_story_studio_screen.dart';
+import '../search/search_screen.dart';
 import 'story_viewer_screen.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -37,6 +39,7 @@ class FeedScreen extends StatefulWidget {
 }
 
 class _FeedScreenState extends State<FeedScreen> {
+  final ScrollController _scrollCtrl = ScrollController();
   StreamSubscription<List<ReelPost>>? _postsSub;
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<Set<String>>? _followingSub;
@@ -45,12 +48,28 @@ class _FeedScreenState extends State<FeedScreen> {
   List<StoryItem> _stories = [];
   Set<String> _followingIds = {};
   Set<String> _hiddenIds = {};
+  int _visibleCount = 8;
   bool _loading = true;
+  bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     _init();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 480) {
+      final totalVisible = _posts.where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private').length;
+      if (_visibleCount < totalVisible) {
+        setState(() {
+          _visibleCount = (_visibleCount + 8).clamp(8, totalVisible);
+        });
+      }
+    }
   }
 
   Future<void> _init() async {
@@ -85,8 +104,26 @@ class _FeedScreenState extends State<FeedScreen> {
     });
   }
 
+  Future<void> _handleRefresh() async {
+    HapticFeedback.lightImpact();
+    if (mounted) setState(() => _refreshing = true);
+    try {
+      final fresh = await FeedService.instance.refreshFeedPosts();
+      if (mounted) {
+        setState(() {
+          _posts = fresh.where((p) => p.type != 'reel').toList();
+          _visibleCount = 8;
+          _refreshing = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   @override
   void dispose() {
+    _scrollCtrl.dispose();
     _postsSub?.cancel();
     _storiesSub?.cancel();
     _followingSub?.cancel();
@@ -116,11 +153,27 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  void _openHashtagSearch(String tag) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SearchScreen(
+          currentUser: widget.currentUser,
+          onOpenProfile: widget.onOpenProfile,
+          initialQuery: tag,
+          initialTab: 'Posts',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final visiblePosts = _posts.where((p) => !_hiddenIds.contains(p.id)).toList();
+    final allVisible = _posts
+        .where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private')
+        .toList();
+    final visiblePosts = allVisible.take(_visibleCount).toList();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
@@ -140,13 +193,12 @@ class _FeedScreenState extends State<FeedScreen> {
             bottom: false,
             child: RefreshIndicator(
               color: EnnvoColors.primaryBlue,
-              onRefresh: () async {
-                final fresh = await FeedService.instance.loadCachedFeedPosts();
-                if (mounted) {
-                  setState(() => _posts = fresh.where((p) => p.type != 'reel').toList());
-                }
-              },
+              onRefresh: _handleRefresh,
               child: CustomScrollView(
+                controller: _scrollCtrl,
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
                 slivers: [
                   SliverAppBar(
                     floating: true,
@@ -245,7 +297,7 @@ class _FeedScreenState extends State<FeedScreen> {
                     ),
                   ),
 
-                  if (_loading)
+                  if (_loading || (_refreshing && visiblePosts.isEmpty))
                     const SliverToBoxAdapter(
                       child: EnnvoFeedSkeletonList(count: 3),
                     )
@@ -253,8 +305,14 @@ class _FeedScreenState extends State<FeedScreen> {
                     SliverPadding(
                       padding: const EdgeInsets.only(top: 2, bottom: 96),
                       sliver: SliverList.builder(
-                        itemCount: visiblePosts.length,
+                        itemCount: visiblePosts.length + (visiblePosts.length < allVisible.length ? 1 : 0),
                         itemBuilder: (context, idx) {
+                          if (idx >= visiblePosts.length) {
+                            return const Padding(
+                              padding: EdgeInsets.only(top: 6),
+                              child: EnnvoFeedSkeletonList(count: 1),
+                            );
+                          }
                           final post = visiblePosts[idx];
                           return RepaintBoundary(
                             child: FeedPostCard(
@@ -266,6 +324,14 @@ class _FeedScreenState extends State<FeedScreen> {
                               onOpenProfile: widget.onOpenProfile,
                               onOpenSettings: widget.onOpenSettings,
                               onRequireAccount: widget.onRequireAccount,
+                              onHashtagTap: _openHashtagSearch,
+                              onPrivacyChanged: (newPrivacy) {
+                                setState(() {
+                                  _posts = _posts
+                                      .map((p) => p.id == post.id ? p.copyWith(privacy: newPrivacy) : p)
+                                      .toList();
+                                });
+                              },
                               onDeleted: () {
                                 setState(() => _posts = _posts.where((p) => p.id != post.id).toList());
                               },
@@ -299,53 +365,62 @@ class _AddStoryCard extends StatelessWidget {
     final surface = isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.9);
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(32),
-      child: Container(
-        width: 100,
-        height: 152,
-        color: surface,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        final liveUser = liveMap[currentUser.uid] ?? currentUser;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(32),
+          child: Container(
+            width: 100,
+            height: 152,
+            color: surface,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                EnnvoAvatar(
-                  imageUrl: currentUser.avatar,
-                  fallbackName: currentUser.name,
-                  radius: 28,
-                  ringColor: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
-                  ringWidth: 2,
-                ),
-                Positioned(
-                  right: -2,
-                  bottom: -2,
-                  child: Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: EnnvoColors.primaryBlue,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: isDark ? EnnvoColors.darkSurface : Colors.white, width: 2.2),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    EnnvoAvatar(
+                      imageUrl: liveUser.avatar,
+                      fallbackName: liveUser.name,
+                      radius: 28,
+                      ringColor: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                      ringWidth: 2,
                     ),
-                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 15),
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: EnnvoColors.primaryBlue,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isDark ? EnnvoColors.darkSurface : Colors.white,
+                            width: 2.2,
+                          ),
+                        ),
+                        child: const Icon(Icons.add_rounded, color: Colors.white, size: 15),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Add Story',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: fg,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Add Story',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: fg,
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -356,85 +431,93 @@ class _StorySquircleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(32),
-      child: SizedBox(
-        width: 100,
-        height: 152,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (story.mediaUrl.isNotEmpty)
-              EnnvoMediaImage(
-                source: story.mediaUrl,
-                fit: BoxFit.cover,
-                memCacheWidth: 480,
-                errorWidget: (_) => const ColoredBox(color: EnnvoColors.royalBlue),
-              )
-            else
-              Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [EnnvoColors.royalBlue, EnnvoColors.skyAccent],
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        final liveAuthor = liveMap[story.authorId];
+        final authorName = liveAuthor?.name ?? story.authorName;
+        final authorAvatar = liveAuthor?.avatar ?? story.authorAvatar;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(32),
+          child: SizedBox(
+            width: 100,
+            height: 152,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (story.mediaUrl.isNotEmpty)
+                  EnnvoMediaImage(
+                    source: story.mediaUrl,
+                    fit: BoxFit.cover,
+                    memCacheWidth: 480,
+                    errorWidget: (_) => const ColoredBox(color: EnnvoColors.royalBlue),
+                  )
+                else
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [EnnvoColors.royalBlue, EnnvoColors.skyAccent],
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.all(10),
+                    child: Text(
+                      story.text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.0, 0.55, 1.0],
+                        colors: [
+                          Colors.black.withValues(alpha: 0.14),
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.68),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.all(10),
-                child: Text(
-                  story.text,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w500),
-                ),
-              ),
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.55, 1.0],
-                    colors: [
-                      Colors.black.withValues(alpha: 0.14),
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.68),
-                    ],
+                Positioned(
+                  top: 9,
+                  left: 9,
+                  child: EnnvoAvatar(
+                    imageUrl: authorAvatar,
+                    fallbackName: authorName,
+                    radius: 13.5,
+                    ringColor: EnnvoColors.primaryBlue,
+                    ringWidth: 1.6,
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              top: 9,
-              left: 9,
-              child: EnnvoAvatar(
-                imageUrl: story.authorAvatar,
-                fallbackName: story.authorName,
-                radius: 13.5,
-                ringColor: EnnvoColors.primaryBlue,
-                ringWidth: 1.6,
-              ),
-            ),
-            Positioned(
-              left: 9,
-              right: 9,
-              bottom: 9,
-              child: Text(
-                story.authorName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
+                Positioned(
+                  left: 9,
+                  right: 9,
+                  bottom: 9,
+                  child: Text(
+                    authorName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

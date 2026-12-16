@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../services/reels_service.dart';
 import '../services/sticker_service.dart';
 import 'ennvo_formatters.dart';
 
@@ -135,6 +136,46 @@ List<({String text, bool isHashtag})> splitCaptionTokens(String text) {
     out.add((text: text.substring(cursor), isHashtag: false));
   }
   return out;
+}
+
+List<({String text, bool isHashtag, bool isMention})> splitRichTextTokens(String text) {
+  if (text.isEmpty) return const [];
+  final matches = RegExp(r'(#[A-Za-z0-9_]+|@[A-Za-z0-9_.]+)').allMatches(text);
+  if (matches.isEmpty) {
+    return [(text: text, isHashtag: false, isMention: false)];
+  }
+  final out = <({String text, bool isHashtag, bool isMention})>[];
+  var cursor = 0;
+  for (final m in matches) {
+    if (m.start > cursor) {
+      out.add((text: text.substring(cursor, m.start), isHashtag: false, isMention: false));
+    }
+    final tok = m.group(0)!;
+    out.add((
+      text: tok,
+      isHashtag: tok.startsWith('#'),
+      isMention: tok.startsWith('@'),
+    ));
+    cursor = m.end;
+  }
+  if (cursor < text.length) {
+    out.add((text: text.substring(cursor), isHashtag: false, isMention: false));
+  }
+  return out;
+}
+
+List<String> extractMentionHandles(String text) {
+  if (text.isEmpty) return const [];
+  final matches = RegExp(r'@([A-Za-z0-9_.]+)').allMatches(text);
+  final seen = <String>{};
+  final handles = <String>[];
+  for (final m in matches) {
+    final handle = (m.group(1) ?? '').trim().toLowerCase();
+    if (handle.isNotEmpty && seen.add(handle)) {
+      handles.add(handle);
+    }
+  }
+  return handles;
 }
 
 List<EnnvoUser> orderShareFriends(
@@ -423,4 +464,36 @@ String encodeImageDataUri(Uint8List bytes, {String? filename}) {
     );
   }
   return (timelineBottom: 0.0, bottomClearance: 10.0);
+}
+
+({List<ReelRepostReply> visible, int hiddenCount}) filterVisibleRepostReplies({
+  required List<ReelRepostReply> replies,
+  required bool expanded,
+}) {
+  if (expanded) {
+    return (visible: replies, hiddenCount: 0);
+  }
+  return (visible: const <ReelRepostReply>[], hiddenCount: replies.length);
+}
+
+int computeProfileTotalLikes(List<ReelPost> posts) {
+  var total = 0;
+  for (final p in posts) {
+    if (p.likesCount > 0) total += p.likesCount;
+  }
+  return total;
+}
+
+List<ReelComment> orderCommentsWithHighlight(
+  List<ReelComment> roots, {
+  String? highlightId,
+}) {
+  final target = (highlightId ?? '').trim();
+  if (target.isEmpty || roots.length <= 1) return roots;
+  final idx = roots.indexWhere((c) => c.id == target);
+  if (idx <= 0) return roots;
+  final reordered = List<ReelComment>.from(roots);
+  final hit = reordered.removeAt(idx);
+  reordered.insert(0, hit);
+  return reordered;
 }

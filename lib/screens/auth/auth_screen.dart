@@ -605,49 +605,52 @@ class _AuthScreenState extends State<AuthScreen> {
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
-      child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.24, 0.56, 1.0],
-              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Scaffold(
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.24, 0.56, 1.0],
+                colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+              ),
             ),
-          ),
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 40),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _EnnvoCleanAuthHeader(
-                        kicker: kicker,
-                        title: title,
-                        subtitle: subtitle,
-                        showBack: showBack,
-                        onBack: () {
-                          if (_mode == _AuthScreenMode.signUp) {
-                            if (_signUpStep > 0) {
-                              setState(() {
-                                _error = null;
-                                _signUpStep -= 1;
-                              });
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 28),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 38),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _EnnvoCleanAuthHeader(
+                          kicker: kicker,
+                          title: title,
+                          subtitle: subtitle,
+                          showBack: showBack,
+                          onBack: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            if (_mode == _AuthScreenMode.signUp) {
+                              if (_signUpStep > 0) {
+                                setState(() {
+                                  _error = null;
+                                  _signUpStep -= 1;
+                                });
+                              } else {
+                                _switchMode(_AuthScreenMode.landing);
+                              }
                             } else {
-                              _switchMode(_AuthScreenMode.landing);
+                              _switchMode(_AuthScreenMode.signIn);
                             }
-                          } else {
-                            _switchMode(_AuthScreenMode.signIn);
-                          }
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Column(
+                          },
+                        ),
+                        const SizedBox(height: 22),
+                        Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -658,9 +661,8 @@ class _AuthScreenState extends State<AuthScreen> {
                             if (_mode == _AuthScreenMode.forgot) ..._buildForgotContent(),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1128,36 +1130,38 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget _buildLandingScreen(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
-      child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.24, 0.56, 1.0],
-              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Scaffold(
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.24, 0.56, 1.0],
+                colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+              ),
             ),
-          ),
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 36),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _EnnvoCleanAuthHeader(
-                        kicker: 'Ennvo',
-                        title: 'Create your account',
-                        subtitle: 'Join friends, discover Reels, and share your moments.',
-                        showBack: true,
-                        onBack: () => _switchMode(_AuthScreenMode.signIn),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Column(
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 34),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _EnnvoCleanAuthHeader(
+                          kicker: 'Ennvo',
+                          title: 'Create your account',
+                          subtitle: 'Join friends, discover Reels, and share your moments.',
+                          showBack: true,
+                          onBack: () => _switchMode(_AuthScreenMode.signIn),
+                        ),
+                        const SizedBox(height: 26),
+                        Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -1214,9 +1218,8 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1231,36 +1234,38 @@ class _AuthScreenState extends State<AuthScreen> {
     final pending = _pendingGoogle!;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
-      child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              stops: [0.0, 0.24, 0.56, 1.0],
-              colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Scaffold(
+          body: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.24, 0.56, 1.0],
+                colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+              ),
             ),
-          ),
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 36),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _EnnvoCleanAuthHeader(
-                        kicker: 'Ennvo',
-                        title: 'Almost there!',
-                        subtitle: 'Choose your unique username and confirm your area.',
-                        showBack: true,
-                        onBack: () => _switchMode(_AuthScreenMode.landing),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Column(
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 34),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _EnnvoCleanAuthHeader(
+                          kicker: 'Ennvo',
+                          title: 'Almost there!',
+                          subtitle: 'Choose your unique username and confirm your area.',
+                          showBack: true,
+                          onBack: () => _switchMode(_AuthScreenMode.landing),
+                        ),
+                        const SizedBox(height: 22),
+                        Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -1273,7 +1278,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ringWidth: 2.2,
                               ),
                             ),
-                            const SizedBox(height: 22),
+                            const SizedBox(height: 20),
                             if (_error != null) _StatusBanner(message: _error!, isError: true),
                             _PillAuthField(
                               controller: _googleUsernameCtrl,
@@ -1295,9 +1300,8 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1658,18 +1662,10 @@ class _EnnvoCleanAuthHeader extends StatelessWidget {
                 child: Container(
                   width: 38,
                   height: 38,
-                  margin: const EdgeInsets.only(right: 12),
+                  margin: const EdgeInsets.only(right: 10),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.78),
+                    color: Colors.white.withValues(alpha: 0.72),
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
                   ),
                   child: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF0F172A), size: 17),
                 ),
@@ -1685,7 +1681,7 @@ class _EnnvoCleanAuthHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
           title,
           style: const TextStyle(
@@ -1696,7 +1692,7 @@ class _EnnvoCleanAuthHeader extends StatelessWidget {
           ),
         ),
         if (subtitle.isNotEmpty) ...[
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             subtitle,
             style: const TextStyle(
@@ -1756,41 +1752,57 @@ class _PillAuthFieldState extends State<_PillAuthField> {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: widget.controller,
-      focusNode: _focus,
-      obscureText: widget.obscureText,
-      keyboardType: widget.keyboardType,
-      onChanged: widget.onChanged,
-      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
-      decoration: InputDecoration(
-        labelText: widget.label,
-        hintText: _focused ? widget.hint : null,
-        floatingLabelBehavior: FloatingLabelBehavior.auto,
-        labelStyle: const TextStyle(
-          color: Color(0xFF64748B),
-          fontSize: 14,
-          fontWeight: FontWeight.w400,
-        ),
-        floatingLabelStyle: TextStyle(
-          color: _focused ? EnnvoColors.royalBlue : const Color(0xFF475569),
-          fontSize: 12.5,
-          fontWeight: FontWeight.w500,
-        ),
-        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
-        prefixText: widget.prefixText,
-        prefixStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14.5, fontWeight: FontWeight.w500),
-        suffixIcon: widget.suffix,
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(28),
-          borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.7),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: _focused ? 0.06 : 0.035),
+            blurRadius: _focused ? 16 : 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: widget.controller,
+        focusNode: _focus,
+        obscureText: widget.obscureText,
+        keyboardType: widget.keyboardType,
+        onChanged: widget.onChanged,
+        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w400, color: Color(0xFF0F172A)),
+        decoration: InputDecoration(
+          labelText: widget.label,
+          hintText: _focused ? widget.hint : null,
+          floatingLabelBehavior: FloatingLabelBehavior.auto,
+          labelStyle: const TextStyle(
+            color: Color(0xFF64748B),
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+          ),
+          floatingLabelStyle: TextStyle(
+            color: _focused ? EnnvoColors.royalBlue : const Color(0xFF475569),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+          ),
+          hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
+          prefixText: widget.prefixText,
+          prefixStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14.5, fontWeight: FontWeight.w500),
+          suffixIcon: widget.suffix,
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.4),
+          ),
         ),
       ),
     );
@@ -1810,61 +1822,72 @@ class _PillLocationBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          controller: controller,
-          style: const TextStyle(fontSize: 14.5, color: Color(0xFF0F172A)),
-          decoration: InputDecoration(
-            labelText: 'Village / Upazila, District, Country',
-            floatingLabelBehavior: FloatingLabelBehavior.auto,
-            labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
-            floatingLabelStyle: const TextStyle(
-              color: EnnvoColors.royalBlue,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-            ),
-            hintText: 'Tap Detect GPS or enter your area',
-            hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
-            prefixIcon: const Icon(Icons.location_on_outlined, size: 18, color: EnnvoColors.royalBlue),
-            suffixIcon: Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: TextButton.icon(
-                onPressed: detecting ? null : onDetect,
-                style: TextButton.styleFrom(
-                  backgroundColor: const Color(0xFFF0F9FF),
-                  foregroundColor: EnnvoColors.royalBlue,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  shape: const StadiumBorder(),
-                ),
-                icon: detecting
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.8, color: EnnvoColors.royalBlue),
-                      )
-                    : const Icon(Icons.my_location_rounded, size: 13),
-                label: Text(
-                  detecting ? 'Locating' : 'Detect GPS',
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
-                ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.035),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: controller,
+        style: const TextStyle(fontSize: 14.5, color: Color(0xFF0F172A)),
+        decoration: InputDecoration(
+          labelText: 'Village / Upazila, District, Country',
+          floatingLabelBehavior: FloatingLabelBehavior.auto,
+          labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 14),
+          floatingLabelStyle: const TextStyle(
+            color: EnnvoColors.royalBlue,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+          ),
+          hintText: 'Tap Detect GPS or enter your area',
+          hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
+          prefixIcon: const Icon(Icons.location_on_outlined, size: 18, color: EnnvoColors.royalBlue),
+          suffixIcon: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: TextButton.icon(
+              onPressed: detecting ? null : onDetect,
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xFFF0F9FF),
+                foregroundColor: EnnvoColors.royalBlue,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                shape: const StadiumBorder(),
+              ),
+              icon: detecting
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.8, color: EnnvoColors.royalBlue),
+                    )
+                  : const Icon(Icons.my_location_rounded, size: 13),
+              label: Text(
+                detecting ? 'Locating' : 'Detect GPS',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
               ),
             ),
-            filled: true,
-            fillColor: Colors.white,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(28),
-              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(28),
-              borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.7),
-            ),
+          ),
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(28),
+            borderSide: const BorderSide(color: EnnvoColors.royalBlue, width: 1.4),
           ),
         ),
-      ],
+      ),
     );
   }
 }

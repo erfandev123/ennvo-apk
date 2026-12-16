@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
 import '../utils/ennvo_formatters.dart';
+import 'user_service.dart';
 
 class GoogleSignInPendingOnboarding {
   final String uid;
@@ -40,10 +41,15 @@ class AuthService {
 
   Future<EnnvoUser?> getCachedUser() async {
     final prefs = await SharedPreferences.getInstance();
-    return EnnvoUser.fromJsonString(prefs.getString(_cachedUserKey));
+    final user = EnnvoUser.fromJsonString(prefs.getString(_cachedUserKey));
+    if (user != null) {
+      UserService.instance.publishUser(user);
+    }
+    return user;
   }
 
   Future<void> saveCachedUser(EnnvoUser user) async {
+    UserService.instance.publishUser(user);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_cachedUserKey, user.toJsonString());
   }

@@ -19,11 +19,15 @@ import '../reels/reels_screen.dart';
 class SearchScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final ValueChanged<EnnvoUser> onOpenProfile;
+  final String? initialQuery;
+  final String? initialTab;
 
   const SearchScreen({
     super.key,
     required this.currentUser,
     required this.onOpenProfile,
+    this.initialQuery,
+    this.initialTab,
   });
 
   @override
@@ -52,6 +56,12 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialQuery != null && widget.initialQuery!.trim().isNotEmpty) {
+      _queryCtrl.text = widget.initialQuery!.trim();
+    }
+    if (widget.initialTab != null && _tabs.contains(widget.initialTab)) {
+      _selectedTab = widget.initialTab!;
+    }
     final warmUsers = SearchService.instance.cachedUsers;
     if (warmUsers.isNotEmpty) {
       _users = warmUsers;

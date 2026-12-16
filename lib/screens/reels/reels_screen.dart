@@ -10,6 +10,7 @@ import '../../models/reel_post.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/search_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
@@ -17,7 +18,9 @@ import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
+import '../../widgets/ennvo_rich_text.dart';
 import '../create/reel_story_studio_screen.dart';
+import '../search/search_screen.dart';
 import 'comments_sheet.dart';
 import 'share_sheet.dart';
 
@@ -34,6 +37,10 @@ class ReelsScreen extends StatefulWidget {
   final List<ReelPost>? initialReels;
   final int initialIndex;
   final bool showBackButton;
+  final bool openCommentsOnLaunch;
+  final String? highlightCommentId;
+  final String? highlightParentId;
+  final bool openRepostSheetOnLaunch;
 
   const ReelsScreen({
     super.key,
@@ -49,6 +56,10 @@ class ReelsScreen extends StatefulWidget {
     this.initialReels,
     this.initialIndex = 0,
     this.showBackButton = false,
+    this.openCommentsOnLaunch = false,
+    this.highlightCommentId,
+    this.highlightParentId,
+    this.openRepostSheetOnLaunch = false,
   });
 
   @override
@@ -351,6 +362,10 @@ class _ReelsScreenState extends State<ReelsScreen> {
                     isMuted: _isMuted,
                     hasFloatingGlassNav: widget.hasFloatingGlassNav,
                     showExternalCommentBar: widget.showBackButton || widget.initialReels != null,
+                    openCommentsOnLaunch: widget.openCommentsOnLaunch && index == widget.initialIndex,
+                    highlightCommentId: index == widget.initialIndex ? widget.highlightCommentId : null,
+                    highlightParentId: index == widget.initialIndex ? widget.highlightParentId : null,
+                    openRepostSheetOnLaunch: widget.openRepostSheetOnLaunch && index == widget.initialIndex,
                     onToggleMute: () => setState(() => _isMuted = !_isMuted),
                     onCommentsVisibilityChanged: (open) {
                       if (mounted && _anyCommentsOpen != open) {
@@ -399,7 +414,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
               },
             ),
 
-          // Top Compact "For You" & "Following" tabs + Search icon on Right (or Back button when opened from Search)
+          // Top Compact "For You" & "Following" tabs + Search icon on Right (or Back button on left when opened from Search/Profile/Activity)
           AnimatedOpacity(
             opacity: hideTopTabs ? 0.0 : 1.0,
             duration: const Duration(milliseconds: 140),
@@ -427,14 +442,18 @@ class _ReelsScreenState extends State<ReelsScreen> {
                       const SizedBox(width: 36),
                     Expanded(
                       child: widget.initialReels != null
-                          ? const Center(
-                              child: Text(
-                                'Reels',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                          ? Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: EdgeInsets.only(left: widget.showBackButton ? 10 : 0),
+                                child: const Text(
+                                  'Reels',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                    shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                                  ),
                                 ),
                               ),
                             )
@@ -572,6 +591,10 @@ class _ReelPlayerCard extends StatefulWidget {
   final bool isMuted;
   final bool hasFloatingGlassNav;
   final bool showExternalCommentBar;
+  final bool openCommentsOnLaunch;
+  final String? highlightCommentId;
+  final String? highlightParentId;
+  final bool openRepostSheetOnLaunch;
   final VoidCallback onToggleMute;
   final ValueChanged<bool> onCommentsVisibilityChanged;
   final ValueChanged<VoidCallback?>? onRegisterCloseComments;
@@ -591,6 +614,10 @@ class _ReelPlayerCard extends StatefulWidget {
     required this.isMuted,
     required this.hasFloatingGlassNav,
     this.showExternalCommentBar = false,
+    this.openCommentsOnLaunch = false,
+    this.highlightCommentId,
+    this.highlightParentId,
+    this.openRepostSheetOnLaunch = false,
     required this.onToggleMute,
     required this.onCommentsVisibilityChanged,
     this.onRegisterCloseComments,
@@ -679,12 +706,22 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     _loadSocialBubbles();
     if (widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onRegisterCloseComments?.call(_closeComments);
+        if (!mounted) return;
+        widget.onRegisterCloseComments?.call(_closeComments);
+        if (widget.openCommentsOnLaunch) {
+          _openComments(autoFocus: false);
+        } else if (widget.openRepostSheetOnLaunch) {
+          _openSocialActorsSheet(initialTab: 0);
+        }
       });
     }
   }
 
   Future<void> _initVideo() async {
+    final thumb = widget.reel.thumbnailUrl?.trim() ?? '';
+    if (mounted && thumb.startsWith('http')) {
+      unawaited(precacheImage(CachedNetworkImageProvider(thumb), context));
+    }
     final url = widget.reel.videoUrl.trim();
     if (url.isEmpty || url.startsWith('data:image')) return;
 
@@ -1209,6 +1246,26 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     );
   }
 
+  void _openHashtagSearch(String tag) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SearchScreen(
+          currentUser: widget.currentUser,
+          onOpenProfile: widget.onOpenProfile ?? (_) {},
+          initialQuery: tag,
+          initialTab: 'Reels',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMentionProfile(String rawMention) async {
+    if (widget.onOpenProfile == null) return;
+    final user = await UserService.instance.fetchUserByUsername(rawMention);
+    if (!mounted || user == null) return;
+    widget.onOpenProfile!(user);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = _controller;
@@ -1216,115 +1273,141 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     final mediaPad = MediaQuery.of(context).padding;
     final topPad = mediaPad.top;
 
-    // Combine max 3 unique social bubbles (Likes / Reposts)
-    final socialBubbles = <ReelInteractionActor>[];
-    final seenSocialUids = <String>{};
-    for (final a in [..._repostActors, ..._likeActors]) {
-      if (seenSocialUids.add(a.uid)) {
-        socialBubbles.add(a);
-        if (socialBubbles.length >= 3) break;
-      }
-    }
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        final liveCreator = liveMap[widget.reel.authorId];
+        final creatorName = liveCreator?.name ?? widget.reel.authorName;
+        final creatorAvatar = liveCreator?.avatar ?? widget.reel.authorAvatar;
+        final creatorVerified = liveCreator?.isVerified ?? widget.reel.authorVerified;
+        final creatorCeo = liveCreator?.isCeo ?? widget.reel.authorCeo;
+        final creatorBadge = liveCreator?.isCreator ?? widget.reel.authorCreator;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final viewW = constraints.maxWidth;
-        final viewH = constraints.maxHeight;
-        final sysBottom = MediaQuery.of(context).viewPadding.bottom;
-        final glassInsets = computeReelGlassBottomInsets(
-          hasFloatingGlassNav: widget.hasFloatingGlassNav,
-          showExternalCommentBar: widget.showExternalCommentBar,
-          sysBottom: sysBottom,
-        );
-        final bottomClearance = glassInsets.bottomClearance;
-        final timelineBottom = glassInsets.timelineBottom;
-        final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
-        final captionTokens = splitCaptionTokens(widget.reel.text);
-        final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
-            (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty);
+        // Combine max 3 unique social bubbles (Likes / Reposts) synced with live profiles
+        final socialBubbles = <ReelInteractionActor>[];
+        final seenSocialUids = <String>{};
+        for (final a in [..._repostActors, ..._likeActors]) {
+          if (seenSocialUids.add(a.uid)) {
+            final lu = liveMap[a.uid];
+            socialBubbles.add(
+              lu != null
+                  ? a.copyWith(name: lu.name, avatar: lu.avatar)
+                  : a,
+            );
+            if (socialBubbles.length >= 3) break;
+          }
+        }
 
-        return Column(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              height: _commentsOpen ? splitVideoHeight : viewH,
-              width: viewW,
-              color: Colors.black,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Interactive video background surface (pure black backdrop behind smaller/contained videos)
-                  Listener(
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: _onVideoPointerDown,
-                    onPointerMove: _onVideoPointerMove,
-                    onPointerUp: _onVideoPointerUp,
-                    onPointerCancel: _onVideoPointerCancel,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onLongPressStart: (details) {
-                        if (_commentsOpen) return;
-                        if (details.localPosition.dx >= viewW * 0.42 && ctrl != null && _initialized) {
-                          _holdTriggeredThisPress = true;
-                          ctrl.setPlaybackSpeed(2.0);
-                          setState(() => _isSpeedBoost = true);
-                          widget.onHoldBoostChanged(true);
-                        }
-                      },
-                      onLongPressEnd: (_) {
-                        if (_isSpeedBoost) {
-                          if (ctrl != null && _initialized) ctrl.setPlaybackSpeed(1.0);
-                          setState(() => _isSpeedBoost = false);
-                          widget.onHoldBoostChanged(false);
-                        }
-                      },
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (isPhotoReel && widget.reel.media.isNotEmpty)
-                              PageView.builder(
-                                itemCount: widget.reel.media.length,
-                                itemBuilder: (_, idx) => EnnvoMediaImage(
-                                  source: widget.reel.media[idx],
-                                  fit: BoxFit.contain,
-                                  errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                ),
-                              )
-                            else if (ctrl != null && _initialized) ...[
-                              const ColoredBox(color: Colors.black),
-                              FittedBox(
-                                fit: _commentsOpen
-                                    ? BoxFit.contain
-                                    : (widget.reel.aspectRatioFit == 'cover'
-                                        ? BoxFit.cover
-                                        : (widget.reel.aspectRatioFit == 'contain' ||
-                                                ctrl.value.aspectRatio > 0.72
-                                            ? BoxFit.contain
-                                            : BoxFit.cover)),
-                                child: SizedBox(
-                                  width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                  height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                  child: VideoPlayer(ctrl),
-                                ),
-                              ),
-                            ] else ...[
-                              const ColoredBox(color: Colors.black),
-                              const Center(
-                                child: SizedBox(
-                                  width: 30,
-                                  height: 30,
-                                  child: CircularProgressIndicator(strokeWidth: 2.2, color: EnnvoColors.skyAccent),
-                                ),
-                              ),
-                            ],
-                          ],
+        final captionBody = (widget.reel.category != null &&
+                widget.reel.category!.isNotEmpty &&
+                !widget.reel.text.contains('#'))
+            ? '${widget.reel.text}  #${widget.reel.category!.toLowerCase().replaceAll(' ', '')}'.trim()
+            : widget.reel.text;
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final viewW = constraints.maxWidth;
+            final viewH = constraints.maxHeight;
+            final sysBottom = MediaQuery.of(context).viewPadding.bottom;
+            final glassInsets = computeReelGlassBottomInsets(
+              hasFloatingGlassNav: widget.hasFloatingGlassNav,
+              showExternalCommentBar: widget.showExternalCommentBar,
+              sysBottom: sysBottom,
+            );
+            final bottomClearance = glassInsets.bottomClearance;
+            final timelineBottom = glassInsets.timelineBottom;
+            final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
+            final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
+                (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty);
+            final thumb = widget.reel.thumbnailUrl?.trim() ?? '';
+
+            return Column(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  height: _commentsOpen ? splitVideoHeight : viewH,
+                  width: viewW,
+                  color: Colors.black,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Interactive video surface (proportional TikTok sizing on pure black)
+                      Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: _onVideoPointerDown,
+                        onPointerMove: _onVideoPointerMove,
+                        onPointerUp: _onVideoPointerUp,
+                        onPointerCancel: _onVideoPointerCancel,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onLongPressStart: (details) {
+                            if (_commentsOpen) return;
+                            if (details.localPosition.dx >= viewW * 0.42 && ctrl != null && _initialized) {
+                              _holdTriggeredThisPress = true;
+                              ctrl.setPlaybackSpeed(2.0);
+                              setState(() => _isSpeedBoost = true);
+                              widget.onHoldBoostChanged(true);
+                            }
+                          },
+                          onLongPressEnd: (_) {
+                            if (_isSpeedBoost) {
+                              if (ctrl != null && _initialized) ctrl.setPlaybackSpeed(1.0);
+                              setState(() => _isSpeedBoost = false);
+                              widget.onHoldBoostChanged(false);
+                            }
+                          },
+                          child: ColoredBox(
+                            color: Colors.black,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (isPhotoReel && widget.reel.media.isNotEmpty)
+                                  PageView.builder(
+                                    itemCount: widget.reel.media.length,
+                                    itemBuilder: (_, idx) => EnnvoMediaImage(
+                                      source: widget.reel.media[idx],
+                                      fit: BoxFit.contain,
+                                      errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                    ),
+                                  )
+                                else ...[
+                                  if (thumb.isNotEmpty)
+                                    Center(
+                                      child: EnnvoMediaImage(
+                                        source: thumb,
+                                        fit: BoxFit.contain,
+                                        errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                      ),
+                                    ),
+                                  if (ctrl != null && _initialized)
+                                    Center(
+                                      child: FittedBox(
+                                        fit: BoxFit.contain,
+                                        child: SizedBox(
+                                          width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                          height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                          child: VideoPlayer(ctrl),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    const Center(
+                                      child: SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: EnnvoColors.skyAccent,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
 
                   // Subtle edge scrim (hidden in 2x hold)
                   if (!_isSpeedBoost && !_commentsOpen)
@@ -1474,7 +1557,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                         ),
                                         child: ClipOval(
                                           child: EnnvoMediaImage(
-                                            source: widget.reel.authorAvatar,
+                                            source: creatorAvatar,
                                             fit: BoxFit.cover,
                                             memCacheWidth: 100,
                                             errorWidget: (_) =>
@@ -1510,10 +1593,18 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                             floatAnimation: _floatCtrl,
                                           ),
                                           if (_repostActors.any((r) => r.note.isNotEmpty)) ...[
-                                            const SizedBox(width: 10),
+                                            const SizedBox(width: 9),
                                             Flexible(
-                                              child: _RepostNoteBubble(
-                                                actor: _repostActors.firstWhere((r) => r.note.isNotEmpty),
+                                              child: Builder(
+                                                builder: (_) {
+                                                  final firstRepost = _repostActors.firstWhere((r) => r.note.isNotEmpty);
+                                                  final lu = liveMap[firstRepost.uid];
+                                                  return _RepostNoteBubble(
+                                                    actor: lu != null
+                                                        ? firstRepost.copyWith(name: lu.name, avatar: lu.avatar)
+                                                        : firstRepost,
+                                                  );
+                                                },
                                               ),
                                             ),
                                           ],
@@ -1525,8 +1616,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                     _RepostNoteBubble(
                                       actor: ReelInteractionActor(
                                         uid: widget.reel.authorId,
-                                        name: widget.reel.authorName,
-                                        avatar: widget.reel.authorAvatar,
+                                        name: creatorName,
+                                        avatar: creatorAvatar,
                                         type: 'repost',
                                         note: widget.reel.repostNote!.trim(),
                                       ),
@@ -1538,8 +1629,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                       GestureDetector(
                                         onTap: _openCreatorProfile,
                                         child: EnnvoAvatar(
-                                          imageUrl: widget.reel.authorAvatar,
-                                          fallbackName: widget.reel.authorName,
+                                          imageUrl: creatorAvatar,
+                                          fallbackName: creatorName,
                                           radius: 19,
                                           ringColor: Colors.white.withValues(alpha: 0.8),
                                           ringWidth: 1.5,
@@ -1554,7 +1645,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                             children: [
                                               Flexible(
                                                 child: Text(
-                                                  widget.reel.authorName,
+                                                  creatorName,
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(
@@ -1566,9 +1657,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                 ),
                                               ),
                                               EnnvoUserBadges(
-                                                isVerified: widget.reel.authorVerified,
-                                                isCeo: widget.reel.authorCeo,
-                                                isCreator: widget.reel.authorCreator,
+                                                isVerified: creatorVerified,
+                                                isCeo: creatorCeo,
+                                                isCreator: creatorBadge,
                                                 size: 15,
                                               ),
                                             ],
@@ -1605,42 +1696,24 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                       ],
                                     ],
                                   ),
-                                  if (widget.reel.text.trim().isNotEmpty) ...[
+                                  if (captionBody.isNotEmpty) ...[
                                     const SizedBox(height: 8),
                                     GestureDetector(
                                       onTap: () => setState(() => _captionExpanded = !_captionExpanded),
-                                      child: Text.rich(
-                                        TextSpan(
-                                          children: [
-                                            for (final tok in captionTokens)
-                                              TextSpan(
-                                                text: tok.text,
-                                                style: TextStyle(
-                                                  color: tok.isHashtag
-                                                      ? EnnvoColors.skyAccent
-                                                      : Colors.white.withValues(alpha: 0.96),
-                                                  fontSize: 13.5,
-                                                  fontWeight: tok.isHashtag ? FontWeight.w600 : FontWeight.w400,
-                                                  height: 1.36,
-                                                  shadows: const [Shadow(color: Colors.black54, blurRadius: 6)],
-                                                ),
-                                              ),
-                                            if (widget.reel.category != null &&
-                                                widget.reel.category!.isNotEmpty &&
-                                                !widget.reel.text.contains('#'))
-                                              TextSpan(
-                                                text: '  #${widget.reel.category!.toLowerCase().replaceAll(' ', '')}',
-                                                style: const TextStyle(
-                                                  color: EnnvoColors.skyAccent,
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w600,
-                                                  shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
-                                                ),
-                                              ),
-                                          ],
-                                        ),
+                                      child: EnnvoRichText(
+                                        text: captionBody,
+                                        accentColor: EnnvoColors.skyAccent,
                                         maxLines: _captionExpanded ? 6 : 2,
                                         overflow: TextOverflow.ellipsis,
+                                        onHashtagTap: _openHashtagSearch,
+                                        onMentionTap: _openMentionProfile,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.96),
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w400,
+                                          height: 1.36,
+                                          shadows: const [Shadow(color: Colors.black54, blurRadius: 6)],
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -1772,8 +1845,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                     child: Row(
                                       children: [
                                         EnnvoAvatar(
-                                          imageUrl: widget.currentUser.avatar,
-                                          fallbackName: widget.currentUser.name,
+                                          imageUrl: (liveMap[widget.currentUser.uid] ?? widget.currentUser).avatar,
+                                          fallbackName: (liveMap[widget.currentUser.uid] ?? widget.currentUser).name,
                                           radius: 13.5,
                                         ),
                                         const SizedBox(width: 10),
@@ -1818,6 +1891,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                   currentUser: widget.currentUser,
                   embedded: true,
                   autoFocusComposer: _autoFocusComments,
+                  highlightCommentId: widget.highlightCommentId,
+                  highlightParentId: widget.highlightParentId,
                   onClose: _closeComments,
                   onCommentAdded: () => setState(() => _commentsCount += 1),
                   onCommentDeleted: () {
@@ -1829,6 +1904,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               ),
           ],
         );
+      },
+    );
       },
     );
   }
@@ -2039,12 +2116,12 @@ class _RepostNoteBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: const BoxConstraints(maxWidth: 215),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      constraints: const BoxConstraints(maxWidth: 206),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.62),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: EnnvoColors.skyAccent.withValues(alpha: 0.35), width: 1),
+        color: Colors.black.withValues(alpha: 0.34),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 0.8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2053,31 +2130,31 @@ class _RepostNoteBubble extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const EnnvoRepostIcon(size: 11, color: EnnvoColors.skyAccent, active: true),
-              const SizedBox(width: 5),
+              const EnnvoRepostIcon(size: 10.5, color: EnnvoColors.skyAccent, active: true),
+              const SizedBox(width: 4),
               Flexible(
                 child: Text(
                   '${actor.name.split(' ').first} reposted',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: EnnvoColors.skyAccent,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1.5),
           Text(
             actor.note,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12.2,
-              height: 1.28,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.94),
+              fontSize: 11.8,
+              height: 1.25,
             ),
           ),
         ],
@@ -2113,8 +2190,14 @@ class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
   late List<ReelInteractionActor> _likes;
   late List<ReelInteractionActor> _reposts;
   String? _replyingRepostUid;
+  String? _editingReplyRepostUid;
+  String? _editingReplyId;
   final TextEditingController _replyCtrl = TextEditingController();
   final Map<String, List<ReelRepostReply>> _localReplies = {};
+  final Map<String, String> _editedReplyText = {};
+  final Set<String> _deletedReplyIds = {};
+  final Set<String> _expandedReplyRepostUids = {};
+  final Set<String> _likedBackActorIds = {};
 
   @override
   void initState() {
@@ -2155,8 +2238,30 @@ class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
   void _sendRepostReply(ReelInteractionActor actor) {
     final text = _replyCtrl.text.trim();
     if (text.isEmpty) return;
-    _replyCtrl.clear();
 
+    if (_editingReplyId != null && _editingReplyRepostUid == actor.uid) {
+      final replyId = _editingReplyId!;
+      _replyCtrl.clear();
+      setState(() {
+        _editedReplyText[replyId] = text;
+        _editingReplyId = null;
+        _editingReplyRepostUid = null;
+        _replyingRepostUid = null;
+      });
+      unawaited(
+        ReelsService.instance
+            .editRepostReply(
+              postId: widget.reel.id,
+              repostOwnerId: actor.uid,
+              replyId: replyId,
+              newText: text,
+            )
+            .catchError((_) {}),
+      );
+      return;
+    }
+
+    _replyCtrl.clear();
     final localReply = ReelRepostReply(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
       authorId: widget.currentUser.uid,
@@ -2167,6 +2272,7 @@ class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
     );
     setState(() {
       _localReplies[actor.uid] = [...(_localReplies[actor.uid] ?? const []), localReply];
+      _expandedReplyRepostUids.add(actor.uid);
     });
     unawaited(
       ReelsService.instance
@@ -2180,126 +2286,157 @@ class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
     );
   }
 
+  void _deleteReply(String repostOwnerId, ReelRepostReply rep) {
+    setState(() {
+      _deletedReplyIds.add(rep.id);
+    });
+    unawaited(
+      ReelsService.instance
+          .deleteRepostReply(
+            postId: widget.reel.id,
+            repostOwnerId: repostOwnerId,
+            replyId: rep.id,
+          )
+          .catchError((_) {}),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
 
-    return DefaultTabController(
-      length: 2,
-      initialIndex: widget.initialTab,
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.62,
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TabBar(
-                labelColor: EnnvoColors.primaryBlue,
-                unselectedLabelColor: muted,
-                indicatorColor: EnnvoColors.primaryBlue,
-                tabs: [
-                  Tab(text: 'Reposts (${_reposts.length})'),
-                  Tab(text: 'Likes (${_likes.length})'),
-                ],
-              ),
-              Expanded(
-                child: TabBarView(
-                  children: [
-                    _reposts.isEmpty
-                        ? Center(child: Text('No friend reposts yet', style: TextStyle(color: muted)))
-                        : ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                            itemCount: _reposts.length,
-                            separatorBuilder: (_, __) => Divider(height: 14, color: muted.withValues(alpha: 0.14)),
-                            itemBuilder: (_, idx) {
-                              final actor = _reposts[idx];
-                              final isReplying = _replyingRepostUid == actor.uid;
-                              final extraReplies = _localReplies[actor.uid] ?? const <ReelRepostReply>[];
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+    return ValueListenableBuilder<Map<String, EnnvoUser>>(
+      valueListenable: UserService.instance.liveUsers,
+      builder: (context, liveMap, _) {
+        return DefaultTabController(
+          length: 2,
+          initialIndex: widget.initialTab,
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.64,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TabBar(
+                    dividerColor: Colors.transparent,
+                    labelColor: EnnvoColors.primaryBlue,
+                    unselectedLabelColor: muted,
+                    indicatorColor: EnnvoColors.primaryBlue,
+                    indicatorWeight: 2.4,
+                    tabs: [
+                      Tab(text: 'Reposts (${_reposts.length})'),
+                      Tab(text: 'Likes (${_likes.length})'),
+                    ],
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        _reposts.isEmpty
+                            ? Center(child: Text('No friend reposts yet', style: TextStyle(color: muted)))
+                            : ListView.separated(
+                                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                                itemCount: _reposts.length,
+                                separatorBuilder: (_, __) => Divider(
+                                  height: 16,
+                                  color: muted.withValues(alpha: 0.10),
+                                ),
+                                itemBuilder: (_, idx) {
+                                  final actor = _reposts[idx];
+                                  final liveActor = liveMap[actor.uid];
+                                  final actorName = liveActor?.name ?? actor.name;
+                                  final actorAvatar = liveActor?.avatar ?? actor.avatar;
+                                  final isReplying = _replyingRepostUid == actor.uid;
+                                  final extraReplies = _localReplies[actor.uid] ?? const <ReelRepostReply>[];
+                                  final expanded = _expandedReplyRepostUids.contains(actor.uid);
+
+                                  return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      GestureDetector(
-                                        onTap: () => widget.onOpenProfile(
-                                          EnnvoUser(
-                                            uid: actor.uid,
-                                            name: actor.name,
-                                            username: sanitizeUsername(actor.name),
-                                            email: '',
-                                            avatar: actor.avatar,
+                                      Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          GestureDetector(
+                                            onTap: () => widget.onOpenProfile(
+                                              liveActor ??
+                                                  EnnvoUser(
+                                                    uid: actor.uid,
+                                                    name: actorName,
+                                                    username: sanitizeUsername(actorName),
+                                                    email: '',
+                                                    avatar: actorAvatar,
+                                                  ),
+                                            ),
+                                            child: EnnvoAvatar(
+                                              imageUrl: actorAvatar,
+                                              fallbackName: actorName,
+                                              radius: 19,
+                                            ),
                                           ),
-                                        ),
-                                        child: EnnvoAvatar(imageUrl: actor.avatar, fallbackName: actor.name, radius: 19),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
-                                                Text(
-                                                  actor.name,
-                                                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: fg),
-                                                ),
-                                                const SizedBox(width: 6),
-                                                const EnnvoRepostIcon(size: 13, color: EnnvoColors.primaryBlue, active: true),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 3),
-                                            Text(
-                                              actor.note.isNotEmpty ? actor.note : 'Reposted this reel',
-                                              style: TextStyle(
-                                                color: actor.note.isNotEmpty ? fg : muted,
-                                                fontSize: 13.5,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Row(
-                                              children: [
-                                                GestureDetector(
-                                                  onTap: () => _toggleRepostLike(actor),
-                                                  child: Row(
-                                                    children: [
-                                                      EnnvoHeartIcon(
-                                                        size: 15,
-                                                        filled: actor.likedByMe,
-                                                        color: actor.likedByMe ? EnnvoColors.primaryBlue : muted,
-                                                        glow: false,
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        actor.likesCount > 0 ? '${actor.likesCount}' : 'Like',
+                                                Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        actorName,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
                                                         style: TextStyle(
-                                                          fontSize: 12,
-                                                          color: actor.likedByMe ? EnnvoColors.primaryBlue : muted,
+                                                          fontWeight: FontWeight.w600,
+                                                          fontSize: 14,
+                                                          color: fg,
                                                         ),
                                                       ),
-                                                    ],
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    const EnnvoRepostIcon(
+                                                      size: 13,
+                                                      color: EnnvoColors.primaryBlue,
+                                                      active: true,
+                                                    ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  actor.note.isNotEmpty ? actor.note : 'Reposted this reel',
+                                                  style: TextStyle(
+                                                    color: actor.note.isNotEmpty ? fg : muted,
+                                                    fontSize: 13.5,
                                                   ),
                                                 ),
-                                                const SizedBox(width: 18),
+                                                const SizedBox(height: 6),
                                                 GestureDetector(
                                                   onTap: () => setState(() {
-                                                    _replyingRepostUid = isReplying ? null : actor.uid;
+                                                    if (isReplying) {
+                                                      _replyingRepostUid = null;
+                                                      _editingReplyId = null;
+                                                      _editingReplyRepostUid = null;
+                                                      _replyCtrl.clear();
+                                                    } else {
+                                                      _replyingRepostUid = actor.uid;
+                                                      _editingReplyId = null;
+                                                      _editingReplyRepostUid = null;
+                                                      _replyCtrl.clear();
+                                                    }
                                                   }),
                                                   child: Text(
                                                     isReplying ? 'Close' : 'Reply',
-                                                    style: TextStyle(
+                                                    style: const TextStyle(
                                                       fontSize: 12,
                                                       color: EnnvoColors.primaryBlue,
                                                       fontWeight: FontWeight.w500,
@@ -2308,126 +2445,327 @@ class _ReelSocialActorsSheetState extends State<_ReelSocialActorsSheet> {
                                                 ),
                                               ],
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  StreamBuilder<List<ReelRepostReply>>(
-                                    stream: ReelsService.instance.subscribeRepostReplies(widget.reel.id, actor.uid),
-                                    builder: (_, snap) {
-                                      final remote = snap.data ?? const <ReelRepostReply>[];
-                                      final all = [...remote, ...extraReplies];
-                                      if (all.isEmpty) return const SizedBox.shrink();
-                                      return Padding(
-                                        padding: const EdgeInsets.only(left: 48, top: 8),
-                                        child: Column(
-                                          children: all.map((rep) {
-                                            return Padding(
-                                              padding: const EdgeInsets.only(bottom: 6),
-                                              child: Row(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          // Right-aligned Repost Like button
+                                          GestureDetector(
+                                            onTap: () => _toggleRepostLike(actor),
+                                            behavior: HitTestBehavior.opaque,
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  EnnvoAvatar(imageUrl: rep.authorAvatar, fallbackName: rep.authorName, radius: 12),
-                                                  const SizedBox(width: 7),
-                                                  Expanded(
-                                                    child: Text.rich(
-                                                      TextSpan(
+                                                  EnnvoHeartIcon(
+                                                    size: 18,
+                                                    filled: actor.likedByMe,
+                                                    color: actor.likedByMe ? EnnvoColors.primaryBlue : muted,
+                                                    glow: actor.likedByMe,
+                                                  ),
+                                                  if (actor.likesCount > 0) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      '${actor.likesCount}',
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w500,
+                                                        color: actor.likedByMe
+                                                            ? EnnvoColors.primaryBlue
+                                                            : muted,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      StreamBuilder<List<ReelRepostReply>>(
+                                        stream: ReelsService.instance.subscribeRepostReplies(
+                                          widget.reel.id,
+                                          actor.uid,
+                                        ),
+                                        builder: (_, snap) {
+                                          final remote = snap.data ?? const <ReelRepostReply>[];
+                                          final combined = [...remote, ...extraReplies]
+                                              .where((r) => !_deletedReplyIds.contains(r.id))
+                                              .toList();
+                                          if (combined.isEmpty) return const SizedBox.shrink();
+                                          final sliced = filterVisibleRepostReplies(
+                                            replies: combined,
+                                            expanded: expanded,
+                                          );
+                                          return Padding(
+                                            padding: const EdgeInsets.only(left: 48, top: 8),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                for (final rep in sliced.visible)
+                                                  Builder(
+                                                    builder: (_) {
+                                                      final liveRepAuthor = liveMap[rep.authorId];
+                                                      final repName = liveRepAuthor?.name ?? rep.authorName;
+                                                      final repAvatar = liveRepAuthor?.avatar ?? rep.authorAvatar;
+                                                      final repText = _editedReplyText[rep.id] ?? rep.text;
+                                                      final isOwnReply = rep.authorId == widget.currentUser.uid;
+                                                      return Padding(
+                                                        padding: const EdgeInsets.only(bottom: 7),
+                                                        child: Row(
+                                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                                          children: [
+                                                            EnnvoAvatar(
+                                                              imageUrl: repAvatar,
+                                                              fallbackName: repName,
+                                                              radius: 12,
+                                                            ),
+                                                            const SizedBox(width: 7),
+                                                            Expanded(
+                                                              child: Text.rich(
+                                                                TextSpan(
+                                                                  children: [
+                                                                    TextSpan(
+                                                                      text: '$repName ',
+                                                                      style: TextStyle(
+                                                                        fontWeight: FontWeight.w600,
+                                                                        fontSize: 12.5,
+                                                                        color: fg,
+                                                                      ),
+                                                                    ),
+                                                                    TextSpan(
+                                                                      text: repText,
+                                                                      style: TextStyle(
+                                                                        fontSize: 12.5,
+                                                                        color: fg.withValues(alpha: 0.9),
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            if (isOwnReply) ...[
+                                                              GestureDetector(
+                                                                onTap: () {
+                                                                  setState(() {
+                                                                    _replyingRepostUid = actor.uid;
+                                                                    _editingReplyRepostUid = actor.uid;
+                                                                    _editingReplyId = rep.id;
+                                                                    _replyCtrl.text = repText;
+                                                                  });
+                                                                },
+                                                                child: Padding(
+                                                                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                                                                  child: Icon(
+                                                                    Icons.edit_outlined,
+                                                                    size: 14.5,
+                                                                    color: muted,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              GestureDetector(
+                                                                onTap: () => _deleteReply(actor.uid, rep),
+                                                                child: const Padding(
+                                                                  padding: EdgeInsets.only(left: 2),
+                                                                  child: Icon(
+                                                                    Icons.delete_outline_rounded,
+                                                                    size: 15,
+                                                                    color: EnnvoColors.danger,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ],
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
+                                                if (sliced.hiddenCount > 0 || expanded)
+                                                  GestureDetector(
+                                                    onTap: () {
+                                                      setState(() {
+                                                        if (expanded) {
+                                                          _expandedReplyRepostUids.remove(actor.uid);
+                                                        } else {
+                                                          _expandedReplyRepostUids.add(actor.uid);
+                                                        }
+                                                      });
+                                                    },
+                                                    behavior: HitTestBehavior.opaque,
+                                                    child: Padding(
+                                                      padding: const EdgeInsets.symmetric(vertical: 2),
+                                                      child: Row(
+                                                        mainAxisSize: MainAxisSize.min,
                                                         children: [
-                                                          TextSpan(
-                                                            text: '${rep.authorName} ',
-                                                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, color: fg),
+                                                          Container(
+                                                            width: 18,
+                                                            height: 1.2,
+                                                            color: muted.withValues(alpha: 0.4),
                                                           ),
-                                                          TextSpan(
-                                                            text: rep.text,
-                                                            style: TextStyle(fontSize: 12.5, color: fg.withValues(alpha: 0.9)),
+                                                          const SizedBox(width: 6),
+                                                          Text(
+                                                            expanded
+                                                                ? 'Hide replies'
+                                                                : 'See reply (${sliced.hiddenCount})',
+                                                            style: TextStyle(
+                                                              fontSize: 11.8,
+                                                              fontWeight: FontWeight.w500,
+                                                              color: muted,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(width: 3),
+                                                          Icon(
+                                                            expanded
+                                                                ? Icons.keyboard_arrow_up_rounded
+                                                                : Icons.keyboard_arrow_down_rounded,
+                                                            size: 15,
+                                                            color: muted,
                                                           ),
                                                         ],
                                                       ),
                                                     ),
                                                   ),
-                                                ],
-                                              ),
-                                            );
-                                          }).toList(),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                  if (isReplying)
-                                    Padding(
-                                      padding: const EdgeInsets.only(left: 48, top: 8),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: TextField(
-                                              controller: _replyCtrl,
-                                              autofocus: true,
-                                              style: TextStyle(color: fg, fontSize: 13),
-                                              decoration: InputDecoration(
-                                                hintText: 'Reply to ${actor.name.split(' ').first}...',
-                                                hintStyle: TextStyle(color: muted, fontSize: 12.5),
-                                                isDense: true,
-                                                filled: true,
-                                                fillColor: isDark
-                                                    ? Colors.white.withValues(alpha: 0.08)
-                                                    : const Color(0xFFF1F5F9),
-                                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                                border: OutlineInputBorder(
-                                                  borderRadius: BorderRadius.circular(999),
-                                                  borderSide: BorderSide.none,
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      if (isReplying)
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 48, top: 8),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: TextField(
+                                                  controller: _replyCtrl,
+                                                  autofocus: true,
+                                                  style: TextStyle(color: fg, fontSize: 13),
+                                                  decoration: InputDecoration(
+                                                    hintText: _editingReplyId != null
+                                                        ? 'Edit your reply...'
+                                                        : 'Reply to ${actorName.split(' ').first}...',
+                                                    hintStyle: TextStyle(color: muted, fontSize: 12.5),
+                                                    isDense: true,
+                                                    filled: true,
+                                                    fillColor: isDark
+                                                        ? Colors.white.withValues(alpha: 0.08)
+                                                        : const Color(0xFFF1F5F9),
+                                                    contentPadding: const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 9,
+                                                    ),
+                                                    border: OutlineInputBorder(
+                                                      borderRadius: BorderRadius.circular(999),
+                                                      borderSide: BorderSide.none,
+                                                    ),
+                                                  ),
+                                                  onSubmitted: (_) => _sendRepostReply(actor),
                                                 ),
                                               ),
-                                              onSubmitted: (_) => _sendRepostReply(actor),
-                                            ),
+                                              const SizedBox(width: 6),
+                                              IconButton(
+                                                onPressed: () => _sendRepostReply(actor),
+                                                icon: const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
+                                              ),
+                                            ],
                                           ),
-                                          const SizedBox(width: 6),
-                                          IconButton(
-                                            onPressed: () => _sendRepostReply(actor),
-                                            icon: const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
-                                          ),
-                                        ],
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                        _likes.isEmpty
+                            ? Center(child: Text('No friend likes yet', style: TextStyle(color: muted)))
+                            : ListView.builder(
+                                itemCount: _likes.length,
+                                itemBuilder: (_, idx) {
+                                  final a = _likes[idx];
+                                  final liveActor = liveMap[a.uid];
+                                  final actorName = liveActor?.name ?? a.name;
+                                  final actorAvatar = liveActor?.avatar ?? a.avatar;
+                                  final heartedBack = _likedBackActorIds.contains(a.uid);
+                                  return ListTile(
+                                    leading: EnnvoAvatar(
+                                      imageUrl: actorAvatar,
+                                      fallbackName: actorName,
+                                      radius: 19,
+                                    ),
+                                    title: Text(
+                                      actorName,
+                                      style: TextStyle(fontWeight: FontWeight.w500, color: fg),
+                                    ),
+                                    subtitle: Text(
+                                      heartedBack ? 'Sent a like back' : 'Liked this reel',
+                                      style: TextStyle(
+                                        color: heartedBack ? EnnvoColors.primaryBlue : muted,
+                                        fontSize: 12.5,
                                       ),
                                     ),
-                                ],
-                              );
-                            },
-                          ),
-                    _likes.isEmpty
-                        ? Center(child: Text('No friend likes yet', style: TextStyle(color: muted)))
-                        : ListView.builder(
-                            itemCount: _likes.length,
-                            itemBuilder: (_, idx) {
-                              final a = _likes[idx];
-                              return ListTile(
-                                leading: EnnvoAvatar(imageUrl: a.avatar, fallbackName: a.name, radius: 19),
-                                title: Text(a.name, style: TextStyle(fontWeight: FontWeight.w500, color: fg)),
-                                subtitle: Text('Liked this reel', style: TextStyle(color: muted, fontSize: 12.5)),
-                                trailing: const EnnvoHeartIcon(
-                                  size: 18,
-                                  filled: true,
-                                  color: EnnvoColors.primaryBlue,
-                                  glow: false,
-                                ),
-                                onTap: () => widget.onOpenProfile(
-                                  EnnvoUser(
-                                    uid: a.uid,
-                                    name: a.name,
-                                    username: sanitizeUsername(a.name),
-                                    email: '',
-                                    avatar: a.avatar,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ],
-                ),
+                                    trailing: GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.selectionClick();
+                                        setState(() {
+                                          if (heartedBack) {
+                                            _likedBackActorIds.remove(a.uid);
+                                          } else {
+                                            _likedBackActorIds.add(a.uid);
+                                          }
+                                        });
+                                      },
+                                      behavior: HitTestBehavior.opaque,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: heartedBack
+                                              ? EnnvoColors.primaryBlue.withValues(alpha: 0.14)
+                                              : (isDark
+                                                  ? Colors.white.withValues(alpha: 0.06)
+                                                  : const Color(0xFFF1F5F9)),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            EnnvoHeartIcon(
+                                              size: 16,
+                                              filled: true,
+                                              color: heartedBack ? EnnvoColors.primaryBlue : muted,
+                                              glow: heartedBack,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              heartedBack ? 'Liked' : 'Like',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: heartedBack ? EnnvoColors.primaryBlue : fg,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    onTap: () => widget.onOpenProfile(
+                                      liveActor ??
+                                          EnnvoUser(
+                                            uid: a.uid,
+                                            name: actorName,
+                                            username: sanitizeUsername(actorName),
+                                            email: '',
+                                            avatar: actorAvatar,
+                                          ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

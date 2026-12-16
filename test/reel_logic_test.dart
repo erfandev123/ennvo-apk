@@ -7,6 +7,7 @@ import 'package:ennvo_app/models/story_item.dart';
 import 'package:ennvo_app/utils/discovery_logic.dart';
 import 'package:ennvo_app/utils/ennvo_formatters.dart';
 import 'package:ennvo_app/services/drafts_and_songs_service.dart';
+import 'package:ennvo_app/services/reels_service.dart';
 import 'package:ennvo_app/services/sticker_service.dart';
 
 void main() {
@@ -635,5 +636,57 @@ void main() {
     );
     expect(defaultInsets.timelineBottom, 0.0);
     expect(defaultInsets.bottomClearance, 10.0);
+  });
+
+  test('splitRichTextTokens & extractMentionHandles identify #hashtags and @mentions', () {
+    final tokens = splitRichTextTokens('Shoutout to @Maya_Lin and @rafi.dev for #ennvo #flutter!');
+    expect(tokens.where((t) => t.isMention).map((t) => t.text).toList(), ['@Maya_Lin', '@rafi.dev']);
+    expect(tokens.where((t) => t.isHashtag).map((t) => t.text).toList(), ['#ennvo', '#flutter']);
+    expect(tokens.map((t) => t.text).join(), 'Shoutout to @Maya_Lin and @rafi.dev for #ennvo #flutter!');
+
+    expect(
+      extractMentionHandles('Hi @Maya_Lin, cc @maya_lin & @Rafi.Dev!'),
+      ['maya_lin', 'rafi.dev'],
+    );
+    expect(extractMentionHandles(''), isEmpty);
+  });
+
+  test('filterVisibleRepostReplies collapses replies by default and reveals all when expanded', () {
+    const replies = [
+      ReelRepostReply(id: 'rr1', authorId: 'u1', authorName: 'Maya', authorAvatar: '', text: 'Love this!'),
+      ReelRepostReply(id: 'rr2', authorId: 'u2', authorName: 'Rafi', authorAvatar: '', text: 'Same here!'),
+    ];
+
+    final collapsed = filterVisibleRepostReplies(replies: replies, expanded: false);
+    expect(collapsed.visible, isEmpty);
+    expect(collapsed.hiddenCount, 2);
+
+    final expanded = filterVisibleRepostReplies(replies: replies, expanded: true);
+    expect(expanded.visible.map((r) => r.id).toList(), ['rr1', 'rr2']);
+    expect(expanded.hiddenCount, 0);
+  });
+
+  test('computeProfileTotalLikes sums non-negative likes across profile posts', () {
+    const posts = [
+      ReelPost(id: 'p1', authorId: 'u1', authorName: 'Me', authorAvatar: '', text: 'A', media: [], likesCount: 120),
+      ReelPost(id: 'p2', authorId: 'u1', authorName: 'Me', authorAvatar: '', text: 'B', media: [], likesCount: 30),
+      ReelPost(id: 'p3', authorId: 'u1', authorName: 'Me', authorAvatar: '', text: 'C', media: [], likesCount: -5),
+    ];
+    expect(computeProfileTotalLikes(posts), 150);
+    expect(computeProfileTotalLikes(const []), 0);
+  });
+
+  test('orderCommentsWithHighlight moves deep-linked target comment to the top', () {
+    const comments = [
+      ReelComment(id: 'c1', authorId: 'u1', authorName: 'A', authorAvatar: '', text: 'First'),
+      ReelComment(id: 'c2', authorId: 'u2', authorName: 'B', authorAvatar: '', text: 'Second'),
+      ReelComment(id: 'c3', authorId: 'u3', authorName: 'C', authorAvatar: '', text: 'Target'),
+    ];
+
+    final reordered = orderCommentsWithHighlight(comments, highlightId: 'c3');
+    expect(reordered.map((c) => c.id).toList(), ['c3', 'c1', 'c2']);
+
+    final untouched = orderCommentsWithHighlight(comments, highlightId: 'missing');
+    expect(untouched.map((c) => c.id).toList(), ['c1', 'c2', 'c3']);
   });
 }

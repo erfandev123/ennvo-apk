@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
@@ -11,25 +13,114 @@ class UserService {
   static final UserService instance = UserService._();
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final ValueNotifier<Map<String, EnnvoUser>> liveUsers = ValueNotifier<Map<String, EnnvoUser>>({});
+  final Map<String, EnnvoUser> _usersByUsername = {};
+
+  static bool _differs(EnnvoUser a, EnnvoUser b) {
+    return a.name != b.name ||
+        a.username != b.username ||
+        a.avatar != b.avatar ||
+        a.banner != b.banner ||
+        a.bio != b.bio ||
+        a.location != b.location ||
+        a.isVerified != b.isVerified ||
+        a.isCeo != b.isCeo ||
+        a.isCreator != b.isCreator ||
+        a.isOnline != b.isOnline ||
+        a.statusNote != b.statusNote ||
+        a.followersCount != b.followersCount ||
+        a.followingCount != b.followingCount;
+  }
+
+  void publishUser(EnnvoUser user) {
+    if (user.uid.isEmpty) return;
+    final cleanHandle = user.username.trim().toLowerCase();
+    if (cleanHandle.isNotEmpty) {
+      _usersByUsername[cleanHandle] = user;
+    }
+    final existing = liveUsers.value[user.uid];
+    if (existing != null && !_differs(existing, user)) return;
+    liveUsers.value = {...liveUsers.value, user.uid: user};
+  }
+
+  void seedUsers(Iterable<EnnvoUser> users) {
+    final next = Map<String, EnnvoUser>.from(liveUsers.value);
+    var changed = false;
+    for (final u in users) {
+      if (u.uid.isEmpty) continue;
+      final cleanHandle = u.username.trim().toLowerCase();
+      if (cleanHandle.isNotEmpty) {
+        _usersByUsername[cleanHandle] = u;
+      }
+      final existing = next[u.uid];
+      if (existing == null || _differs(existing, u)) {
+        next[u.uid] = u;
+        changed = true;
+      }
+    }
+    if (changed) {
+      liveUsers.value = next;
+    }
+  }
+
+  EnnvoUser? resolveLiveUser(String uid, {EnnvoUser? fallback}) {
+    if (uid.isEmpty) return fallback;
+    return liveUsers.value[uid] ?? fallback;
+  }
+
+  EnnvoUser? resolveLiveUserByHandle(String username) {
+    final clean = username.trim().replaceFirst('@', '').toLowerCase();
+    if (clean.isEmpty) return null;
+    final cached = _usersByUsername[clean];
+    if (cached != null) return liveUsers.value[cached.uid] ?? cached;
+    for (final u in liveUsers.value.values) {
+      if (u.username.trim().toLowerCase() == clean) return u;
+    }
+    return null;
+  }
+
+  Future<EnnvoUser?> fetchUserByUsername(String username) async {
+    final clean = username.trim().replaceFirst('@', '').toLowerCase();
+    if (clean.isEmpty) return null;
+    final local = resolveLiveUserByHandle(clean);
+    if (local != null) return local;
+    try {
+      final snap = await _db
+          .collection('users')
+          .where('username', isEqualTo: clean)
+          .limit(1)
+          .get();
+      if (snap.docs.isEmpty) return null;
+      final u = EnnvoUser.fromDoc(snap.docs.first);
+      publishUser(u);
+      return u;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Stream<EnnvoUser?> subscribeUser(String uid) {
     if (uid.isEmpty || uid.startsWith('demo-')) {
-      return Stream.value(null);
+      return Stream.value(liveUsers.value[uid]);
     }
     return _db.collection('users').doc(uid).snapshots().map((snap) {
       if (!snap.exists) return null;
-      return EnnvoUser.fromDoc(snap);
+      final user = EnnvoUser.fromDoc(snap);
+      publishUser(user);
+      return user;
     });
   }
 
   Future<EnnvoUser?> fetchUser(String uid) async {
-    if (uid.isEmpty || uid.startsWith('demo-')) return null;
+    if (uid.isEmpty || uid.startsWith('demo-')) return liveUsers.value[uid];
     try {
       final snap = await _db.collection('users').doc(uid).get();
       if (!snap.exists) return null;
-      return EnnvoUser.fromDoc(snap);
+      final user = EnnvoUser.fromDoc(snap);
+      publishUser(user);
+      return user;
     } catch (_) {
-      return null;
+      return liveUsers.value[uid];
     }
   }
 
@@ -151,9 +242,35 @@ class UserService {
         'bannerUrl': updated.banner,
         'highlights': updated.highlights,
       }, SetOptions(merge: true));
+      unawaited(_propagateAuthorUpdateToPosts(updated));
     }
+    publishUser(updated);
     await AuthService.instance.saveCachedUser(updated);
     return updated;
+  }
+
+  Future<void> _propagateAuthorUpdateToPosts(EnnvoUser updated) async {
+    if (updated.isDemo || updated.uid.isEmpty) return;
+    try {
+      final snap = await _db
+          .collection('posts')
+          .where('authorId', isEqualTo: updated.uid)
+          .limit(35)
+          .get();
+      if (snap.docs.isEmpty) return;
+      final batch = _db.batch();
+      for (final d in snap.docs) {
+        batch.update(d.reference, {
+          'authorName': updated.name,
+          'authorUsername': updated.username,
+          'authorAvatar': updated.avatar,
+          'authorVerified': updated.isVerified,
+          'authorCeo': updated.isCeo,
+          'authorCreator': updated.isCreator,
+        });
+      }
+      await batch.commit();
+    } catch (_) {}
   }
 
   Future<void> blockUser({
@@ -214,18 +331,45 @@ class UserService {
     final col = followers ? 'followers' : 'following';
     try {
       final snap = await _db.collection('users').doc(uid).collection(col).limit(80).get();
-      return snap.docs.map((d) {
+      final list = snap.docs.map((d) {
         final data = d.data();
-        return EnnvoUser(
-          uid: d.id,
-          name: (data['name'] ?? 'Ennvo User').toString(),
-          username: (data['username'] ?? (data['name'] ?? 'user').toString().toLowerCase().replaceAll(' ', '')).toString(),
-          email: '',
-          avatar: (data['avatar'] ?? '').toString(),
-        );
+        final cached = resolveLiveUser(d.id);
+        return cached ??
+            EnnvoUser(
+              uid: d.id,
+              name: (data['name'] ?? 'Ennvo User').toString(),
+              username: (data['username'] ?? (data['name'] ?? 'user').toString().toLowerCase().replaceAll(' ', '')).toString(),
+              email: '',
+              avatar: (data['avatar'] ?? '').toString(),
+            );
       }).toList();
+      seedUsers(list);
+      return list;
     } catch (_) {
       return const [];
+    }
+  }
+
+  Future<Set<String>> fetchFollowerIds(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return const <String>{};
+    try {
+      final snap = await _db.collection('users').doc(uid).collection('followers').limit(200).get();
+      return snap.docs.map((d) => d.id).toSet();
+    } catch (_) {
+      return const <String>{};
+    }
+  }
+
+  Future<bool> isFollowedByUser({
+    required String myUid,
+    required String targetUid,
+  }) async {
+    if (myUid.isEmpty || targetUid.isEmpty || myUid.startsWith('demo-')) return false;
+    try {
+      final doc = await _db.collection('users').doc(myUid).collection('followers').doc(targetUid).get();
+      return doc.exists;
+    } catch (_) {
+      return false;
     }
   }
 }
