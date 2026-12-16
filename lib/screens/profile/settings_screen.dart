@@ -604,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                 subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                 trailing: Text(
-                  'v2.5.0 (Build 6)',
+                  'v2.5.1 (Build 7)',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                 ),
               ),

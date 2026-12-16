@@ -74,40 +74,44 @@ jobs:
           done
 
           mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21
-          cat > android/app/src/main/res/drawable/ic_ennvo_splash_mark.xml << 'EOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="88dp"
-              android:height="88dp"
-              android:viewportWidth="100"
-              android:viewportHeight="100">
-              <path
-                  android:pathData="M36,21.5 Q40,14.2 45.2,19.6"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="5.4"
-                  android:strokeLineCap="round" />
-              <path
-                  android:pathData="M57.2,17.8 Q62.2,11.4 67.2,17.4"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="5.4"
-                  android:strokeLineCap="round" />
-              <path
-                  android:fillColor="#FFFFFF"
-                  android:pathData="M71.5,25 C78.2,25 81.2,30.2 79.4,36.2 C77.6,41.2 72.5,42.6 63,42.4 C48.5,42.2 39.2,46.2 34.4,56.5 C39,49 47,46.2 59.5,46.4 C70.5,46.6 75,50.2 74.2,55.8 C73.4,61.2 67.8,63 56.8,62.5 C47.2,62.1 43.2,64.4 44.2,69.2 C45.4,74.6 53,76.2 67.2,74.2 C78.5,72.6 85.4,75.8 84.5,82.8 C83.6,89.2 74,93.2 58.2,93.2 C33.2,93.2 20.5,78.8 20.5,57.5 C20.5,35.8 36.8,25 62,25 Z" />
-          </vector>
-          EOF
-
-          cat > android/app/src/main/res/drawable/launch_background.xml << 'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item android:drawable="@android:color/black" />
-              <item
-                  android:drawable="@drawable/ic_ennvo_splash_mark"
-                  android:gravity="center"
-                  android:width="88dp"
-                  android:height="88dp" />
-          </layer-list>
-          EOF
-          cp android/app/src/main/res/drawable/launch_background.xml android/app/src/main/res/drawable-v21/launch_background.xml
+          node -e '
+            const fs = require("fs");
+            const splashIconXml = [
+              "<vector xmlns:android=\"http://schemas.android.com/apk/res/android\"",
+              "    android:width=\"88dp\"",
+              "    android:height=\"88dp\"",
+              "    android:viewportWidth=\"100\"",
+              "    android:viewportHeight=\"100\">",
+              "    <path",
+              "        android:pathData=\"M36,21.5 Q40,14.2 45.2,19.6\"",
+              "        android:strokeColor=\"#FFFFFF\"",
+              "        android:strokeWidth=\"5.4\"",
+              "        android:strokeLineCap=\"round\" />",
+              "    <path",
+              "        android:pathData=\"M57.2,17.8 Q62.2,11.4 67.2,17.4\"",
+              "        android:strokeColor=\"#FFFFFF\"",
+              "        android:strokeWidth=\"5.4\"",
+              "        android:strokeLineCap=\"round\" />",
+              "    <path",
+              "        android:fillColor=\"#FFFFFF\"",
+              "        android:pathData=\"M71.5,25 C78.2,25 81.2,30.2 79.4,36.2 C77.6,41.2 72.5,42.6 63,42.4 C48.5,42.2 39.2,46.2 34.4,56.5 C39,49 47,46.2 59.5,46.4 C70.5,46.6 75,50.2 74.2,55.8 C73.4,61.2 67.8,63 56.8,62.5 C47.2,62.1 43.2,64.4 44.2,69.2 C45.4,74.6 53,76.2 67.2,74.2 C78.5,72.6 85.4,75.8 84.5,82.8 C83.6,89.2 74,93.2 58.2,93.2 C33.2,93.2 20.5,78.8 20.5,57.5 C20.5,35.8 36.8,25 62,25 Z\" />",
+              "</vector>"
+            ].join("\n") + "\n";
+            const launchBgXml = [
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+              "<layer-list xmlns:android=\"http://schemas.android.com/apk/res/android\">",
+              "    <item android:drawable=\"@android:color/black\" />",
+              "    <item",
+              "        android:drawable=\"@drawable/ic_ennvo_splash_mark\"",
+              "        android:gravity=\"center\"",
+              "        android:width=\"88dp\"",
+              "        android:height=\"88dp\" />",
+              "</layer-list>"
+            ].join("\n") + "\n";
+            fs.writeFileSync("android/app/src/main/res/drawable/ic_ennvo_splash_mark.xml", splashIconXml);
+            fs.writeFileSync("android/app/src/main/res/drawable/launch_background.xml", launchBgXml);
+            fs.writeFileSync("android/app/src/main/res/drawable-v21/launch_background.xml", launchBgXml);
+          '
 
           node -e '
             const fs = require("fs");
@@ -205,6 +209,12 @@ jobs:
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
             manifest = manifest.replace(/android:label="[^"]*"/, "android:label=\"Ennvo\"");
+            if (!manifest.includes("xmlns:tools=")) {
+              manifest = manifest.replace(
+                /<manifest\b/,
+                "<manifest xmlns:tools=\"http://schemas.android.com/tools\""
+              );
+            }
             const perms = [
               "<uses-permission android:name=\"android.permission.INTERNET\"/>",
               "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/>",
@@ -214,7 +224,8 @@ jobs:
               "<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\"/>",
-              "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>"
+              "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>",
+              "<uses-feature android:name=\"android.hardware.camera.any\" android:required=\"false\" tools:replace=\"android:required\"/>"
             ].filter((p) => !manifest.includes(p.match(/name="([^"]+)"/)[1]));
 
             if (perms.length > 0) {
@@ -249,10 +260,34 @@ jobs:
           echo "APK_FILE=${APK_FILE}" >> "$GITHUB_ENV"
           echo "Building release APK: ${APK_FILE}"
 
-      - name: Build release Android APK
+      - name: Build, align, and sign release Android APK (v1 + v2 + v3)
         run: |
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "${{ env.APK_FILE }}"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            echo "ERROR: Android build-tools not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
+
+          "$BUILD_TOOLS_DIR/zipalign" -P 16 -f 4 "${{ env.APK_FILE }}" "${{ env.APK_FILE }}.aligned" \
+            || "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "${{ env.APK_FILE }}" "${{ env.APK_FILE }}.aligned"
+          mv "${{ env.APK_FILE }}.aligned" "${{ env.APK_FILE }}"
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks ~/.android/debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "${{ env.APK_FILE }}"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "${{ env.APK_FILE }}"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
