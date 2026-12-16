@@ -521,7 +521,13 @@ class _SearchScreenState extends State<SearchScreen> {
       builder: (ctx) => Container(
         constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.88),
         decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(isDark),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? const [Color(0xFF0E1A30), EnnvoColors.darkCanvas]
+                : const [Color(0xFFEFF6FF), Colors.white],
+          ),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         ),
         child: SafeArea(
@@ -735,8 +741,8 @@ class _YouTubeReelDiscoveryCard extends StatelessWidget {
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            EnnvoReelsPlayIcon(size: 11, color: Colors.white),
-                            SizedBox(width: 4),
+                            Icon(Icons.play_arrow_rounded, size: 13, color: Colors.white),
+                            SizedBox(width: 3),
                             Text('Reel', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
                           ],
                         ),

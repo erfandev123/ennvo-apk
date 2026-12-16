@@ -1151,9 +1151,6 @@ class _FeedPostCardState extends State<FeedPostCard> {
         widget.post.bgColor != null &&
         widget.post.bgColor!.trim().isNotEmpty &&
         widget.post.text.trim().isNotEmpty;
-    final hasCustomSong = (widget.post.songUrl != null && widget.post.songUrl!.trim().isNotEmpty) ||
-        (widget.post.songTitle.trim().isNotEmpty &&
-            !widget.post.songTitle.toLowerCase().startsWith('original audio'));
     final likeLabel = widget.post.hideLikeCount && !isOwn ? 'Like' : formatCompactCount(_likesCount);
 
     final borderDivider = isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0);
