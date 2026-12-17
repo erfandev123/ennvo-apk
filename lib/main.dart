@@ -128,6 +128,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
             onAuthenticated: (user) => setState(() => _currentUser = user),
           )
         : EnnvoAppShell(
+            key: ValueKey(_currentUser!.uid),
             currentUser: _currentUser!,
             themeMode: _themeMode,
             navStyle: _navStyle,
@@ -138,6 +139,7 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
             onDataSaverChanged: _setDataSaver,
             onSignedOut: () => setState(() => _currentUser = null),
             onRequestAccount: _requireAuthFromDemo,
+            onAccountSwitched: (user) => setState(() => _currentUser = user),
           );
 
     return MaterialApp(

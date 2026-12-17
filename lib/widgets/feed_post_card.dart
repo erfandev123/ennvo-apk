@@ -100,6 +100,28 @@ class _FeedPostCardState extends State<FeedPostCard> {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isFocusedPost && widget.isFocusedPost) {
       _autoPlayFocusedSongIfAny();
+      final ctrl = _feedVideoCtrl;
+      if (_feedVideoReady && ctrl != null && !ctrl.value.isPlaying) {
+        ctrl.play();
+        if (mounted) setState(() {});
+      }
+    } else if (oldWidget.isFocusedPost && !widget.isFocusedPost) {
+      final ctrl = _feedVideoCtrl;
+      if (_feedVideoReady && ctrl != null && ctrl.value.isPlaying) {
+        ctrl.pause();
+        if (mounted) setState(() {});
+      }
+      _pauseFocusedSongIfOwned();
+    }
+  }
+
+  void _pauseFocusedSongIfOwned() {
+    if (!_hasCustomSong) return;
+    final audio = EnnvoAudioPlaybackService.instance;
+    final direct = (widget.post.songUrl ?? '').trim();
+    final targetUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
+    if (targetUrl.isNotEmpty && audio.activeUrl.value == targetUrl && audio.isPlaying.value) {
+      unawaited(audio.pause());
     }
   }
 
@@ -168,6 +190,9 @@ class _FeedPostCardState extends State<FeedPostCard> {
       await ctrl.setLooping(true);
       await ctrl.setVolume(0);
       _feedVideoMuted = true;
+      if (widget.isFocusedPost) {
+        await ctrl.play();
+      }
       if (mounted) setState(() => _feedVideoReady = true);
     } catch (_) {}
   }
@@ -832,6 +857,12 @@ class _FeedPostCardState extends State<FeedPostCard> {
                     ),
                   ),
                 ),
+                if (_hasCustomSong)
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: _buildPhotoAudioToggle(),
+                  ),
                 if (_showHeartBurst)
                   const EnnvoHeartIcon(size: 74, color: EnnvoColors.primaryBlue, filled: true),
               ],
@@ -917,9 +948,45 @@ class _FeedPostCardState extends State<FeedPostCard> {
               ),
             ],
           ),
+        if (_hasCustomSong)
+          Positioned(
+            right: 12,
+            bottom: 12,
+            child: _buildPhotoAudioToggle(),
+          ),
         if (_showHeartBurst)
           const EnnvoHeartIcon(size: 74, color: EnnvoColors.primaryBlue, filled: true),
       ],
+    );
+  }
+
+  Widget _buildPhotoAudioToggle() {
+    final audio = EnnvoAudioPlaybackService.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: audio.isMuted,
+      builder: (_, isMuted, __) {
+        return GestureDetector(
+          onTap: () async {
+            await audio.toggleMute();
+            if (!audio.isMuted.value) {
+              await _autoPlayFocusedSongIfAny();
+            }
+          },
+          child: Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.58),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+              color: Colors.white,
+              size: 18,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1047,83 +1114,37 @@ class _FeedPostCardState extends State<FeedPostCard> {
   }
 
   Widget _buildSongRow(bool isDark) {
-    final audio = EnnvoAudioPlaybackService.instance;
-    final direct = (widget.post.songUrl ?? '').trim();
-    final effectiveUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
-
-    return ValueListenableBuilder<String?>(
-      valueListenable: audio.activeUrl,
-      builder: (_, activeUrl, __) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: audio.isPlaying,
-          builder: (_, isPlaying, __) {
-            return ValueListenableBuilder<bool>(
-              valueListenable: audio.isMuted,
-              builder: (_, isMuted, __) {
-                final thisPlaying = effectiveUrl.isNotEmpty && activeUrl == effectiveUrl && isPlaying;
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GestureDetector(
-                      onTap: _toggleSongPlayback,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: thisPlaying
-                              ? EnnvoColors.primaryBlue
-                              : EnnvoColors.primaryBlue.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              thisPlaying ? Icons.pause_rounded : Icons.music_note_rounded,
-                              size: 13.5,
-                              color: thisPlaying ? Colors.white : EnnvoColors.primaryBlue,
-                            ),
-                            const SizedBox(width: 4),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 92),
-                              child: Text(
-                                widget.post.songTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: thisPlaying ? Colors.white : EnnvoColors.primaryBlue,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    GestureDetector(
-                      onTap: audio.toggleMute,
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white10 : const Color(0xFFF1F5F9),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                          size: 13,
-                          color: EnnvoColors.primaryBlue,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            );
-          },
-        );
-      },
+    final neutralColor = isDark ? Colors.white.withValues(alpha: 0.78) : const Color(0xFF475569);
+    return GestureDetector(
+      onTap: _toggleSongPlayback,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.music_note_rounded,
+              size: 14,
+              color: neutralColor,
+            ),
+            const SizedBox(width: 3),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 96),
+              child: Text(
+                widget.post.songTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: neutralColor,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

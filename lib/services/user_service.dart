@@ -15,6 +15,7 @@ class UserService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final ValueNotifier<Map<String, EnnvoUser>> liveUsers = ValueNotifier<Map<String, EnnvoUser>>({});
   final Map<String, EnnvoUser> _usersByUsername = {};
+  final Map<String, List<ProfileViewerEntry>> _localProfileViewers = {};
 
   static bool _differs(EnnvoUser a, EnnvoUser b) {
     return a.name != b.name ||
@@ -436,4 +437,124 @@ class UserService {
       return false;
     }
   }
+
+  Future<void> recordProfileView({
+    required String profileUid,
+    required EnnvoUser viewer,
+  }) async {
+    if (profileUid.isEmpty || viewer.uid.isEmpty || profileUid == viewer.uid) return;
+    final entry = ProfileViewerEntry(
+      uid: viewer.uid,
+      name: viewer.name,
+      username: viewer.username,
+      avatar: viewer.avatar,
+      isVerified: viewer.isVerified || viewer.isCeo,
+      viewedAt: DateTime.now(),
+    );
+    final local = List<ProfileViewerEntry>.from(_localProfileViewers[profileUid] ?? const []);
+    local.removeWhere((e) => e.uid == viewer.uid);
+    local.insert(0, entry);
+    _localProfileViewers[profileUid] = local.take(30).toList();
+
+    if (profileUid.startsWith('demo-') || viewer.isDemo) return;
+    try {
+      await _db
+          .collection('users')
+          .doc(profileUid)
+          .collection('profile_views')
+          .doc(viewer.uid)
+          .set({
+        'uid': viewer.uid,
+        'name': viewer.name,
+        'username': viewer.username,
+        'avatar': viewer.avatar,
+        'isVerified': viewer.isVerified || viewer.isCeo,
+        'viewedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  Future<List<ProfileViewerEntry>> fetchProfileViewers(
+    String profileUid, {
+    int limit = 30,
+  }) async {
+    final local = _localProfileViewers[profileUid] ?? const <ProfileViewerEntry>[];
+    if (profileUid.isEmpty || profileUid.startsWith('demo-')) {
+      if (local.isNotEmpty) return local;
+      return [
+        ProfileViewerEntry(
+          uid: 'demo-creator-maya',
+          name: 'Maya Lin',
+          username: 'mayalin',
+          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=180&auto=format&fit=crop',
+          isVerified: true,
+          viewedAt: DateTime.now().subtract(const Duration(minutes: 9)),
+        ),
+        ProfileViewerEntry(
+          uid: 'demo-creator-rafiul',
+          name: 'Rafiul Islam',
+          username: 'rafiul',
+          avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop',
+          isVerified: false,
+          viewedAt: DateTime.now().subtract(const Duration(hours: 1)),
+        ),
+      ];
+    }
+    try {
+      final snap = await _db
+          .collection('users')
+          .doc(profileUid)
+          .collection('profile_views')
+          .orderBy('viewedAt', descending: true)
+          .limit(limit)
+          .get()
+          .timeout(const Duration(seconds: 4));
+      final list = snap.docs.map(ProfileViewerEntry.fromDoc).toList();
+      if (list.isNotEmpty) {
+        _localProfileViewers[profileUid] = list;
+        return list;
+      }
+      return local;
+    } catch (_) {
+      return local;
+    }
+  }
 }
+
+class ProfileViewerEntry {
+  final String uid;
+  final String name;
+  final String username;
+  final String avatar;
+  final bool isVerified;
+  final DateTime viewedAt;
+
+  const ProfileViewerEntry({
+    required this.uid,
+    required this.name,
+    required this.username,
+    required this.avatar,
+    this.isVerified = false,
+    required this.viewedAt,
+  });
+
+  factory ProfileViewerEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final map = doc.data() ?? const <String, dynamic>{};
+    DateTime parsed = DateTime.now();
+    final rawTs = map['viewedAt'];
+    if (rawTs is Timestamp) {
+      parsed = rawTs.toDate();
+    } else if (rawTs is int) {
+      parsed = DateTime.fromMillisecondsSinceEpoch(rawTs);
+    }
+    return ProfileViewerEntry(
+      uid: (map['uid'] ?? doc.id).toString(),
+      name: (map['name'] ?? 'Ennvo User').toString(),
+      username: (map['username'] ?? 'user').toString(),
+      avatar: (map['avatar'] ?? '').toString(),
+      isVerified: map['isVerified'] == true,
+      viewedAt: parsed,
+    );
+  }
+}
+

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
 import '../utils/ennvo_formatters.dart';
+import 'account_switcher_service.dart';
 import 'user_service.dart';
 
 class GoogleSignInPendingOnboarding {
@@ -52,6 +53,25 @@ class AuthService {
     UserService.instance.publishUser(user);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_cachedUserKey, user.toJsonString());
+    if (!user.isDemo) {
+      await AccountSwitcherService.instance.registerUser(user);
+    }
+  }
+
+  Future<EnnvoUser> switchAccount(EnnvoUser target) async {
+    var resolved = target;
+    if (!target.isDemo) {
+      try {
+        final fresh = await UserService.instance
+            .fetchUser(target.uid)
+            .timeout(const Duration(seconds: 3));
+        if (fresh != null) {
+          resolved = fresh;
+        }
+      } catch (_) {}
+    }
+    await saveCachedUser(resolved);
+    return resolved;
   }
 
   Future<String?> getRememberedIdentifier() async {

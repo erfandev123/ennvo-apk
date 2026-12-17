@@ -752,4 +752,106 @@ void main() {
     expect(tiny.width, greaterThanOrEqualTo(0.16));
     expect(tiny.height, greaterThanOrEqualTo(0.16));
   });
+
+  test('findSimilarDiscoveryPosts ranks shared tags, category, author, and song first and excludes target', () {
+    const target = ReelPost(
+      id: 'target-1',
+      authorId: 'u-erfan',
+      authorName: 'Erfan',
+      authorAvatar: '',
+      text: 'Night drive through Dhaka #music #night',
+      type: 'reel',
+      category: 'Music',
+      songTitle: 'Neon Skyline',
+      media: ['https://example.com/t.mp4'],
+    );
+    const strongMatch = ReelPost(
+      id: 'sim-1',
+      authorId: 'u-erfan',
+      authorName: 'Erfan',
+      authorAvatar: '',
+      text: 'Late studio beat #music #night',
+      type: 'reel',
+      category: 'Music',
+      songTitle: 'Neon Skyline',
+      media: ['https://example.com/s1.mp4'],
+      likesCount: 20,
+    );
+    const categoryMatch = ReelPost(
+      id: 'sim-2',
+      authorId: 'u-other',
+      authorName: 'Maya',
+      authorAvatar: '',
+      text: 'Acoustic guitar afternoon',
+      type: 'post',
+      category: 'Music',
+      media: ['https://example.com/s2.jpg'],
+      likesCount: 100,
+    );
+    const unrelated = ReelPost(
+      id: 'sim-3',
+      authorId: 'u-cook',
+      authorName: 'Chef',
+      authorAvatar: '',
+      text: 'Crispy biryani recipe #food',
+      type: 'post',
+      category: 'Food',
+      media: ['https://example.com/s3.jpg'],
+      likesCount: 500,
+    );
+
+    final results = findSimilarDiscoveryPosts(
+      target,
+      const [target, unrelated, categoryMatch, strongMatch],
+      limit: 3,
+    );
+    expect(results.any((p) => p.id == 'target-1'), false);
+    expect(results.map((p) => p.id).toList(), ['sim-1', 'sim-2', 'sim-3']);
+  });
+
+  test('SavedAccountEntry encode, decode, upsert, and remove work reliably and ignore demo accounts', () {
+    const demo = EnnvoUser(
+      uid: 'demo-u',
+      name: 'Demo',
+      username: 'demo',
+      email: '',
+      avatar: '',
+      isDemo: true,
+    );
+    const acc1 = EnnvoUser(
+      uid: 'u1',
+      name: 'Erfan',
+      username: 'erfan',
+      email: 'erfan@ennvo.app',
+      avatar: '',
+    );
+    const acc2 = EnnvoUser(
+      uid: 'u2',
+      name: 'Maya',
+      username: 'maya',
+      email: 'maya@ennvo.app',
+      avatar: '',
+    );
+
+    var list = <SavedAccountEntry>[];
+    list = upsertSavedAccount(list, demo, nowMs: 1000);
+    expect(list, isEmpty);
+
+    list = upsertSavedAccount(list, acc1, nowMs: 1000);
+    list = upsertSavedAccount(list, acc2, nowMs: 2000);
+    expect(list.map((e) => e.user.uid).toList(), ['u2', 'u1']);
+
+    // Re-upserting acc1 with newer timestamp moves it to top without duplicating
+    list = upsertSavedAccount(list, acc1.copyWith(name: 'Erfan CEO'), nowMs: 3000);
+    expect(list.length, 2);
+    expect(list.first.user.uid, 'u1');
+    expect(list.first.user.name, 'Erfan CEO');
+
+    final decoded = decodeSavedAccounts(encodeSavedAccounts(list));
+    expect(decoded.map((e) => e.user.uid).toList(), ['u1', 'u2']);
+    expect(decoded.first.user.name, 'Erfan CEO');
+
+    final afterRemove = removeSavedAccount(decoded, 'u1');
+    expect(afterRemove.map((e) => e.user.uid).toList(), ['u2']);
+  });
 }

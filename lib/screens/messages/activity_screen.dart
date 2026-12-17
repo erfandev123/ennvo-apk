@@ -325,7 +325,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
                           itemCount: _notifications.length,
-                          separatorBuilder: (_, __) => Divider(height: 1, color: divider),
+                          separatorBuilder: (_, __) => const SizedBox(height: 2),
                           itemBuilder: (_, idx) {
                             final item = _notifications[idx];
                             final liveActor = liveMap[item.actorId];

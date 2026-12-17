@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
+import '../../services/account_switcher_service.dart';
 import '../../services/audio_playback_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
@@ -31,6 +33,8 @@ class ProfileScreen extends StatefulWidget {
   final EnnvoUser? targetUser;
   final VoidCallback? onOpenSettings;
   final ValueChanged<EnnvoUser>? onUserUpdated;
+  final ValueChanged<EnnvoUser>? onAccountSwitched;
+  final VoidCallback? onAddAccountRequested;
 
   const ProfileScreen({
     super.key,
@@ -38,6 +42,8 @@ class ProfileScreen extends StatefulWidget {
     this.targetUser,
     this.onOpenSettings,
     this.onUserUpdated,
+    this.onAccountSwitched,
+    this.onAddAccountRequested,
   });
 
   @override
@@ -53,6 +59,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<EnnvoSongItem> _savedSongs = [];
   List<EnnvoStickerItem> _savedStickers = [];
   List<EnnvoDraftItem> _drafts = const [];
+  List<ProfileViewerEntry> _profileViewers = const [];
 
   bool _loading = true;
   bool _following = false;
@@ -123,6 +130,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _load() async {
+    if (!_isOwn) {
+      unawaited(
+        UserService.instance.recordProfileView(
+          profileUid: _profile.uid,
+          viewer: widget.currentUser,
+        ),
+      );
+    }
+
     final freshProfile = await UserService.instance.fetchUser(_profile.uid);
     final posts = await UserService.instance.fetchUserPosts(_profile.uid);
     final reposts = await UserService.instance.fetchUserReposts(_profile.uid);
@@ -131,6 +147,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     List<EnnvoDraftItem> drafts = const [];
     List<EnnvoSongItem> savedSongs = const [];
     List<EnnvoStickerItem> savedStickers = const [];
+    List<ProfileViewerEntry> viewers = const [];
 
     if (_isOwn) {
       final res = await Future.wait([
@@ -138,11 +155,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         DraftsService.instance.loadDrafts(),
         SavedSongsService.instance.getSavedSongs(),
         EnnvoStickerService.instance.getSavedStickers(_profile.uid),
+        UserService.instance.fetchProfileViewers(_profile.uid),
       ]);
       savedPosts = res[0] as List<ReelPost>;
       drafts = res[1] as List<EnnvoDraftItem>;
       savedSongs = res[2] as List<EnnvoSongItem>;
       savedStickers = res[3] as List<EnnvoStickerItem>;
+      viewers = res[4] as List<ProfileViewerEntry>;
     }
 
     bool isFollowing = false;
@@ -172,10 +191,234 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _drafts = drafts;
       _savedSongs = savedSongs;
       _savedStickers = savedStickers;
+      _profileViewers = viewers;
       _following = isFollowing;
       _followsMe = followsMe;
       _loading = false;
     });
+  }
+
+  Future<void> _openAccountSwitcherSheet() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    var accounts = await AccountSwitcherService.instance.loadSavedAccounts();
+    if (accounts.every((e) => e.user.uid != widget.currentUser.uid)) {
+      await AccountSwitcherService.instance.registerUser(widget.currentUser);
+      accounts = await AccountSwitcherService.instance.loadSavedAccounts();
+    }
+    if (!mounted) return;
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? EnnvoColors.darkSurface : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: muted.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Switch Account',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: fg),
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: accounts.length,
+                    itemBuilder: (_, idx) {
+                      final entry = accounts[idx];
+                      final user = entry.user;
+                      final isCurrent = user.uid == widget.currentUser.uid;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        leading: EnnvoAvatar(
+                          imageUrl: user.avatar,
+                          fallbackName: user.name,
+                          radius: 22,
+                        ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                user.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w600, color: fg),
+                              ),
+                            ),
+                            if (user.isVerified || user.isCeo || user.isCreator) ...[
+                              const SizedBox(width: 4),
+                              EnnvoUserBadges(
+                                isVerified: user.isVerified,
+                                isCeo: user.isCeo,
+                                isCreator: user.isCreator,
+                                size: 14,
+                              ),
+                            ],
+                          ],
+                        ),
+                        subtitle: Text('@${user.username}', style: TextStyle(fontSize: 12.5, color: muted)),
+                        trailing: isCurrent
+                            ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.primaryBlue, size: 22)
+                            : IconButton(
+                                icon: Icon(Icons.close_rounded, color: muted, size: 18),
+                                tooltip: 'Remove saved account',
+                                onPressed: () async {
+                                  await AccountSwitcherService.instance.removeAccount(user.uid);
+                                  accounts = await AccountSwitcherService.instance.loadSavedAccounts();
+                                  setSheetState(() {});
+                                },
+                              ),
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          if (isCurrent) return;
+                          final switched = await AuthService.instance.switchAccount(user);
+                          widget.onAccountSwitched?.call(switched);
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    widget.onAddAccountRequested?.call();
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: EnnvoColors.primaryBlue,
+                    side: BorderSide(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+                  label: const Text('Add Another Account', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openProfileViewersSheet() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final viewers = _profileViewers.isNotEmpty
+        ? _profileViewers
+        : await UserService.instance.fetchProfileViewers(_profile.uid);
+    if (!mounted) return;
+    setState(() => _profileViewers = viewers);
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? EnnvoColors.darkSurface : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Icon(Icons.visibility_outlined, color: EnnvoColors.primaryBlue, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Profile Views (${viewers.length})',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: fg),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (viewers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      'No recent profile visits yet',
+                      style: TextStyle(color: muted, fontSize: 13.5),
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: viewers.length,
+                    itemBuilder: (_, idx) {
+                      final v = viewers[idx];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        leading: EnnvoAvatar(
+                          imageUrl: v.avatar,
+                          fallbackName: v.name,
+                          radius: 22,
+                        ),
+                        title: Text(v.name, style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                        subtitle: Text(
+                          '@${v.username} · ${formatRelativeTime(v.viewedAt)}',
+                          style: TextStyle(fontSize: 12.5, color: muted),
+                        ),
+                        trailing: Icon(Icons.chevron_right_rounded, color: muted, size: 19),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _openUserProfile(
+                            EnnvoUser(
+                              uid: v.uid,
+                              name: v.name,
+                              username: v.username,
+                              avatar: v.avatar,
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _openHashtagSearch(String tag) {
@@ -589,6 +832,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
                                     ),
                                   const Spacer(),
+                                  if (_isOwn) ...[
+                                    GestureDetector(
+                                      onTap: _openProfileViewersSheet,
+                                      child: Container(
+                                        height: 38,
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: _profileViewers.isNotEmpty ? 9 : 0,
+                                        ),
+                                        constraints: const BoxConstraints(minWidth: 38),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.42),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const Icon(
+                                              Icons.visibility_outlined,
+                                              color: Colors.white,
+                                              size: 18,
+                                            ),
+                                            if (_profileViewers.isNotEmpty) ...[
+                                              const SizedBox(width: 6),
+                                              EnnvoAvatar(
+                                                imageUrl: _profileViewers.first.avatar,
+                                                fallbackName: _profileViewers.first.name,
+                                                radius: 12,
+                                                ringColor: Colors.white.withValues(alpha: 0.85),
+                                                ringWidth: 1.4,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (widget.onOpenSettings != null) const SizedBox(width: 8),
+                                  ],
                                   if (_isOwn && widget.onOpenSettings != null)
                                     _GlassCircleBtn(
                                       onTap: widget.onOpenSettings!,
@@ -605,81 +886,109 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ],
                         ),
 
-                        // Compact Asymmetric Identity: Left (Name + Badges + @username + Stats), Right (Large Avatar)
+                        // Compact Asymmetric Identity: Left (Name + Account Chevron + Badges + @username + Single-Line Stats), Right (Enlarged Lifted Avatar)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                liveProfile.name,
-                                                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: fg),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                    child: Transform.translate(
+                                      offset: const Offset(0, -8),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          GestureDetector(
+                                            onTap: _isOwn ? _openAccountSwitcherSheet : null,
+                                            behavior: HitTestBehavior.opaque,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    liveProfile.name,
+                                                    style: TextStyle(
+                                                      fontSize: 21.5,
+                                                      fontWeight: FontWeight.w800,
+                                                      color: fg,
+                                                      letterSpacing: -0.2,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                if (liveProfile.isVerified || liveProfile.isCeo || liveProfile.isCreator) ...[
+                                                  const SizedBox(width: 6),
+                                                  EnnvoUserBadges(
+                                                    isVerified: liveProfile.isVerified,
+                                                    isCeo: liveProfile.isCeo,
+                                                    isCreator: liveProfile.isCreator,
+                                                    size: 19,
+                                                  ),
+                                                ],
+                                                if (_isOwn) ...[
+                                                  const SizedBox(width: 3),
+                                                  Icon(
+                                                    Icons.keyboard_arrow_down_rounded,
+                                                    size: 20,
+                                                    color: muted,
+                                                  ),
+                                                ],
+                                              ],
                                             ),
-                                            if (liveProfile.isVerified || liveProfile.isCeo || liveProfile.isCreator) ...[
-                                              const SizedBox(width: 6),
-                                              EnnvoUserBadges(
-                                                isVerified: liveProfile.isVerified,
-                                                isCeo: liveProfile.isCeo,
-                                                isCreator: liveProfile.isCreator,
-                                                size: 19,
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text('@${liveProfile.username}', style: TextStyle(fontSize: 13.5, color: muted)),
-                                        const SizedBox(height: 9),
-                                        Wrap(
-                                          spacing: 12,
-                                          runSpacing: 4,
-                                          children: [
-                                            GestureDetector(
-                                              onTap: () => _openFollowList(followers: true),
-                                              behavior: HitTestBehavior.opaque,
-                                              child: _CompactProfileStat(
-                                                value: formatCompactCount(liveProfile.followersCount),
-                                                label: 'Followers',
-                                                fg: fg,
-                                                muted: muted,
-                                              ),
+                                          ),
+                                          Text(
+                                            '@${liveProfile.username}',
+                                            style: TextStyle(fontSize: 13.5, color: muted),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerLeft,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                GestureDetector(
+                                                  onTap: () => _openFollowList(followers: true),
+                                                  behavior: HitTestBehavior.opaque,
+                                                  child: _CompactProfileStat(
+                                                    value: formatCompactCount(liveProfile.followersCount),
+                                                    label: 'Followers',
+                                                    fg: fg,
+                                                    muted: muted,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 14),
+                                                GestureDetector(
+                                                  onTap: () => _openFollowList(followers: false),
+                                                  behavior: HitTestBehavior.opaque,
+                                                  child: _CompactProfileStat(
+                                                    value: formatCompactCount(liveProfile.followingCount),
+                                                    label: 'Following',
+                                                    fg: fg,
+                                                    muted: muted,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 14),
+                                                _CompactProfileStat(
+                                                  value: formatCompactCount(totalLikes),
+                                                  label: 'Likes',
+                                                  fg: fg,
+                                                  muted: muted,
+                                                ),
+                                              ],
                                             ),
-                                            GestureDetector(
-                                              onTap: () => _openFollowList(followers: false),
-                                              behavior: HitTestBehavior.opaque,
-                                              child: _CompactProfileStat(
-                                                value: formatCompactCount(liveProfile.followingCount),
-                                                label: 'Following',
-                                                fg: fg,
-                                                muted: muted,
-                                              ),
-                                            ),
-                                            _CompactProfileStat(
-                                              value: formatCompactCount(totalLikes),
-                                              label: 'Likes',
-                                              fg: fg,
-                                              muted: muted,
-                                            ),
-                                          ],
-                                        ),
-                                      ],
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 12),
                                   Transform.translate(
-                                    offset: const Offset(0, -18),
+                                    offset: const Offset(0, -34),
                                     child: GestureDetector(
                                       onTap: _openAvatarLightbox,
                                       child: Container(
@@ -688,7 +997,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           boxShadow: [
                                             BoxShadow(
                                               color: bg.withValues(alpha: 0.94),
-                                              blurRadius: 18,
+                                              blurRadius: 20,
                                               spreadRadius: 4,
                                             ),
                                           ],
@@ -696,9 +1005,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         child: EnnvoAvatar(
                                           imageUrl: liveProfile.avatar,
                                           fallbackName: liveProfile.name,
-                                          radius: 52,
+                                          radius: 58,
                                           ringColor: bg,
-                                          ringWidth: 4.0,
+                                          ringWidth: 4.5,
                                         ),
                                       ),
                                     ),
@@ -707,12 +1016,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
 
                               if (liveProfile.bio.trim().isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(liveProfile.bio, style: TextStyle(fontSize: 13.8, color: fg, height: 1.38)),
+                                Text(liveProfile.bio, style: TextStyle(fontSize: 13.8, color: fg, height: 1.35)),
+                                const SizedBox(height: 5),
                               ],
 
                               if (liveProfile.location.trim().isNotEmpty || liveProfile.link.trim().isNotEmpty) ...[
-                                const SizedBox(height: 6),
                                 Wrap(
                                   spacing: 12,
                                   runSpacing: 4,
@@ -756,34 +1064,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       ),
                                   ],
                                 ),
+                                const SizedBox(height: 6),
                               ],
 
                               if (liveProfile.highlights.isNotEmpty) ...[
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 4),
                                 SizedBox(
                                   height: 68,
                                   child: ListView.separated(
                                     scrollDirection: Axis.horizontal,
                                     itemCount: liveProfile.highlights.length,
-                                    separatorBuilder: (_, __) => const SizedBox(width: 9),
+                                    separatorBuilder: (_, __) => const SizedBox(width: 11),
                                     itemBuilder: (_, idx) => GestureDetector(
                                       onTap: () => _openHighlightViewer(idx),
                                       child: Container(
-                                        width: 58,
-                                        height: 68,
-                                        padding: const EdgeInsets.all(2),
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(17),
-                                          gradient: const LinearGradient(
+                                        width: 64,
+                                        height: 64,
+                                        padding: const EdgeInsets.all(2.4),
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topLeft,
+                                            end: Alignment.bottomRight,
                                             colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
                                           ),
                                         ),
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(15),
-                                          child: EnnvoMediaImage(
-                                            source: liveProfile.highlights[idx],
-                                            fit: BoxFit.cover,
-                                            memCacheWidth: 320,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(2),
+                                          decoration: BoxDecoration(
+                                            color: bg,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: ClipOval(
+                                            child: EnnvoMediaImage(
+                                              source: liveProfile.highlights[idx],
+                                              fit: BoxFit.cover,
+                                              memCacheWidth: 320,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -791,7 +1108,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                 ),
                               ],
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 10),
 
                               // Clean Action Buttons (no icons on Edit Profile / Share; Friends & Follow Back supported)
                               Row(
@@ -1626,11 +1943,16 @@ class _ReelGridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final thumb = reel.thumbnailUrl ??
         (reel.media.isNotEmpty && !isVideoUrl(reel.media.first) ? reel.media.first : '');
+    final hasMultiPhotos = reel.media.length > 1 && reel.media.every((u) => !isVideoUrl(u));
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          color: isDark ? EnnvoColors.darkCard : const Color(0xFF0F172A),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1638,12 +1960,21 @@ class _ReelGridTile extends StatelessWidget {
               EnnvoMediaImage(
                 source: thumb,
                 fit: BoxFit.cover,
-                memCacheWidth: 420,
+                memCacheWidth: 480,
                 errorWidget: (_) => Container(color: EnnvoColors.darkCard),
               )
             else
               Container(
-                color: isDark ? EnnvoColors.darkCard : const Color(0xFF0F172A),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      EnnvoColors.deepRoyalBlue.withValues(alpha: 0.72),
+                      const Color(0xFF0F172A),
+                    ],
+                  ),
+                ),
                 padding: const EdgeInsets.all(10),
                 child: Center(
                   child: Text(
@@ -1651,21 +1982,34 @@ class _ReelGridTile extends StatelessWidget {
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 11.5, color: Colors.white),
+                    style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500),
                   ),
                 ),
               ),
             if (isPrivate)
               Positioned(
-                top: 6,
-                left: 6,
+                top: 7,
+                left: 7,
                 child: Container(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(4.5),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
+                    color: Colors.black.withValues(alpha: 0.56),
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(Icons.lock_rounded, color: Colors.white, size: 12),
+                ),
+              ),
+            if (hasMultiPhotos)
+              Positioned(
+                top: 7,
+                right: 7,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.48),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.collections_rounded, color: Colors.white, size: 11),
                 ),
               ),
             if (repostBadgeText != null && repostBadgeText!.isNotEmpty)
@@ -1682,7 +2026,6 @@ class _ReelGridTile extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.42),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1712,24 +2055,29 @@ class _ReelGridTile extends StatelessWidget {
               right: 0,
               bottom: 0,
               child: Container(
-                padding: const EdgeInsets.fromLTRB(7, 16, 7, 5),
+                padding: const EdgeInsets.fromLTRB(8, 20, 8, 6),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.bottomCenter,
                     end: Alignment.topCenter,
                     colors: [
-                      Colors.black.withValues(alpha: 0.72),
+                      Colors.black.withValues(alpha: 0.78),
                       Colors.transparent,
                     ],
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.play_arrow_outlined, color: Colors.white, size: 14),
+                    const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 15),
                     const SizedBox(width: 2),
                     Text(
                       formatCompactCount(reel.viewsCount),
-                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.1,
+                      ),
                     ),
                   ],
                 ),
@@ -2005,22 +2353,24 @@ class _EmptySliver extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SliverFillRemaining(
-      hasScrollBody: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 46),
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: 185,
         child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 38, color: muted.withValues(alpha: 0.55)),
-              const SizedBox(height: 10),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: muted, fontSize: 14),
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 36, color: muted.withValues(alpha: 0.52)),
+                const SizedBox(height: 9),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: muted, fontSize: 13.5),
+                ),
+              ],
+            ),
           ),
         ),
       ),

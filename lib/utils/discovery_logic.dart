@@ -622,3 +622,143 @@ Rect clampNormalizedCropRect(
 
   return Rect.fromLTRB(left, top, right, bottom);
 }
+
+List<ReelPost> findSimilarDiscoveryPosts(
+  ReelPost target,
+  List<ReelPost> catalog, {
+  int limit = 12,
+}) {
+  final targetCat = (target.category ?? '').trim().toLowerCase();
+  final targetSong = target.songTitle.trim().toLowerCase();
+  final targetTags = RegExp(r'#[A-Za-z0-9_]+')
+      .allMatches(target.text.toLowerCase())
+      .map((m) => m.group(0)!)
+      .toSet();
+  final targetWords = target.text
+      .toLowerCase()
+      .split(RegExp(r'[^a-z0-9]+'))
+      .where((w) => w.length >= 3 && !w.startsWith('http'))
+      .toSet();
+
+  final scored = <({ReelPost post, double score})>[];
+  for (final item in catalog) {
+    if (item.id == target.id) continue;
+    var score = 0.0;
+    final itemCat = (item.category ?? '').trim().toLowerCase();
+    if (targetCat.isNotEmpty && itemCat == targetCat) {
+      score += 42.0;
+    }
+    if (item.type == target.type) {
+      score += 12.0;
+    }
+    if (item.authorId.isNotEmpty && item.authorId == target.authorId) {
+      score += 18.0;
+    }
+    final itemSong = item.songTitle.trim().toLowerCase();
+    if (targetSong.isNotEmpty &&
+        targetSong != 'original audio' &&
+        itemSong == targetSong) {
+      score += 22.0;
+    }
+    if (targetTags.isNotEmpty) {
+      final itemTags = RegExp(r'#[A-Za-z0-9_]+')
+          .allMatches(item.text.toLowerCase())
+          .map((m) => m.group(0)!)
+          .toSet();
+      final sharedTags = targetTags.intersection(itemTags).length;
+      score += sharedTags * 35.0;
+    }
+    if (targetWords.isNotEmpty) {
+      final itemWords = item.text
+          .toLowerCase()
+          .split(RegExp(r'[^a-z0-9]+'))
+          .where((w) => w.length >= 3)
+          .toSet();
+      score += targetWords.intersection(itemWords).length * 9.0;
+    }
+    score += (item.likesCount * 0.15) + (item.viewsCount * 0.005);
+    scored.add((post: item, score: score));
+  }
+
+  scored.sort((a, b) => b.score.compareTo(a.score));
+  return scored.take(limit).map((e) => e.post).toList();
+}
+
+class SavedAccountEntry {
+  final EnnvoUser user;
+  final int lastUsedMs;
+
+  const SavedAccountEntry({
+    required this.user,
+    required this.lastUsedMs,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'user': user.toCacheMap(),
+        'lastUsedMs': lastUsedMs,
+      };
+
+  factory SavedAccountEntry.fromMap(Map<String, dynamic> map) {
+    final rawUser = map['user'];
+    final userMap = rawUser is Map
+        ? Map<String, dynamic>.from(rawUser)
+        : Map<String, dynamic>.from(map);
+    return SavedAccountEntry(
+      user: EnnvoUser.fromMap(userMap),
+      lastUsedMs: (map['lastUsedMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+String encodeSavedAccounts(List<SavedAccountEntry> entries) {
+  return jsonEncode(entries.map((e) => e.toMap()).toList());
+}
+
+List<SavedAccountEntry> decodeSavedAccounts(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    final out = <SavedAccountEntry>[];
+    final seen = <String>{};
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final entry = SavedAccountEntry.fromMap(Map<String, dynamic>.from(item));
+      if (entry.user.uid.isEmpty || entry.user.isDemo || !seen.add(entry.user.uid)) {
+        continue;
+      }
+      out.add(entry);
+    }
+    out.sort((a, b) => b.lastUsedMs.compareTo(a.lastUsedMs));
+    return out;
+  } catch (_) {
+    return const [];
+  }
+}
+
+List<SavedAccountEntry> upsertSavedAccount(
+  List<SavedAccountEntry> entries,
+  EnnvoUser user, {
+  int? nowMs,
+  int maxAccounts = 8,
+}) {
+  if (user.isDemo || user.uid.trim().isEmpty) return entries;
+  final ts = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  final filtered = entries.where((e) => e.user.uid != user.uid && !e.user.isDemo).toList();
+  filtered.insert(0, SavedAccountEntry(user: user, lastUsedMs: ts));
+  filtered.sort((a, b) => b.lastUsedMs.compareTo(a.lastUsedMs));
+  if (filtered.length > maxAccounts) {
+    return filtered.sublist(0, maxAccounts);
+  }
+  return filtered;
+}
+
+List<SavedAccountEntry> removeSavedAccount(
+  List<SavedAccountEntry> entries,
+  String uid,
+) {
+  final target = uid.trim();
+  if (target.isEmpty) return entries;
+  return entries.where((e) => e.user.uid != target).toList();
+}
+

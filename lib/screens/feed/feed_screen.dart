@@ -560,17 +560,19 @@ class _StorySquircleCard extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 8,
+                  left: 6,
+                  right: 6,
+                  bottom: 7,
                   child: Text(
                     authorName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 10.5,
                       fontWeight: FontWeight.w500,
+                      shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
                     ),
                   ),
                 ),

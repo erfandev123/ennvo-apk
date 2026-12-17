@@ -179,13 +179,8 @@ class ChatService {
       );
     }
 
-    final existing = await _db
-        .collection('conversations')
-        .where('participantIds', arrayContains: currentUser.uid)
-        .get();
-
-    for (final doc in existing.docs) {
-      final conv = ChatConversation.fromDoc(doc);
+    final cached = await loadCachedConversations(currentUser.uid);
+    for (final conv in cached) {
       if (!conv.isGroup &&
           conv.participantIds.length == 2 &&
           conv.participantIds.contains(otherUser.uid)) {
@@ -193,8 +188,36 @@ class ChatService {
       }
     }
 
-    final ref = await _db.collection('conversations').add({
-      'participantIds': [currentUser.uid, otherUser.uid],
+    try {
+      final existing = await _db
+          .collection('conversations')
+          .where('participantIds', arrayContains: currentUser.uid)
+          .get()
+          .timeout(const Duration(seconds: 4));
+
+      for (final doc in existing.docs) {
+        final conv = ChatConversation.fromDoc(doc);
+        if (!conv.isGroup &&
+            conv.participantIds.length == 2 &&
+            conv.participantIds.contains(otherUser.uid)) {
+          return conv;
+        }
+      }
+    } catch (_) {}
+
+    final sortedIds = [currentUser.uid, otherUser.uid]..sort();
+    final deterministicId = 'direct_${sortedIds[0]}_${sortedIds[1]}';
+    final detRef = _db.collection('conversations').doc(deterministicId);
+
+    try {
+      final detSnap = await detRef.get().timeout(const Duration(seconds: 4));
+      if (detSnap.exists) {
+        return ChatConversation.fromDoc(detSnap);
+      }
+    } catch (_) {}
+
+    final payload = <String, dynamic>{
+      'participantIds': sortedIds,
       'participantNames': {
         currentUser.uid: currentUser.name,
         otherUser.uid: otherUser.name,
@@ -213,10 +236,33 @@ class ChatService {
       'isGroup': false,
       'updatedAt': FieldValue.serverTimestamp(),
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    };
 
-    final createdSnap = await ref.get();
-    return ChatConversation.fromDoc(createdSnap);
+    try {
+      await detRef.set(payload, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
+      final createdSnap = await detRef.get().timeout(const Duration(seconds: 3));
+      if (createdSnap.exists) {
+        return ChatConversation.fromDoc(createdSnap);
+      }
+    } catch (_) {}
+
+    return ChatConversation(
+      id: deterministicId,
+      participantIds: sortedIds,
+      participantNames: {
+        currentUser.uid: currentUser.name,
+        otherUser.uid: otherUser.name,
+      },
+      participantAvatars: {
+        currentUser.uid: currentUser.avatar,
+        otherUser.uid: otherUser.avatar,
+      },
+      unreadCount: {
+        currentUser.uid: 0,
+        otherUser.uid: 0,
+      },
+      updatedAt: DateTime.now(),
+    );
   }
 
   Future<void> sendMessage({

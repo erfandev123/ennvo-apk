@@ -193,7 +193,6 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   double _contrast = 1.0;
   double _trimStart = 0.0;
   double _trimEnd = 1.0;
-  String _activeEditTab = '';
   bool _savingToDevice = false;
 
   // Upload & Publish Metadata
@@ -817,170 +816,57 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
-  Future<void> _openMediaEditorModal() async {
-    final textCtrl = TextEditingController(text: _overlayText);
-    const stickers = ['', '🔥', '💙', '✨', '🎧', '🚀', '🎬', '💯'];
-    const textColors = [
-      Colors.white,
-      Color(0xFF38BDF8),
-      Color(0xFFFACC15),
-      Color(0xFFF43F5E),
-      Colors.black,
-    ];
-
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Container(
-          decoration: BoxDecoration(
-            gradient: ennvoSheetGradient(true),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                12,
-                18,
-                MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Studio Text & Adjustments',
-                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: textCtrl,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      onChanged: (v) => setState(() => _overlayText = v),
-                      decoration: InputDecoration(
-                        hintText: 'Add text directly onto your $_targetKind...',
-                        hintStyle: const TextStyle(color: Colors.white38),
-                        filled: true,
-                        fillColor: Colors.white.withValues(alpha: 0.08),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Text('Color:', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                        const SizedBox(width: 10),
-                        for (final c in textColors)
-                          GestureDetector(
-                            onTap: () {
-                              setState(() => _overlayTextColor = c);
-                              setSheetState(() {});
-                            },
-                            child: Container(
-                              width: 24,
-                              height: 24,
-                              margin: const EdgeInsets.only(right: 8),
-                              decoration: BoxDecoration(
-                                color: c,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: _overlayTextColor == c
-                                      ? EnnvoColors.skyAccent
-                                      : Colors.white24,
-                                  width: 2,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('Sticker', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: stickers.map((s) {
-                        final active = _overlaySticker == s;
-                        return GestureDetector(
-                          onTap: () {
-                            setState(() => _overlaySticker = s);
-                            setSheetState(() {});
-                          },
-                          child: Container(
-                            width: 38,
-                            height: 38,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.35)
-                                  : Colors.white10,
-                              borderRadius: BorderRadius.circular(12),
-                              border: active ? Border.all(color: EnnvoColors.skyAccent) : null,
-                            ),
-                            child: s.isEmpty
-                                ? const Icon(Icons.block_rounded, color: Colors.white54, size: 16)
-                                : Text(s, style: const TextStyle(fontSize: 19)),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        const Text('Light', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                        Expanded(
-                          child: Slider(
-                            value: _brightness,
-                            min: -0.3,
-                            max: 0.3,
-                            activeColor: EnnvoColors.skyAccent,
-                            onChanged: (v) {
-                              setState(() => _brightness = v);
-                              setSheetState(() {});
-                            },
-                          ),
-                        ),
-                        const Text('Contrast', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                        Expanded(
-                          child: Slider(
-                            value: _contrast,
-                            min: 0.75,
-                            max: 1.4,
-                            activeColor: EnnvoColors.primaryBlue,
-                            onChanged: (v) {
-                              setState(() => _contrast = v);
-                              setSheetState(() {});
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+  Future<void> _openFullStudioEditor({String initialTab = ''}) async {
+    final res = await Navigator.of(context).push<_StudioEditorResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _StudioFullEditorPage(
+          currentUserId: widget.currentUser.uid,
+          targetKind: _targetKind,
+          videoController: _videoPreviewCtrl,
+          videoReady: _videoPreviewReady,
+          photoDataUris: List<String>.from(_photoDataUris),
+          previewPageIndex: _previewPageIdx,
+          trimStart: _trimStart,
+          trimEnd: _trimEnd,
+          speed: _speed,
+          filterIdx: _filterIdx,
+          brightness: _brightness,
+          contrast: _contrast,
+          overlayText: _overlayText,
+          overlayTextColor: _overlayTextColor,
+          overlaySticker: _overlaySticker,
+          songTitle: _songTitle,
+          songArtist: _songArtist,
+          songUrl: _songUrl,
+          filters: _filters,
+          speeds: _speeds,
+          initialTool: initialTab,
         ),
       ),
     );
+    if (res == null || !mounted) return;
+    setState(() {
+      _trimStart = res.trimStart;
+      _trimEnd = res.trimEnd;
+      _speed = res.speed;
+      _filterIdx = res.filterIdx;
+      _brightness = res.brightness;
+      _contrast = res.contrast;
+      _overlayText = res.overlayText;
+      _overlayTextColor = res.overlayTextColor;
+      _overlaySticker = res.overlaySticker;
+      _songTitle = res.songTitle;
+      _songArtist = res.songArtist;
+      _songUrl = res.songUrl;
+      if (res.photoDataUris.isNotEmpty) {
+        _photoDataUris
+          ..clear()
+          ..addAll(res.photoDataUris);
+        _coverDataUri = _photoDataUris.first;
+      }
+    });
+    _videoPreviewCtrl?.setPlaybackSpeed(_speed);
   }
 
   Future<void> _openStudioSettingsSheet() async {
@@ -2086,7 +1972,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                               icon: Icons.title_rounded,
                               label: 'Text',
                               active: _overlayText.isNotEmpty || _overlaySticker.isNotEmpty,
-                              onTap: _openMediaEditorModal,
+                              onTap: () => _openFullStudioEditor(initialTab: 'text'),
                             ),
                             if (hasPhotos) ...[
                               const SizedBox(height: 11),
@@ -2099,7 +1985,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                             const SizedBox(height: 11),
                             _StudioRailBtn(
                               icon: Icons.auto_fix_high_rounded,
-                              label: 'Studio',
+                              label: 'Filters',
                               active: _showFiltersStrip || _filterIdx > 0,
                               onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
                             ),
@@ -2141,110 +2027,6 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                     ],
                   ),
                 ),
-              ),
-            ),
-
-            // CapCut-style Draggable Trim Timeline + Attached Song Chip
-            if (hasVideo && _videoPreviewCtrl != null && _videoPreviewReady)
-              _CapCutTimelineTrack(
-                controller: _videoPreviewCtrl!,
-                trimStart: _trimStart,
-                trimEnd: _trimEnd,
-                songTitle: _songTitle,
-                onTrimChanged: (values) {
-                  setState(() {
-                    _trimStart = values.start;
-                    _trimEnd = values.end;
-                  });
-                  final durMs = _videoPreviewCtrl!.value.duration.inMilliseconds;
-                  if (durMs > 0) {
-                    _videoPreviewCtrl!.seekTo(Duration(milliseconds: (values.start * durMs).round()));
-                  }
-                },
-                onAudioTap: _openSongSheet,
-              ),
-
-            if (_activeEditTab == 'speed' && hasVideo)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: _speeds.map((sp) {
-                    final active = _speed == sp;
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() => _speed = sp);
-                        _videoPreviewCtrl?.setPlaybackSpeed(sp);
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 5),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: active ? EnnvoColors.primaryBlue : Colors.white10,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${sp}x',
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-
-            // CapCut-style Horizontal Bottom Edit Dock
-            SizedBox(
-              height: 54,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: [
-                  if (hasVideo) ...[
-                    _CapCutDockTool(
-                      icon: Icons.content_cut_rounded,
-                      label: 'Trim',
-                      active: _trimStart > 0.01 || _trimEnd < 0.99 || _activeEditTab == 'trim',
-                      onTap: () => setState(() => _activeEditTab = _activeEditTab == 'trim' ? '' : 'trim'),
-                    ),
-                    _CapCutDockTool(
-                      icon: Icons.speed_rounded,
-                      label: 'Speed',
-                      active: _speed != 1.0 || _activeEditTab == 'speed',
-                      onTap: () => setState(() => _activeEditTab = _activeEditTab == 'speed' ? '' : 'speed'),
-                    ),
-                  ],
-                  _CapCutDockTool(
-                    icon: Icons.music_note_rounded,
-                    label: 'Audio',
-                    active: _songTitle.isNotEmpty,
-                    onTap: _openSongSheet,
-                  ),
-                  _CapCutDockTool(
-                    icon: Icons.auto_awesome_rounded,
-                    label: 'Filter',
-                    active: _showFiltersStrip || _filterIdx > 0,
-                    onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
-                  ),
-                  _CapCutDockTool(
-                    icon: Icons.title_rounded,
-                    label: 'Text',
-                    active: _overlayText.isNotEmpty || _overlaySticker.isNotEmpty,
-                    onTap: _openMediaEditorModal,
-                  ),
-                  if (hasPhotos)
-                    _CapCutDockTool(
-                      icon: Icons.crop_rotate_rounded,
-                      label: 'Crop',
-                      onTap: _cropCurrentPhoto,
-                    ),
-                  _CapCutDockTool(
-                    icon: Icons.tune_rounded,
-                    label: 'Adjust',
-                    active: _brightness != 0.0 || _contrast != 1.0,
-                    onTap: _openMediaEditorModal,
-                  ),
-                ],
               ),
             ),
 
@@ -2320,9 +2102,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                 ),
               ),
 
-            // Bottom Bar: Retake + Next
+            // Bottom Bar: Retake + Edit (opens dedicated Full Studio Editor) + Next
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
               child: Row(
                 children: [
                   OutlinedButton.icon(
@@ -2339,11 +2121,26 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: const BorderSide(color: Colors.white24),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                       shape: const StadiumBorder(),
                     ),
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                     label: const Text('Retake'),
+                  ),
+                  const SizedBox(width: 10),
+                  ElevatedButton.icon(
+                    onPressed: () => _openFullStudioEditor(
+                      initialTab: hasVideo ? 'trim' : 'filter',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.14),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 18, color: EnnvoColors.skyAccent),
+                    label: const Text('Edit', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
                   ),
                   const Spacer(),
                   ElevatedButton(
@@ -2354,7 +2151,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: EnnvoColors.primaryBlue,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 13),
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 13),
                       shape: const StadiumBorder(),
                     ),
                     child: const Row(
@@ -3220,5 +3017,635 @@ class _CapCutDockTool extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _StudioEditorResult {
+  final double trimStart;
+  final double trimEnd;
+  final double speed;
+  final int filterIdx;
+  final double brightness;
+  final double contrast;
+  final String overlayText;
+  final Color overlayTextColor;
+  final String overlaySticker;
+  final List<String> photoDataUris;
+  final String songTitle;
+  final String songArtist;
+  final String songUrl;
+
+  const _StudioEditorResult({
+    required this.trimStart,
+    required this.trimEnd,
+    required this.speed,
+    required this.filterIdx,
+    required this.brightness,
+    required this.contrast,
+    required this.overlayText,
+    required this.overlayTextColor,
+    required this.overlaySticker,
+    required this.photoDataUris,
+    required this.songTitle,
+    required this.songArtist,
+    required this.songUrl,
+  });
+}
+
+class _StudioFullEditorPage extends StatefulWidget {
+  final String currentUserId;
+  final String targetKind;
+  final VideoPlayerController? videoController;
+  final bool videoReady;
+  final List<String> photoDataUris;
+  final int previewPageIndex;
+  final double trimStart;
+  final double trimEnd;
+  final double speed;
+  final int filterIdx;
+  final double brightness;
+  final double contrast;
+  final String overlayText;
+  final Color overlayTextColor;
+  final String overlaySticker;
+  final String songTitle;
+  final String songArtist;
+  final String songUrl;
+  final List<_StudioFilterPreset> filters;
+  final List<double> speeds;
+  final String initialTool;
+
+  const _StudioFullEditorPage({
+    required this.currentUserId,
+    required this.targetKind,
+    required this.videoController,
+    required this.videoReady,
+    required this.photoDataUris,
+    required this.previewPageIndex,
+    required this.trimStart,
+    required this.trimEnd,
+    required this.speed,
+    required this.filterIdx,
+    required this.brightness,
+    required this.contrast,
+    required this.overlayText,
+    required this.overlayTextColor,
+    required this.overlaySticker,
+    required this.songTitle,
+    required this.songArtist,
+    required this.songUrl,
+    required this.filters,
+    required this.speeds,
+    required this.initialTool,
+  });
+
+  @override
+  State<_StudioFullEditorPage> createState() => _StudioFullEditorPageState();
+}
+
+class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
+  static const List<String> _stickers = ['', '🔥', '💙', '✨', '🎧', '🚀', '🎬', '💯'];
+  static const List<Color> _textColors = [
+    Colors.white,
+    Color(0xFF38BDF8),
+    Color(0xFFFACC15),
+    Color(0xFFF43F5E),
+    Colors.black,
+  ];
+
+  late double _trimStart;
+  late double _trimEnd;
+  late double _speed;
+  late int _filterIdx;
+  late double _brightness;
+  late double _contrast;
+  late String _overlayText;
+  late Color _overlayTextColor;
+  late String _overlaySticker;
+  late List<String> _photos;
+  late int _photoIdx;
+  late String _songTitle;
+  late String _songArtist;
+  late String _songUrl;
+  late String _tool;
+  late final TextEditingController _textCtrl;
+
+  bool get _hasVideo => widget.videoController != null && widget.videoReady;
+  bool get _hasPhotos => _photos.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _trimStart = widget.trimStart;
+    _trimEnd = widget.trimEnd;
+    _speed = widget.speed;
+    _filterIdx = widget.filterIdx;
+    _brightness = widget.brightness;
+    _contrast = widget.contrast;
+    _overlayText = widget.overlayText;
+    _overlayTextColor = widget.overlayTextColor;
+    _overlaySticker = widget.overlaySticker;
+    _photos = List<String>.from(widget.photoDataUris);
+    _photoIdx = _photos.isEmpty ? 0 : widget.previewPageIndex.clamp(0, _photos.length - 1);
+    _songTitle = widget.songTitle;
+    _songArtist = widget.songArtist;
+    _songUrl = widget.songUrl;
+    _textCtrl = TextEditingController(text: _overlayText);
+    _tool = widget.initialTool.isNotEmpty
+        ? widget.initialTool
+        : (_hasVideo ? 'trim' : 'filter');
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  List<double>? _activeColorMatrix() {
+    final preset = widget.filters[_filterIdx].matrix;
+    if (preset == null && _brightness == 0.0 && _contrast == 1.0) return null;
+    if (preset != null && _brightness == 0.0 && _contrast == 1.0) return preset;
+    final c = _contrast;
+    final b = (_brightness * 255.0) + (1.0 - c) * 128.0;
+    return [
+      c, 0, 0, 0, b,
+      0, c, 0, 0, b,
+      0, 0, c, 0, b,
+      0, 0, 0, 1, 0,
+    ];
+  }
+
+  Future<void> _pickAudio() async {
+    final chosen = await showEnnvoSongPicker(
+      context,
+      currentUserId: widget.currentUserId,
+      initialSelectedTitle: _songTitle.isNotEmpty ? _songTitle : null,
+    );
+    if (chosen == null || !mounted) return;
+    var url = chosen.previewUrl.trim();
+    if (url.isEmpty) {
+      url = await SavedSongsService.instance.resolvePlayableUrl(chosen);
+    }
+    if (!mounted) return;
+    setState(() {
+      _songTitle = chosen.title;
+      _songArtist = chosen.artist;
+      _songUrl = url;
+    });
+    if (url.isNotEmpty) {
+      unawaited(
+        EnnvoAudioPlaybackService.instance.playUrl(url, loop: true, toggleIfSame: false),
+      );
+    }
+  }
+
+  Future<void> _cropPhoto() async {
+    if (_photos.isEmpty) return;
+    final uri = _photos[_photoIdx];
+    final comma = uri.indexOf(',');
+    if (comma == -1) return;
+    try {
+      final bytes = base64Decode(uri.substring(comma + 1));
+      final edited = await openEnnvoImageCropEditor(
+        context,
+        imageBytes: bytes,
+        aspectRatio: 9 / 16,
+        title: 'Crop & Rotate Photo ${_photoIdx + 1}',
+      );
+      if (edited != null && mounted) {
+        setState(() => _photos[_photoIdx] = edited);
+      }
+    } catch (_) {}
+  }
+
+  void _finishEditing() {
+    Navigator.of(context).pop(
+      _StudioEditorResult(
+        trimStart: _trimStart,
+        trimEnd: _trimEnd,
+        speed: _speed,
+        filterIdx: _filterIdx,
+        brightness: _brightness,
+        contrast: _contrast,
+        overlayText: _overlayText,
+        overlayTextColor: _overlayTextColor,
+        overlaySticker: _overlaySticker,
+        photoDataUris: _photos,
+        songTitle: _songTitle,
+        songArtist: _songArtist,
+        songUrl: _songUrl,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matrix = _activeColorMatrix();
+    return Scaffold(
+      backgroundColor: const Color(0xFF070B12),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF070B12),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close_rounded, color: Colors.white),
+        ),
+        title: Text(
+          'Edit ${widget.targetKind}',
+          style: const TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: TextButton(
+              onPressed: _finishEditing,
+              style: TextButton.styleFrom(
+                backgroundColor: EnnvoColors.primaryBlue,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+              ),
+              child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(
+                        color: Colors.black,
+                        child: _buildPreviewContent(matrix),
+                      ),
+                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
+                        IgnorePointer(
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_overlaySticker.isNotEmpty)
+                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
+                                if (_overlayText.trim().isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.48),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      _overlayText,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _overlayTextColor,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            // Active Tool Panel
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              child: _buildToolPanel(),
+            ),
+
+            // Horizontal Tool Selector Dock
+            Container(
+              height: 62,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.04),
+                border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+              ),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  if (_hasVideo) ...[
+                    _CapCutDockTool(
+                      icon: Icons.content_cut_rounded,
+                      label: 'Trim',
+                      active: _tool == 'trim',
+                      onTap: () => setState(() => _tool = 'trim'),
+                    ),
+                    _CapCutDockTool(
+                      icon: Icons.speed_rounded,
+                      label: 'Speed',
+                      active: _tool == 'speed',
+                      onTap: () => setState(() => _tool = 'speed'),
+                    ),
+                  ],
+                  _CapCutDockTool(
+                    icon: Icons.music_note_rounded,
+                    label: 'Audio',
+                    active: _songTitle.isNotEmpty,
+                    onTap: _pickAudio,
+                  ),
+                  _CapCutDockTool(
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'Filter',
+                    active: _tool == 'filter',
+                    onTap: () => setState(() => _tool = 'filter'),
+                  ),
+                  _CapCutDockTool(
+                    icon: Icons.title_rounded,
+                    label: 'Text',
+                    active: _tool == 'text',
+                    onTap: () => setState(() => _tool = 'text'),
+                  ),
+                  if (_hasPhotos)
+                    _CapCutDockTool(
+                      icon: Icons.crop_rotate_rounded,
+                      label: 'Crop',
+                      active: false,
+                      onTap: _cropPhoto,
+                    ),
+                  _CapCutDockTool(
+                    icon: Icons.tune_rounded,
+                    label: 'Adjust',
+                    active: _tool == 'adjust',
+                    onTap: () => setState(() => _tool = 'adjust'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewContent(List<double>? matrix) {
+    Widget content;
+    if (_hasVideo) {
+      final ctrl = widget.videoController!;
+      final ratio = ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 9 / 16;
+      content = GestureDetector(
+        onTap: () {
+          if (ctrl.value.isPlaying) {
+            ctrl.pause();
+          } else {
+            ctrl.play();
+          }
+          setState(() {});
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: AspectRatio(
+                aspectRatio: ratio,
+                child: VideoPlayer(ctrl),
+              ),
+            ),
+            if (!ctrl.value.isPlaying)
+              const Center(
+                child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 56),
+              ),
+          ],
+        ),
+      );
+    } else if (_hasPhotos) {
+      content = Center(
+        child: EnnvoMediaImage(
+          source: _photos[_photoIdx],
+          fit: BoxFit.contain,
+        ),
+      );
+    } else {
+      content = const SizedBox.shrink();
+    }
+
+    if (matrix != null) {
+      return ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: content);
+    }
+    return content;
+  }
+
+  Widget _buildToolPanel() {
+    switch (_tool) {
+      case 'trim':
+        if (!_hasVideo) return const SizedBox(height: 8);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+          child: _CapCutTimelineTrack(
+            controller: widget.videoController!,
+            trimStart: _trimStart,
+            trimEnd: _trimEnd,
+            songTitle: _songTitle,
+            onTrimChanged: (rv) {
+              setState(() {
+                _trimStart = rv.start;
+                _trimEnd = rv.end;
+              });
+              final durMs = widget.videoController!.value.duration.inMilliseconds;
+              if (durMs > 0) {
+                widget.videoController!.seekTo(Duration(milliseconds: (rv.start * durMs).round()));
+              }
+            },
+            onAudioTap: _pickAudio,
+          ),
+        );
+      case 'speed':
+        if (!_hasVideo) return const SizedBox(height: 8);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: widget.speeds.map((sp) {
+              final active = _speed == sp;
+              return GestureDetector(
+                onTap: () {
+                  setState(() => _speed = sp);
+                  widget.videoController?.setPlaybackSpeed(sp);
+                },
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: active ? EnnvoColors.primaryBlue : Colors.white10,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${sp}x',
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      case 'filter':
+        return SizedBox(
+          height: 82,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            itemCount: widget.filters.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (_, idx) {
+              final f = widget.filters[idx];
+              final active = _filterIdx == idx;
+              return GestureDetector(
+                onTap: () => setState(() => _filterIdx = idx),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: f.previewColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: active ? Colors.white : Colors.white24,
+                          width: active ? 2.5 : 1,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      f.name,
+                      style: TextStyle(
+                        color: active ? EnnvoColors.skyAccent : Colors.white70,
+                        fontSize: 11,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      case 'text':
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _textCtrl,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                onChanged: (v) => setState(() => _overlayText = v),
+                decoration: InputDecoration(
+                  hintText: 'Add overlay text...',
+                  hintStyle: const TextStyle(color: Colors.white38),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.08),
+                  isDense: true,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (final c in _textColors)
+                    GestureDetector(
+                      onTap: () => setState(() => _overlayTextColor = c),
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _overlayTextColor == c ? EnnvoColors.skyAccent : Colors.white24,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  const Spacer(),
+                  SizedBox(
+                    height: 32,
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _stickers.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (_, idx) {
+                        final s = _stickers[idx];
+                        final active = _overlaySticker == s;
+                        return GestureDetector(
+                          onTap: () => setState(() => _overlaySticker = s),
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: active ? EnnvoColors.primaryBlue.withValues(alpha: 0.35) : Colors.white10,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: s.isEmpty
+                                ? const Icon(Icons.block_rounded, color: Colors.white54, size: 14)
+                                : Text(s, style: const TextStyle(fontSize: 16)),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      case 'adjust':
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Row(
+            children: [
+              const Text('Light', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Expanded(
+                child: Slider(
+                  value: _brightness,
+                  min: -0.3,
+                  max: 0.3,
+                  activeColor: EnnvoColors.skyAccent,
+                  onChanged: (v) => setState(() => _brightness = v),
+                ),
+              ),
+              const Text('Contrast', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Expanded(
+                child: Slider(
+                  value: _contrast,
+                  min: 0.75,
+                  max: 1.4,
+                  activeColor: EnnvoColors.primaryBlue,
+                  onChanged: (v) => setState(() => _contrast = v),
+                ),
+              ),
+            ],
+          ),
+        );
+      default:
+        return const SizedBox(height: 8);
+    }
   }
 }

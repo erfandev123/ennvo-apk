@@ -242,20 +242,32 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _openDirectUser(EnnvoUser user) async {
-    final conv = await ChatService.instance.getOrCreateDirectConversation(
-      currentUser: widget.currentUser,
-      otherUser: user,
-    );
-    if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
-          currentUser: widget.currentUser,
-          conversation: conv,
-          onOpenProfile: widget.onOpenProfile,
+    try {
+      final conv = await ChatService.instance
+          .getOrCreateDirectConversation(
+            currentUser: widget.currentUser,
+            otherUser: user,
+          )
+          .timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            currentUser: widget.currentUser,
+            conversation: conv,
+            onOpenProfile: widget.onOpenProfile,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open chat with ${user.name}. Please try again.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   void _openConv(ChatConversation conv) {
@@ -1517,6 +1529,30 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
         final visibleConvs = filteredConvs.take(_visibleConvCount).toList();
 
+        final convPeerIds = _conversations
+            .where((c) => !c.isGroup)
+            .map((c) => c.otherParticipantId(me.uid))
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        final baseFriends = storyFriends.isNotEmpty
+            ? storyFriends.map((e) => e.user).toList()
+            : _activePeople;
+        final visibleFriends = baseFriends
+            .where((u) =>
+                u.uid.isNotEmpty &&
+                u.uid != me.uid &&
+                !_hiddenFriendIds.contains(u.uid) &&
+                (q.isEmpty
+                    ? !convPeerIds.contains(u.uid) || visibleConvs.isEmpty
+                    : (u.name.toLowerCase().contains(q) ||
+                        u.username.toLowerCase().contains(q))))
+            .take(24)
+            .toList();
+        final unreadMsgCount = _conversations.fold<int>(
+          0,
+          (sum, c) => sum + c.unreadFor(me.uid),
+        );
+
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
           child: Scaffold(
@@ -1714,16 +1750,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         ),
                       ),
 
-                    // Borderless Activity Row + Lazy Shimmer / Conversations List
+                    // Borderless Activity & Follower Row + Conversations + Friends List
                     Expanded(
-                      child: _convsLoading && visibleConvs.isEmpty
+                      child: _convsLoading && visibleConvs.isEmpty && visibleFriends.isEmpty
                           ? const EnnvoConversationSkeletonList(count: 6)
                           : ListView.builder(
                               controller: _convScrollCtrl,
                               padding: const EdgeInsets.only(bottom: 92),
                               itemCount: (q.isEmpty ? 1 : 0) +
                                   visibleConvs.length +
-                                  (visibleConvs.isEmpty ? 1 : 0),
+                                  (visibleFriends.isNotEmpty || visibleConvs.isEmpty ? 1 : 0),
                               itemBuilder: (_, idx) {
                                 if (q.isEmpty && idx == 0) {
                                   return InkWell(
@@ -1736,13 +1772,17 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                             width: 52,
                                             height: 52,
                                             decoration: const BoxDecoration(
-                                              color: Color(0xFFF43F5E),
                                               shape: BoxShape.circle,
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topLeft,
+                                                end: Alignment.bottomRight,
+                                                colors: [Color(0xFFF43F5E), EnnvoColors.primaryBlue],
+                                              ),
                                             ),
                                             child: const Icon(
-                                              Icons.auto_awesome_rounded,
+                                              Icons.notifications_active_rounded,
                                               color: Colors.white,
-                                              size: 25,
+                                              size: 24,
                                             ),
                                           ),
                                           const SizedBox(width: 14),
@@ -1751,10 +1791,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
                                                 Text(
-                                                  'Activity',
+                                                  'Activity and Follower',
                                                   style: TextStyle(
                                                     fontSize: 15,
-                                                    fontWeight: unreadActCount > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                    fontWeight: (unreadActCount > 0 || unreadMsgCount > 0)
+                                                        ? FontWeight.w700
+                                                        : FontWeight.w600,
                                                     color: fg,
                                                   ),
                                                 ),
@@ -1772,22 +1814,48 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                               ],
                                             ),
                                           ),
-                                          if (unreadActCount > 0)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFF43F5E),
-                                                borderRadius: BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                unreadActCount > 9 ? '9+' : '$unreadActCount',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
+                                          if (unreadActCount > 0 || unreadMsgCount > 0) ...[
+                                            const SizedBox(width: 8),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (unreadActCount > 0)
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFFF43F5E),
+                                                      borderRadius: BorderRadius.circular(999),
+                                                    ),
+                                                    child: Text(
+                                                      unreadActCount > 99 ? '99+' : '$unreadActCount',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                if (unreadMsgCount > 0) ...[
+                                                  if (unreadActCount > 0) const SizedBox(width: 5),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                    decoration: BoxDecoration(
+                                                      color: EnnvoColors.primaryBlue,
+                                                      borderRadius: BorderRadius.circular(999),
+                                                    ),
+                                                    child: Text(
+                                                      unreadMsgCount > 99 ? '99+' : '$unreadMsgCount',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
                                             ),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -1795,23 +1863,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                 }
 
                                 final convIdx = q.isEmpty ? idx - 1 : idx;
-                                if (visibleConvs.isEmpty) {
-                                  final suggestedFriends = (q.isEmpty
-                                          ? _activePeople
-                                          : _activePeople
-                                              .where((u) =>
-                                                  u.name.toLowerCase().contains(q) ||
-                                                  u.username.toLowerCase().contains(q))
-                                              .toList())
-                                      .where((u) => u.uid != me.uid && !_hiddenFriendIds.contains(u.uid))
-                                      .take(16)
-                                      .toList();
+                                if (convIdx >= visibleConvs.length) {
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (suggestedFriends.isNotEmpty) ...[
+                                      if (visibleFriends.isNotEmpty) ...[
                                         Padding(
-                                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                                           child: Text(
                                             'Friends & Creators',
                                             style: TextStyle(
@@ -1821,7 +1879,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                             ),
                                           ),
                                         ),
-                                        for (final f in suggestedFriends)
+                                        for (final f in visibleFriends)
                                           InkWell(
                                             onTap: () => _openDirectUser(f),
                                             onLongPress: () => _openFriendHoldMenu(user: f),

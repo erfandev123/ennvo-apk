@@ -552,44 +552,117 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               )
             else
               SizedBox(
-                height: 108,
+                height: 118,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: _highlights.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  separatorBuilder: (_, __) => const SizedBox(width: 14),
                   itemBuilder: (_, idx) {
                     final url = _highlights[idx];
-                    return Stack(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: SizedBox(
-                            width: 86,
-                            height: 108,
-                            child: EnnvoMediaImage(
-                              source: url,
-                              fit: BoxFit.cover,
-                              memCacheWidth: 420,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 4,
-                          top: 4,
-                          child: GestureDetector(
-                            onTap: () => setState(() => _highlights.removeAt(idx)),
-                            child: Container(
-                              width: 22,
-                              height: 22,
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.65),
-                                shape: BoxShape.circle,
+                    return SizedBox(
+                      width: 84,
+                      child: Column(
+                        children: [
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Container(
+                                width: 80,
+                                height: 80,
+                                padding: const EdgeInsets.all(2.5),
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
+                                  ),
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: ClipOval(
+                                    child: EnnvoMediaImage(
+                                      source: url,
+                                      fit: BoxFit.cover,
+                                      memCacheWidth: 480,
+                                    ),
+                                  ),
+                                ),
                               ),
-                              child: const Icon(Icons.close_rounded, color: Colors.white, size: 14),
-                            ),
+                              Positioned(
+                                right: -2,
+                                top: -2,
+                                child: GestureDetector(
+                                  onTap: () => setState(() => _highlights.removeAt(idx)),
+                                  child: Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.72),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: bg, width: 1.5),
+                                    ),
+                                    child: const Icon(Icons.close_rounded, color: Colors.white, size: 13),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              GestureDetector(
+                                onTap: idx > 0
+                                    ? () => setState(() {
+                                          final item = _highlights.removeAt(idx);
+                                          _highlights.insert(idx - 1, item);
+                                        })
+                                    : null,
+                                child: Container(
+                                  width: 26,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    Icons.chevron_left_rounded,
+                                    size: 16,
+                                    color: idx > 0 ? fg : muted.withValues(alpha: 0.3),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: idx < _highlights.length - 1
+                                    ? () => setState(() {
+                                          final item = _highlights.removeAt(idx);
+                                          _highlights.insert(idx + 1, item);
+                                        })
+                                    : null,
+                                child: Container(
+                                  width: 26,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 16,
+                                    color: idx < _highlights.length - 1 ? fg : muted.withValues(alpha: 0.3),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     );
                   },
                 ),

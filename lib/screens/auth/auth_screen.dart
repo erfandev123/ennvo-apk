@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
+import '../../services/feed_service.dart';
+import '../../services/reels_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
@@ -19,8 +21,13 @@ enum _AuthScreenMode { signIn, landing, signUp, forgot, googleSetup, congrats }
 
 class AuthScreen extends StatefulWidget {
   final ValueChanged<EnnvoUser> onAuthenticated;
+  final bool allowCancel;
 
-  const AuthScreen({super.key, required this.onAuthenticated});
+  const AuthScreen({
+    super.key,
+    required this.onAuthenticated,
+    this.allowCancel = false,
+  });
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -277,6 +284,13 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  void _notifyAuthenticated(EnnvoUser user) {
+    unawaited(FeedService.instance.loadCachedFeedPosts());
+    unawaited(FeedService.instance.refreshFeedPosts());
+    unawaited(ReelsService.instance.loadCachedReels());
+    widget.onAuthenticated(user);
+  }
+
   Future<void> _handleSignIn() async {
     setState(() {
       _error = null;
@@ -289,7 +303,7 @@ class _AuthScreenState extends State<AuthScreen> {
         password: _passwordCtrl.text,
         rememberMe: _rememberMe,
       );
-      if (mounted) widget.onAuthenticated(user);
+      if (mounted) _notifyAuthenticated(user);
     } catch (e) {
       if (mounted) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -385,7 +399,7 @@ class _AuthScreenState extends State<AuthScreen> {
       final outcome = await AuthService.instance.signInWithGoogle();
       if (!mounted || outcome == null) return;
       if (outcome.user != null) {
-        widget.onAuthenticated(outcome.user!);
+        _notifyAuthenticated(outcome.user!);
         return;
       }
       if (outcome.pendingOnboarding != null) {
@@ -530,7 +544,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void _enterDemoMode() {
     final demo = AuthService.instance.buildDemoUser();
     AuthService.instance.saveCachedUser(demo);
-    widget.onAuthenticated(demo);
+    _notifyAuthenticated(demo);
   }
 
   void _showPrivacySheet() {
@@ -584,7 +598,7 @@ class _AuthScreenState extends State<AuthScreen> {
     if (_mode == _AuthScreenMode.congrats && _newlyCreatedUser != null) {
       return _CongratsWelcomeScreen(
         user: _newlyCreatedUser!,
-        onContinue: () => widget.onAuthenticated(_newlyCreatedUser!),
+        onContinue: () => _notifyAuthenticated(_newlyCreatedUser!),
       );
     }
     if (_mode == _AuthScreenMode.landing) {
@@ -601,7 +615,7 @@ class _AuthScreenState extends State<AuthScreen> {
       _ => ('Ennvo', 'Log in', ''),
     };
 
-    final showBack = _mode != _AuthScreenMode.signIn;
+    final showBack = _mode != _AuthScreenMode.signIn || widget.allowCancel;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: ennvoSystemOverlayStyle(isDarkSurface: false),
@@ -614,16 +628,16 @@ class _AuthScreenState extends State<AuthScreen> {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: [0.0, 0.24, 0.56, 1.0],
-                colors: [Color(0xFFA8D4FF), Color(0xFFD8ECFF), Color(0xFFF3F8FF), Colors.white],
+                stops: [0.0, 0.22, 0.54, 1.0],
+                colors: [Color(0xFF9ACFFF), Color(0xFFD5EAFF), Color(0xFFF4F8FF), Colors.white],
               ),
             ),
             child: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 28),
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 38),
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 32),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.start,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -635,7 +649,9 @@ class _AuthScreenState extends State<AuthScreen> {
                           showBack: showBack,
                           onBack: () {
                             FocusManager.instance.primaryFocus?.unfocus();
-                            if (_mode == _AuthScreenMode.signUp) {
+                            if (_mode == _AuthScreenMode.signIn && widget.allowCancel) {
+                              Navigator.of(context).pop();
+                            } else if (_mode == _AuthScreenMode.signUp) {
                               if (_signUpStep > 0) {
                                 setState(() {
                                   _error = null;
@@ -649,7 +665,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             }
                           },
                         ),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 16),
                         Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1924,7 +1940,7 @@ class _PillBlueButtonState extends State<_PillBlueButton> {
               backgroundColor: EnnvoColors.royalBlue,
               foregroundColor: Colors.white,
               elevation: 0,
-              shape: const StadiumBorder(side: BorderSide(color: EnnvoColors.deepRoyalBlue)),
+              shape: const StadiumBorder(),
             ),
             child: widget.isLoading
                 ? const SizedBox(
@@ -1948,13 +1964,23 @@ class _PillGoogleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    return Container(
       height: 48,
       width: double.infinity,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: OutlinedButton(
         onPressed: isLoading ? null : onPressed,
         style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Color(0xFFCBD5E1)),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
           shape: const StadiumBorder(),
           backgroundColor: Colors.white,
         ),
@@ -1985,13 +2011,23 @@ class _PillFacebookButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    return Container(
       height: 48,
       width: double.infinity,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: OutlinedButton(
         onPressed: isLoading ? null : onPressed,
         style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Color(0xFFCBD5E1)),
+          side: const BorderSide(color: Color(0xFFE2E8F0)),
           shape: const StadiumBorder(),
           backgroundColor: Colors.white,
         ),

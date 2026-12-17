@@ -13,6 +13,7 @@ import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../auth/auth_screen.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../feed/feed_screen.dart';
 import '../messages/activity_screen.dart';
@@ -34,6 +35,7 @@ class EnnvoAppShell extends StatefulWidget {
   final ValueChanged<bool> onDataSaverChanged;
   final VoidCallback onSignedOut;
   final VoidCallback? onRequestAccount;
+  final ValueChanged<EnnvoUser>? onAccountSwitched;
 
   const EnnvoAppShell({
     super.key,
@@ -47,6 +49,7 @@ class EnnvoAppShell extends StatefulWidget {
     required this.onDataSaverChanged,
     required this.onSignedOut,
     this.onRequestAccount,
+    this.onAccountSwitched,
   });
 
   @override
@@ -419,6 +422,30 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                     currentUser: _user,
                     onOpenSettings: _openSettings,
                     onUserUpdated: (updated) => setState(() => _user = updated),
+                    onAccountSwitched: (switched) {
+                      if (widget.onAccountSwitched != null) {
+                        widget.onAccountSwitched!(switched);
+                      } else {
+                        setState(() => _user = switched);
+                      }
+                    },
+                    onAddAccountRequested: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (routeCtx) => AuthScreen(
+                            allowCancel: true,
+                            onAuthenticated: (newUser) {
+                              Navigator.of(routeCtx).pop();
+                              if (widget.onAccountSwitched != null) {
+                                widget.onAccountSwitched!(newUser);
+                              } else {
+                                setState(() => _user = newUser);
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

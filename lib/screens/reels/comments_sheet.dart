@@ -100,6 +100,8 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
   bool _uploadingMedia = false;
   bool _isRecordingVoice = false;
   int _recordSec = 0;
+  String? _activeHighlightId;
+  Timer? _highlightTimer;
   Timer? _recordTimer;
   Timer? _ampTimer;
   Timer? _autoFocusTimer;
@@ -110,6 +112,15 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
     _commentsStream = ReelsService.instance.subscribeComments(widget.reel.id);
     if (widget.highlightParentId != null && widget.highlightParentId!.trim().isNotEmpty) {
       _expandedReplyParents.add(widget.highlightParentId!.trim());
+    }
+    final cleanHighlight = widget.highlightCommentId?.trim() ?? '';
+    if (cleanHighlight.isNotEmpty) {
+      _activeHighlightId = cleanHighlight;
+      _highlightTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) {
+          setState(() => _activeHighlightId = null);
+        }
+      });
     }
     _scrollCtrl.addListener(_handleScroll);
     _focusNode.addListener(_syncComposerState);
@@ -148,6 +159,7 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _autoFocusTimer?.cancel();
     _recordTimer?.cancel();
     _ampTimer?.cancel();
@@ -720,20 +732,27 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
     );
   }
 
+  final Set<String> _manuallyCollapsedParents = {};
+
   List<_CommentThread> _buildThreads(List<ReelComment> all) {
     final visible = all.where((c) => !_deletedIds.contains(c.id)).toList();
     final rawParents = visible.where((c) => c.parentId == null || c.parentId!.isEmpty).toList();
-    final targetRootId = (widget.highlightParentId?.isNotEmpty == true)
+    final highlightComment = widget.highlightCommentId?.trim() ?? '';
+    String? resolvedRootId = (widget.highlightParentId?.isNotEmpty == true)
         ? widget.highlightParentId
-        : widget.highlightCommentId;
-    final parents = orderCommentsWithHighlight(rawParents, highlightId: targetRootId);
+        : (highlightComment.isNotEmpty ? highlightComment : null);
 
     final repliesByParent = <String, List<ReelComment>>{};
     for (final c in visible) {
       if (c.parentId != null && c.parentId!.isNotEmpty) {
         repliesByParent.putIfAbsent(c.parentId!, () => []).add(c);
+        if (highlightComment.isNotEmpty && c.id == highlightComment) {
+          resolvedRootId = c.parentId!;
+        }
       }
     }
+
+    final parents = orderCommentsWithHighlight(rawParents, highlightId: resolvedRootId);
     return parents
         .map(
           (p) => _CommentThread(
@@ -880,7 +899,11 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
 
                             final thread = pagedThreads[idx];
                             final p = thread.parent;
-                            final expanded = _expandedReplyParents.contains(p.id);
+                            final cleanHighlight = widget.highlightCommentId?.trim() ?? '';
+                            final containsHighlightReply = cleanHighlight.isNotEmpty &&
+                                thread.replies.any((r) => r.id == cleanHighlight);
+                            final expanded = _expandedReplyParents.contains(p.id) ||
+                                (containsHighlightReply && !_manuallyCollapsedParents.contains(p.id));
                             final replySlice = filterVisibleCommentReplies(
                               replies: thread.replies,
                               creatorId: widget.reel.authorId,
@@ -915,7 +938,9 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                                         setState(() {
                                           if (expanded) {
                                             _expandedReplyParents.remove(p.id);
+                                            _manuallyCollapsedParents.add(p.id);
                                           } else {
+                                            _manuallyCollapsedParents.remove(p.id);
                                             _expandedReplyParents.add(p.id);
                                           }
                                         });
@@ -1519,19 +1544,19 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
     final isCreator = c.authorId == widget.reel.authorId;
     final isLiked = _likedIds.contains(c.id);
     final displayLikes = c.likesCount + (isLiked ? 1 : 0);
-    final isHighlighted = widget.highlightCommentId != null &&
-        widget.highlightCommentId == c.id;
+    final isHighlighted = _activeHighlightId != null && _activeHighlightId == c.id;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _startReply(c),
       onLongPress: () => _openCommentMenu(c),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
         margin: EdgeInsets.only(bottom: 10, left: isReply ? 36 : 0),
         padding: isHighlighted ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8) : EdgeInsets.zero,
         decoration: isHighlighted
             ? BoxDecoration(
-                color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.14 : 0.08),
+                color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.18 : 0.10),
                 borderRadius: BorderRadius.circular(16),
               )
             : null,
