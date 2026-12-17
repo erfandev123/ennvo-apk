@@ -406,6 +406,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               uid: v.uid,
                               name: v.name,
                               username: v.username,
+                              email: '',
                               avatar: v.avatar,
                             ),
                           );
