@@ -797,7 +797,7 @@ void main() {
       type: 'post',
       category: 'Food',
       media: ['https://example.com/s3.jpg'],
-      likesCount: 500,
+      likesCount: 50,
     );
 
     final results = findSimilarDiscoveryPosts(
