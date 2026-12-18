@@ -619,8 +619,8 @@ void main() {
       showExternalCommentBar: false,
       sysBottom: 24.0,
     );
-    expect(glassInsets.timelineBottom, 104.0);
-    expect(glassInsets.bottomClearance, 112.0);
+    expect(glassInsets.timelineBottom, 96.0);
+    expect(glassInsets.bottomClearance, 104.0);
 
     final externalInsets = computeReelGlassBottomInsets(
       hasFloatingGlassNav: false,
@@ -955,108 +955,5 @@ void main() {
     expect(parsedMsg.deliveredTo, ['peer']);
     expect(parsedMsg.seenBy, ['peer']);
     expect(formatChatReceiptStatus(parsedMsg, peerId: 'peer'), 'Seen');
-  });
-
-  test('buildSanitizedR2Key produces strict single-slash R2 keys for nested prefixes and messy filenames', () {
-    final key = buildSanitizedR2Key(
-      'reels/videos',
-      'My 4K Clip (final)!.mp4',
-      timestampMs: 1730000000000,
-    );
-    expect(key, 'reels_videos/1730000000000_My_4K_Clip_final_.mp4');
-    expect(RegExp(r'^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$').hasMatch(key), true);
-
-    final fallbackKey = buildSanitizedR2Key('///', '///', timestampMs: 12345);
-    expect(fallbackKey, 'media/12345_upload.bin');
-  });
-
-  test('computeChatGroupLayout groups adjacent same-sender messages within window and splits calls or gaps', () {
-    final t0 = DateTime(2026, 1, 1, 10, 0, 0);
-    final msgs = [
-      ChatMessage(id: '1', senderId: 'u1', content: 'Hey', createdAt: t0),
-      ChatMessage(id: '2', senderId: 'u1', content: 'How are you?', createdAt: t0.add(const Duration(seconds: 40))),
-      ChatMessage(id: '3', senderId: 'u1', content: 'Later!', createdAt: t0.add(const Duration(minutes: 10))),
-      ChatMessage(id: '4', senderId: 'u2', content: 'Good!', createdAt: t0.add(const Duration(minutes: 10, seconds: 15))),
-      ChatMessage(id: '5', senderId: 'u2', type: 'call', content: 'Audio call', createdAt: t0.add(const Duration(minutes: 10, seconds: 30))),
-    ];
-    final layout = computeChatGroupLayout(msgs, maxGapMinutes: 3);
-    expect(layout.length, 5);
-    expect(layout[0], (isFirstInGroup: true, isLastInGroup: false));
-    expect(layout[1], (isFirstInGroup: false, isLastInGroup: true));
-    expect(layout[2], (isFirstInGroup: true, isLastInGroup: true));
-    expect(layout[3], (isFirstInGroup: true, isLastInGroup: true));
-    expect(layout[4], (isFirstInGroup: true, isLastInGroup: true));
-  });
-
-  test('mergeUniqueFriends deduplicates by UID, excludes self, and upgrades richer profile fields', () {
-    const basicMaya = EnnvoUser(
-      uid: 'u-maya',
-      name: 'Ennvo User',
-      username: '',
-      email: '',
-      avatar: '',
-    );
-    const richMaya = EnnvoUser(
-      uid: 'u-maya',
-      name: 'Maya Lin',
-      username: 'mayalin',
-      email: '',
-      avatar: 'https://example.com/maya.jpg',
-      isOnline: true,
-    );
-    const me = EnnvoUser(uid: 'u-me', name: 'Me', username: 'me', email: '', avatar: '');
-    const rafi = EnnvoUser(uid: 'u-rafi', name: 'Rafi', username: 'rafi', email: '', avatar: '');
-
-    final merged = mergeUniqueFriends(
-      [
-        [me, basicMaya],
-        [richMaya, rafi, basicMaya],
-      ],
-      excludeUid: 'u-me',
-    );
-    expect(merged.map((u) => u.uid).toList(), ['u-maya', 'u-rafi']);
-    expect(merged.first.name, 'Maya Lin');
-    expect(merged.first.avatar, 'https://example.com/maya.jpg');
-    expect(merged.first.isOnline, true);
-  });
-
-  test('extractSongsFromPosts extracts unique real songs and ignores Original audio', () {
-    const posts = [
-      ReelPost(
-        id: 'p1',
-        authorId: 'u1',
-        authorName: 'Erfan',
-        authorAvatar: '',
-        text: 'Clip 1',
-        media: ['https://example.com/1.mp4'],
-        songTitle: 'Original audio',
-      ),
-      ReelPost(
-        id: 'p2',
-        authorId: 'u2',
-        authorName: 'Maya',
-        authorAvatar: '',
-        text: 'Clip 2',
-        media: ['https://example.com/2.mp4'],
-        songTitle: 'Dhaka Sunset',
-        songArtist: 'LoFi Lab',
-      ),
-      ReelPost(
-        id: 'p3',
-        authorId: 'u3',
-        authorName: 'Rafi',
-        authorAvatar: '',
-        text: 'Clip 3',
-        media: ['https://example.com/3.jpg'],
-        songTitle: 'Dhaka Sunset',
-        songArtist: 'LoFi Lab',
-        songUrl: 'https://example.com/sunset.mp3',
-      ),
-    ];
-
-    final songs = extractSongsFromPosts(posts);
-    expect(songs.length, 1);
-    expect(songs.first.title, 'Dhaka Sunset');
-    expect(songs.first.previewUrl, 'https://example.com/sunset.mp3');
   });
 }

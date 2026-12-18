@@ -1460,126 +1460,65 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                ClipRect(
-                                  child: Transform.translate(
-                                    offset: Offset(
-                                      widget.reel.mediaOffsetX * viewW,
-                                      widget.reel.mediaOffsetY * viewH,
+                                if (isPhotoReel && widget.reel.media.isNotEmpty)
+                                  PageView.builder(
+                                    itemCount: widget.reel.media.length,
+                                    itemBuilder: (_, idx) => EnnvoMediaImage(
+                                      source: widget.reel.media[idx],
+                                      fit: BoxFit.contain,
+                                      errorWidget: (_) => const ColoredBox(color: Colors.black),
                                     ),
-                                    child: Transform.scale(
-                                      scale: widget.reel.mediaZoom,
-                                      child: ColorFiltered(
-                                        colorFilter: _resolveStudioReelFilter(widget.reel.filterId),
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            if (isPhotoReel && widget.reel.media.isNotEmpty)
-                                              PageView.builder(
-                                                itemCount: widget.reel.media.length,
-                                                itemBuilder: (_, idx) => EnnvoMediaImage(
-                                                  source: widget.reel.media[idx],
+                                  )
+                                else ...[
+                                  if (thumb.isNotEmpty)
+                                    Positioned.fill(
+                                      child: Center(
+                                        child: SizedBox.expand(
+                                          child: EnnvoMediaImage(
+                                            source: thumb,
+                                            fit: BoxFit.contain,
+                                            errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (ctrl != null)
+                                    Positioned.fill(
+                                      child: AnimatedOpacity(
+                                        opacity: _initialized ? 1.0 : 0.0,
+                                        duration: const Duration(milliseconds: 180),
+                                        curve: Curves.easeOut,
+                                        child: _initialized
+                                            ? SizedBox.expand(
+                                                child: FittedBox(
                                                   fit: BoxFit.contain,
-                                                  errorWidget: (_) => const ColoredBox(color: Colors.black),
+                                                  child: SizedBox(
+                                                    width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                                    height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                                    child: VideoPlayer(ctrl),
+                                                  ),
                                                 ),
                                               )
-                                            else ...[
-                                              if (thumb.isNotEmpty)
-                                                Positioned.fill(
-                                                  child: Center(
-                                                    child: SizedBox.expand(
-                                                      child: EnnvoMediaImage(
-                                                        source: thumb,
-                                                        fit: BoxFit.contain,
-                                                        errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              if (ctrl != null)
-                                                Positioned.fill(
-                                                  child: AnimatedOpacity(
-                                                    opacity: _initialized ? 1.0 : 0.0,
-                                                    duration: const Duration(milliseconds: 180),
-                                                    curve: Curves.easeOut,
-                                                    child: _initialized
-                                                        ? SizedBox.expand(
-                                                            child: FittedBox(
-                                                              fit: BoxFit.contain,
-                                                              child: SizedBox(
-                                                                width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                                                height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                                                child: VideoPlayer(ctrl),
-                                                              ),
-                                                            ),
-                                                          )
-                                                        : const SizedBox.shrink(),
-                                                  ),
-                                                ),
-                                              if (!_initialized && thumb.isEmpty)
-                                                const Positioned.fill(
-                                                  child: ColoredBox(
-                                                    color: Color(0xFF06080F),
-                                                    child: Center(
-                                                      child: SizedBox(
-                                                        width: 24,
-                                                        height: 24,
-                                                        child: CircularProgressIndicator(
-                                                          strokeWidth: 2.0,
-                                                          color: EnnvoColors.skyAccent,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ],
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ),
+                                  if (!_initialized && thumb.isEmpty)
+                                    const Positioned.fill(
+                                      child: ColoredBox(
+                                        color: Color(0xFF06080F),
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 24,
+                                            height: 24,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.0,
+                                              color: EnnvoColors.skyAccent,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                                if ((widget.reel.overlayText ?? '').trim().isNotEmpty ||
-                                    (widget.reel.overlaySticker ?? '').trim().isNotEmpty)
-                                  IgnorePointer(
-                                    child: Align(
-                                      alignment: Alignment(
-                                        (widget.reel.overlayX * 2 - 1).clamp(-0.9, 0.9),
-                                        (widget.reel.overlayY * 2 - 1).clamp(-0.85, 0.85),
-                                      ),
-                                      child: Transform.scale(
-                                        scale: widget.reel.overlayScale,
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if ((widget.reel.overlaySticker ?? '').trim().isNotEmpty)
-                                              Text(
-                                                widget.reel.overlaySticker!,
-                                                style: const TextStyle(fontSize: 46),
-                                              ),
-                                            if ((widget.reel.overlayText ?? '').trim().isNotEmpty)
-                                              Container(
-                                                margin: const EdgeInsets.symmetric(horizontal: 24),
-                                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withValues(alpha: 0.44),
-                                                  borderRadius: BorderRadius.circular(14),
-                                                ),
-                                                child: Text(
-                                                  widget.reel.overlayText!,
-                                                  textAlign: TextAlign.center,
-                                                  style: TextStyle(
-                                                    color: _parseHexOverlayColor(widget.reel.overlayTextColor),
-                                                    fontSize: 19,
-                                                    fontWeight: FontWeight.w700,
-                                                    shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -3048,56 +2987,4 @@ class _MarqueeSongLabelState extends State<_MarqueeSongLabel> with SingleTickerP
       },
     );
   }
-}
-
-ColorFilter _resolveStudioReelFilter(String? filterId) {
-  switch ((filterId ?? '').trim().toLowerCase()) {
-    case 'vivid':
-      return const ColorFilter.matrix([
-        1.18, -0.06, -0.06, 0, 6,
-        -0.06, 1.18, -0.06, 0, 6,
-        -0.06, -0.06, 1.18, 0, 6,
-        0, 0, 0, 1, 0,
-      ]);
-    case 'warm':
-      return const ColorFilter.matrix([
-        1.14, 0, 0, 0, 14,
-        0, 1.04, 0, 0, 4,
-        0, 0, 0.88, 0, -6,
-        0, 0, 0, 1, 0,
-      ]);
-    case 'cool':
-      return const ColorFilter.matrix([
-        0.90, 0, 0, 0, -6,
-        0, 1.02, 0, 0, 4,
-        0, 0, 1.18, 0, 14,
-        0, 0, 0, 1, 0,
-      ]);
-    case 'bw':
-    case 'noir':
-      return const ColorFilter.matrix([
-        0.33, 0.59, 0.11, 0, 0,
-        0.33, 0.59, 0.11, 0, 0,
-        0.33, 0.59, 0.11, 0, 0,
-        0, 0, 0, 1, 0,
-      ]);
-    case 'vintage':
-    case 'fade':
-      return const ColorFilter.matrix([
-        1.05, 0.08, -0.04, 0, 16,
-        0.04, 0.98, 0.02, 0, 10,
-        -0.02, 0.04, 0.82, 0, 14,
-        0, 0, 0, 1, 0,
-      ]);
-    default:
-      return const ColorFilter.mode(Colors.transparent, BlendMode.dst);
-  }
-}
-
-Color _parseHexOverlayColor(String? rawHex) {
-  final clean = (rawHex ?? '').trim().replaceFirst('#', '');
-  final parsed = int.tryParse(clean, radix: 16);
-  if (parsed == null) return Colors.white;
-  if (clean.length <= 6) return Color(0xFF000000 | parsed);
-  return Color(parsed);
 }

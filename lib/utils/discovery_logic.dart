@@ -4,7 +4,6 @@ import 'dart:ui';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
-import '../services/drafts_and_songs_service.dart';
 import '../services/reels_service.dart';
 import '../services/sticker_service.dart';
 import 'ennvo_formatters.dart';
@@ -459,8 +458,8 @@ String encodeImageDataUri(Uint8List bytes, {String? filename}) {
 }) {
   if (hasFloatingGlassNav) {
     return (
-      timelineBottom: sysBottom + 80.0,
-      bottomClearance: sysBottom + 88.0,
+      timelineBottom: sysBottom + 72.0,
+      bottomClearance: sysBottom + 80.0,
     );
   }
   if (showExternalCommentBar) {
@@ -808,145 +807,4 @@ String formatChatReceiptStatus(ChatMessage message, {String peerId = ''}) {
   return (text: cut, truncated: true);
 }
 
-/// Builds a Cloudflare R2 presign object key matching `^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$`.
-String buildSanitizedR2Key(
-  String pathPrefix,
-  String filename, {
-  int? timestampMs,
-}) {
-  final ts = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
-  var cleanPrefix = pathPrefix
-      .trim()
-      .replaceAll('/', '_')
-      .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')
-      .replaceAll(RegExp(r'_+'), '_')
-      .replaceAll(RegExp(r'^_+|_+$'), '');
-  if (cleanPrefix.isEmpty) cleanPrefix = 'media';
 
-  final baseName = filename.trim().split('/').last.split('\\').last;
-  var cleanFile = baseName
-      .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
-      .replaceAll(RegExp(r'_+'), '_')
-      .replaceAll(RegExp(r'^\.+'), '');
-  if (cleanFile.isEmpty) cleanFile = 'upload.bin';
-
-  return '$cleanPrefix/${ts}_$cleanFile';
-}
-
-/// Computes chat bubble grouping flags (`isFirstInGroup`, `isLastInGroup`)
-/// for consecutive messages from the same sender within [maxGapMinutes].
-List<({bool isFirstInGroup, bool isLastInGroup})> computeChatGroupLayout(
-  List<ChatMessage> messages, {
-  int maxGapMinutes = 3,
-}) {
-  if (messages.isEmpty) return const [];
-  final maxGapMs = maxGapMinutes * 60 * 1000;
-
-  bool canGroup(ChatMessage a, ChatMessage b) {
-    if (a.senderId.isEmpty || a.senderId != b.senderId) return false;
-    if (a.type == 'call' || b.type == 'call') return false;
-    final ta = a.createdAt;
-    final tb = b.createdAt;
-    if (ta != null && tb != null) {
-      return tb.difference(ta).inMilliseconds.abs() <= maxGapMs;
-    }
-    return true;
-  }
-
-  final out = <({bool isFirstInGroup, bool isLastInGroup})>[];
-  for (var i = 0; i < messages.length; i++) {
-    final prev = i > 0 ? messages[i - 1] : null;
-    final next = i + 1 < messages.length ? messages[i + 1] : null;
-    final sameAsPrev = prev != null && canGroup(prev, messages[i]);
-    final sameAsNext = next != null && canGroup(messages[i], next);
-    out.add((
-      isFirstInGroup: !sameAsPrev,
-      isLastInGroup: !sameAsNext,
-    ));
-  }
-  return out;
-}
-
-/// Merges multiple user lists, strictly deduplicating by UID while upgrading
-/// missing fields (avatar, name, username, statusNote, online/badge flags).
-List<EnnvoUser> mergeUniqueFriends(
-  List<List<EnnvoUser>> sources, {
-  String excludeUid = '',
-}) {
-  final order = <String>[];
-  final byId = <String, EnnvoUser>{};
-
-  for (final list in sources) {
-    for (final u in list) {
-      final uid = u.uid.trim();
-      if (uid.isEmpty || uid == excludeUid) continue;
-      final existing = byId[uid];
-      if (existing == null) {
-        byId[uid] = u;
-        order.add(uid);
-      } else {
-        byId[uid] = existing.copyWith(
-          name: existing.name.trim().isEmpty || existing.name == 'Ennvo User'
-              ? u.name
-              : existing.name,
-          username: existing.username.trim().isEmpty ? u.username : existing.username,
-          avatar: existing.avatar.trim().isEmpty ? u.avatar : existing.avatar,
-          bio: existing.bio.trim().isEmpty ? u.bio : existing.bio,
-          statusNote: existing.statusNote.trim().isEmpty ? u.statusNote : existing.statusNote,
-          isOnline: existing.isOnline || u.isOnline,
-          isVerified: existing.isVerified || u.isVerified,
-          isCeo: existing.isCeo || u.isCeo,
-          isCreator: existing.isCreator || u.isCreator,
-        );
-      }
-    }
-  }
-
-  return order.map((uid) => byId[uid]!).toList();
-}
-
-/// Extracts real, unique songs from published posts/reels (ignoring Original audio).
-List<EnnvoSongItem> extractSongsFromPosts(List<ReelPost> posts) {
-  final byKey = <String, EnnvoSongItem>{};
-  final order = <String>[];
-
-  for (final p in posts) {
-    final title = p.songTitle.trim();
-    if (title.isEmpty) continue;
-    final lower = title.toLowerCase();
-    if (lower == 'original audio' || lower == 'original sound') continue;
-
-    final artist = p.songArtist.trim().isNotEmpty
-        ? p.songArtist.trim()
-        : (p.authorName.trim().isNotEmpty ? p.authorName.trim() : 'Ennvo Creator');
-    final songUrl = (p.songUrl ?? '').trim();
-    final cover = (p.thumbnailUrl ?? (p.media.isNotEmpty ? p.media.first : '')).trim();
-    final key = '${lower}__${artist.toLowerCase()}';
-
-    final candidate = EnnvoSongItem(
-      id: 'post-song-${p.id}',
-      title: title,
-      artist: artist,
-      coverUrl: cover,
-      previewUrl: songUrl,
-      durationLabel: '0:30',
-    );
-
-    final prev = byKey[key];
-    if (prev == null) {
-      byKey[key] = candidate;
-      order.add(key);
-    } else if (prev.previewUrl.isEmpty && candidate.previewUrl.isNotEmpty) {
-      byKey[key] = EnnvoSongItem(
-        id: prev.id,
-        title: prev.title,
-        artist: prev.artist,
-        coverUrl: prev.coverUrl.isNotEmpty ? prev.coverUrl : candidate.coverUrl,
-        previewUrl: candidate.previewUrl,
-        durationLabel: prev.durationLabel,
-      );
-    }
-  }
-
-  return order.map((k) => byKey[k]!).toList();
-}

@@ -37,20 +37,17 @@ class InAppNotificationService {
   static final InAppNotificationService instance = InAppNotificationService._();
 
   final ValueNotifier<EnnvoInAppBanner?> activeBanner = ValueNotifier<EnnvoInAppBanner?>(null);
-  final ValueNotifier<CallSession?> activeIncomingCall = ValueNotifier<CallSession?>(null);
 
   String? _activeUid;
   String? _activeConversationId;
   StreamSubscription<List<ChatConversation>>? _convSub;
   StreamSubscription<List<EnnvoActivityNotification>>? _notifSub;
-  StreamSubscription<CallSession?>? _callSub;
   Timer? _dismissTimer;
 
   bool _convBaselineReady = false;
   bool _notifBaselineReady = false;
   final Map<String, String> _lastSeenConvSig = {};
   final Set<String> _seenNotifIds = {};
-  final Set<String> _handledCallIds = {};
 
   String? get activeConversationId => _activeConversationId;
 
@@ -76,7 +73,6 @@ class InAppNotificationService {
     _notifBaselineReady = false;
     _lastSeenConvSig.clear();
     _seenNotifIds.clear();
-    _handledCallIds.clear();
 
     _convSub = ChatService.instance.subscribeConversations(user.uid).listen(
       (convs) => _handleConversations(convs, user.uid),
@@ -87,37 +83,6 @@ class InAppNotificationService {
       (items) => _handleActivities(items),
       onError: (_) {},
     );
-
-    _callSub = ChatService.instance.subscribeIncomingCalls(user.uid).listen(
-      _handleIncomingCall,
-      onError: (_) {},
-    );
-  }
-
-  void _handleIncomingCall(CallSession? call) {
-    if (call == null) {
-      activeIncomingCall.value = null;
-      return;
-    }
-    if (_handledCallIds.contains(call.id)) return;
-    if (activeIncomingCall.value?.id == call.id) return;
-    activeIncomingCall.value = call;
-    unawaited(
-      LocalPushNotificationService.instance.showNotification(
-        id: call.id.hashCode,
-        title: '${call.callerName} is calling',
-        body: call.isVideo ? 'Incoming Ennvo video call' : 'Incoming Ennvo voice call',
-        kind: 'call',
-        payload: call.conversationId,
-      ),
-    );
-  }
-
-  void dismissIncomingCall(String callId) {
-    if (callId.isNotEmpty) _handledCallIds.add(callId);
-    if (activeIncomingCall.value?.id == callId || callId.isEmpty) {
-      activeIncomingCall.value = null;
-    }
   }
 
   void _handleConversations(List<ChatConversation> convs, String myUid) {
@@ -238,11 +203,8 @@ class InAppNotificationService {
     _convSub = null;
     _notifSub?.cancel();
     _notifSub = null;
-    _callSub?.cancel();
-    _callSub = null;
     _dismissTimer?.cancel();
     _dismissTimer = null;
     activeBanner.value = null;
-    activeIncomingCall.value = null;
   }
 }

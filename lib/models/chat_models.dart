@@ -262,7 +262,6 @@ class ChatMessage {
   final String? fileName;
   final int? fileSizeBytes;
   final int? audioDurationSec;
-  final List<double> waveform;
   final String? stickerType;
   final String? postId;
   final String? postPreviewText;
@@ -290,7 +289,6 @@ class ChatMessage {
     this.fileName,
     this.fileSizeBytes,
     this.audioDurationSec,
-    this.waveform = const [],
     this.stickerType,
     this.postId,
     this.postPreviewText,
@@ -336,13 +334,6 @@ class ChatMessage {
     final deliveredTo = deliveredRaw is List ? deliveredRaw.map((e) => e.toString()).toList() : const <String>[];
     final seenRaw = map['seenBy'];
     final seenBy = seenRaw is List ? seenRaw.map((e) => e.toString()).toList() : const <String>[];
-    final waveRaw = map['waveform'];
-    final waveform = waveRaw is List
-        ? waveRaw
-            .whereType<num>()
-            .map((e) => e.toDouble().clamp(0.08, 1.0))
-            .toList()
-        : const <double>[];
 
     return ChatMessage(
       id: (map['id'] ?? fallbackId ?? '').toString(),
@@ -354,7 +345,6 @@ class ChatMessage {
       fileName: map['fileName']?.toString(),
       fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
       audioDurationSec: (map['audioDurationSec'] as num?)?.toInt(),
-      waveform: waveform,
       stickerType: map['stickerType']?.toString(),
       postId: map['postId']?.toString(),
       postPreviewText: map['postPreviewText']?.toString(),
@@ -388,7 +378,6 @@ class ChatMessage {
         if (fileName != null) 'fileName': fileName,
         if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
         if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
-        if (waveform.isNotEmpty) 'waveform': waveform,
         if (stickerType != null) 'stickerType': stickerType,
         if (postId != null) 'postId': postId,
         if (postPreviewText != null) 'postPreviewText': postPreviewText,
@@ -405,61 +394,5 @@ class ChatMessage {
         'status': status,
         if (deliveredTo.isNotEmpty) 'deliveredTo': deliveredTo,
         if (seenBy.isNotEmpty) 'seenBy': seenBy,
-      };
-}
-
-class CallSession {
-  final String id;
-  final String callerId;
-  final String callerName;
-  final String callerAvatar;
-  final String calleeId;
-  final String conversationId;
-  final bool isVideo;
-  final String status; // 'ringing' | 'connected' | 'declined' | 'ended' | 'missed'
-  final DateTime? createdAt;
-
-  const CallSession({
-    required this.id,
-    required this.callerId,
-    required this.callerName,
-    required this.callerAvatar,
-    required this.calleeId,
-    required this.conversationId,
-    required this.isVideo,
-    this.status = 'ringing',
-    this.createdAt,
-  });
-
-  factory CallSession.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
-    final rawType = (map['type'] ?? '').toString().toLowerCase();
-    return CallSession(
-      id: (map['id'] ?? fallbackId ?? '').toString(),
-      callerId: (map['callerId'] ?? '').toString(),
-      callerName: (map['callerName'] ?? 'Friend').toString(),
-      callerAvatar: (map['callerAvatar'] ?? '').toString(),
-      calleeId: (map['calleeId'] ?? '').toString(),
-      conversationId: (map['conversationId'] ?? '').toString(),
-      isVideo: map['isVideo'] == true || rawType == 'video',
-      status: (map['status'] ?? 'ringing').toString(),
-      createdAt: ChatConversation._parseTs(map['createdAt']),
-    );
-  }
-
-  factory CallSession.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
-    return CallSession.fromMap(doc.data() ?? const {}, fallbackId: doc.id);
-  }
-
-  Map<String, dynamic> toMap() => {
-        'id': id,
-        'callerId': callerId,
-        'callerName': callerName,
-        'callerAvatar': callerAvatar,
-        'calleeId': calleeId,
-        'conversationId': conversationId,
-        'type': isVideo ? 'video' : 'audio',
-        'isVideo': isVideo,
-        'status': status,
-        'createdAt': createdAt?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch,
       };
 }

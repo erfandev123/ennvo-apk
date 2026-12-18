@@ -26,6 +26,7 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_full_screen.dart';
 import '../reels/reels_screen.dart';
@@ -34,14 +35,12 @@ class ChatScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final ChatConversation conversation;
   final ValueChanged<EnnvoUser>? onOpenProfile;
-  final CallSession? initialIncomingCall;
 
   const ChatScreen({
     super.key,
     required this.currentUser,
     required this.conversation,
     this.onOpenProfile,
-    this.initialIncomingCall,
   });
 
   @override
@@ -101,28 +100,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _msgCtrl.addListener(_onTextChanged);
     _loadPeer();
     _loadStickers();
-    if (widget.initialIncomingCall != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final call = widget.initialIncomingCall!;
-        final peerName = call.callerName.isNotEmpty
-            ? call.callerName
-            : _conv.displayTitle(widget.currentUser.uid);
-        final peerAvatar = call.callerAvatar.isNotEmpty
-            ? call.callerAvatar
-            : _conv.displayAvatar(widget.currentUser.uid);
-        showDialog(
-          context: context,
-          barrierColor: Colors.black,
-          builder: (_) => _CallingOverlay(
-            peerName: peerName,
-            peerAvatar: peerAvatar,
-            isVideo: call.isVideo,
-            initialCall: call,
-          ),
-        );
-      });
-    }
   }
 
   Future<void> _hydrateCachedMessages() async {
@@ -254,7 +231,6 @@ class _ChatScreenState extends State<ChatScreen> {
     String? fileName,
     int? fileSizeBytes,
     int? audioDurationSec,
-    List<double> waveform = const [],
     String? stickerType,
   }) async {
     final content = (overrideContent ?? _msgCtrl.text).trim();
@@ -289,7 +265,6 @@ class _ChatScreenState extends State<ChatScreen> {
       fileName: fileName,
       fileSizeBytes: fileSizeBytes,
       audioDurationSec: audioDurationSec,
-      waveform: waveform,
       stickerType: stickerType,
       replyToId: replySnapshot?.id,
       replyToText: replySnapshot != null
@@ -314,7 +289,6 @@ class _ChatScreenState extends State<ChatScreen> {
       fileName: fileName,
       fileSizeBytes: fileSizeBytes,
       audioDurationSec: audioDurationSec,
-      waveform: waveform,
       stickerType: stickerType,
       replyToId: replySnapshot?.id,
       replyToText: temp.replyToText,
@@ -525,13 +499,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _ampTimer?.cancel();
     _holdRecordingActive = false;
     final dur = _recordSec < 1 ? 1 : _recordSec;
-    final capturedWaveform = _voiceLevels
-        .map((v) => double.parse(v.clamp(0.12, 1.0).toStringAsFixed(2)))
-        .toList();
     setState(() {
       _isRecordingVoice = false;
       _uploadingMedia = true;
-      _voiceLevels.fillRange(0, _voiceLevels.length, 0.22);
     });
     try {
       final path = await _audioRecorder.stop();
@@ -551,7 +521,6 @@ class _ChatScreenState extends State<ChatScreen> {
         overrideContent: 'Voice message (${dur}s)',
         mediaUrl: url,
         audioDurationSec: dur,
-        waveform: capturedWaveform,
       );
     } catch (_) {
       if (mounted) setState(() => _uploadingMedia = false);
@@ -711,7 +680,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void _startCall({required bool isVideo}) {
     final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
     final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
-    final callFuture = ChatService.instance.startCallSession(
+    ChatService.instance.logCallAttempt(
       caller: widget.currentUser,
       calleeId: _peerId,
       conversationId: _conv.id,
@@ -724,7 +693,6 @@ class _ChatScreenState extends State<ChatScreen> {
         peerName: peerName,
         peerAvatar: peerAvatar,
         isVideo: isVideo,
-        outgoingCallFuture: callFuture,
       ),
     );
   }
@@ -732,35 +700,36 @@ class _ChatScreenState extends State<ChatScreen> {
   void _openChatDetailsMenu() {
     final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
     final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (pageCtx) => _ChatDetailsPage(
-          currentUser: widget.currentUser,
-          conversation: _conv,
-          peerId: _peerId,
-          peerName: peerName,
-          peerAvatar: peerAvatar,
-          messages: _latestMessages,
-          onConversationDeleted: () {
-            Navigator.of(pageCtx).pop();
-            if (mounted) Navigator.of(context).pop();
-          },
-          onOpenPeerProfile: () {
-            Navigator.of(pageCtx).pop();
-            if (widget.onOpenProfile != null && _peerId.isNotEmpty) {
-              widget.onOpenProfile!(
-                _peerUser ??
-                    EnnvoUser(
-                      uid: _peerId,
-                      name: peerName,
-                      username: sanitizeUsername(peerName),
-                      email: '',
-                      avatar: peerAvatar,
-                    ),
-              );
-            }
-          },
-        ),
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _ChatDetailsSheet(
+        currentUser: widget.currentUser,
+        conversation: _conv,
+        peerId: _peerId,
+        peerName: peerName,
+        peerAvatar: peerAvatar,
+        messages: _latestMessages,
+        onConversationDeleted: () {
+          Navigator.of(ctx).pop();
+          Navigator.of(context).pop();
+        },
+        onOpenPeerProfile: () {
+          Navigator.of(ctx).pop();
+          if (widget.onOpenProfile != null && _peerId.isNotEmpty) {
+            widget.onOpenProfile!(
+              _peerUser ??
+                  EnnvoUser(
+                    uid: _peerId,
+                    name: peerName,
+                    username: sanitizeUsername(peerName),
+                    email: '',
+                    avatar: peerAvatar,
+                  ),
+            );
+          }
+        },
       ),
     );
   }
@@ -902,14 +871,25 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.only(right: 6),
               child: GestureDetector(
                 onTap: () => _startCall(isVideo: false),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.20 : 0.11),
-                    borderRadius: BorderRadius.circular(13),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
+                        ),
+                      ),
+                      child: const Icon(Icons.call_rounded, color: EnnvoColors.primaryBlue, size: 19),
+                    ),
                   ),
-                  child: const Icon(Icons.call_rounded, color: EnnvoColors.primaryBlue, size: 19),
                 ),
               ),
             ),
@@ -917,14 +897,25 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.only(right: 4),
               child: GestureDetector(
                 onTap: () => _startCall(isVideo: true),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.20 : 0.11),
-                    borderRadius: BorderRadius.circular(13),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
+                        ),
+                      ),
+                      child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 20),
+                    ),
                   ),
-                  child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 20),
                 ),
               ),
             ),
@@ -1027,8 +1018,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         );
                       }
 
-                      final groupLayout = computeChatGroupLayout(messages);
-
                       return ListView.builder(
                         controller: _scrollCtrl,
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
@@ -1042,162 +1031,158 @@ class _ChatScreenState extends State<ChatScreen> {
                           }
                           final m = messages[idx];
                           final isMe = m.senderId == widget.currentUser.uid;
-                          final groupInfo = groupLayout[idx];
-                          final isFirst = groupInfo.isFirstInGroup;
-                          final isLast = groupInfo.isLastInGroup;
                           final isSticker = m.type == 'sticker' || m.type == 'gif';
-                          final isBorderlessMedia = isSticker ||
-                              (m.type == 'image' && (m.content == 'Photo' || m.content.trim().isEmpty)) ||
-                              (m.type == 'album' && m.content.endsWith('photos')) ||
-                              (m.type == 'video' && m.content == 'Video') ||
-                              (m.postId != null && m.postId!.isNotEmpty);
-                          final bubbleColor = isBorderlessMedia
+                          final bubbleColor = isSticker
                               ? Colors.transparent
                               : (isMe
                                   ? EnnvoColors.primaryBlue
                                   : (isDark
                                       ? EnnvoColors.darkCard.withValues(alpha: 0.94)
                                       : Colors.white.withValues(alpha: 0.96)));
-                          final textColor = isBorderlessMedia ? fg : (isMe ? Colors.white : fg);
+                          final textColor = isMe ? Colors.white : fg;
                           final receiptLabel = isMe
                               ? formatChatReceiptStatus(m, peerId: _peerId)
                               : '';
-                          final showMetaRow = isLast || m.status == 'failed' || m.reactions.isNotEmpty;
-                          final showTimestampText = isLast || m.status == 'failed';
                           final metaText = m.status == 'sending'
                               ? 'Sending'
                               : '${formatRelativeTime(m.createdAt)}${m.editedAt != null ? ' · edited' : ''}${receiptLabel.isNotEmpty ? ' · $receiptLabel' : ''}';
 
-                          final bubbleRadius = BorderRadius.only(
-                            topLeft: Radius.circular(isMe ? 20 : (isFirst ? 20 : 6)),
-                            topRight: Radius.circular(isMe ? (isFirst ? 20 : 6) : 20),
-                            bottomLeft: Radius.circular(isMe ? 20 : (isLast ? (isFirst ? 8 : 20) : 6)),
-                            bottomRight: Radius.circular(isMe ? (isLast ? (isFirst ? 8 : 20) : 6) : 20),
-                          );
-
-                          return _SwipeToReplyBubble(
+                          return TweenAnimationBuilder<double>(
                             key: ValueKey('msg_${m.id}'),
-                            isMe: isMe,
-                            onReplyTriggered: () {
-                              setState(() => _replyTo = m);
-                              _focusNode.requestFocus();
-                            },
-                            child: Align(
-                              alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                              child: GestureDetector(
-                                onLongPress: () => _showBubbleMenu(m, isMe),
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-                                  child: Padding(
-                                    padding: EdgeInsets.only(bottom: isLast ? 10 : 2.5),
-                                    child: Column(
-                                      crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                                      children: [
-                                        if (m.replyToText != null && m.replyToText!.isNotEmpty)
-                                          Container(
-                                            margin: const EdgeInsets.only(bottom: 4),
-                                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                            decoration: BoxDecoration(
-                                              color: isDark
-                                                  ? Colors.white.withValues(alpha: 0.08)
-                                                  : const Color(0xFFEAF1FF),
-                                              borderRadius: BorderRadius.circular(14),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  width: 2.5,
-                                                  height: 22,
-                                                  decoration: BoxDecoration(
-                                                    color: EnnvoColors.primaryBlue,
-                                                    borderRadius: BorderRadius.circular(4),
+                            tween: Tween<double>(begin: 0.0, end: 1.0),
+                            duration: const Duration(milliseconds: 210),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, anim, child) => Opacity(
+                              opacity: anim,
+                              child: Transform.translate(
+                                offset: Offset(0, (1.0 - anim) * 8.0),
+                                child: child,
+                              ),
+                            ),
+                            child: _SwipeToReplyBubble(
+                              isMe: isMe,
+                              onReplyTriggered: () {
+                                setState(() => _replyTo = m);
+                                _focusNode.requestFocus();
+                              },
+                              child: Align(
+                                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                                child: GestureDetector(
+                                  onLongPress: () => _showBubbleMenu(m, isMe),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 9),
+                                      child: Column(
+                                        crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                        children: [
+                                          if (m.replyToText != null && m.replyToText!.isNotEmpty)
+                                            Container(
+                                              margin: const EdgeInsets.only(bottom: 4),
+                                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? Colors.white.withValues(alpha: 0.08)
+                                                    : const Color(0xFFEAF1FF),
+                                                borderRadius: BorderRadius.circular(14),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 2.5,
+                                                    height: 22,
+                                                    decoration: BoxDecoration(
+                                                      color: EnnvoColors.primaryBlue,
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
                                                   ),
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Flexible(
-                                                  child: Column(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      if ((m.replyToSender ?? '').isNotEmpty)
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        if ((m.replyToSender ?? '').isNotEmpty)
+                                                          Text(
+                                                            m.replyToSender!,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              fontSize: 10.5,
+                                                              fontWeight: FontWeight.w700,
+                                                              color: EnnvoColors.primaryBlue,
+                                                            ),
+                                                          ),
                                                         Text(
-                                                          m.replyToSender!,
+                                                          m.replyToText!,
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
-                                                          style: const TextStyle(
-                                                            fontSize: 10.5,
-                                                            fontWeight: FontWeight.w700,
-                                                            color: EnnvoColors.primaryBlue,
+                                                          style: TextStyle(
+                                                            fontSize: 11.5,
+                                                            color: fg.withValues(alpha: 0.76),
                                                           ),
                                                         ),
-                                                      Text(
-                                                        m.replyToText!,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: fg.withValues(alpha: 0.76),
-                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          Container(
+                                            padding: isSticker
+                                                ? const EdgeInsets.all(2)
+                                                : const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
+                                            decoration: isSticker
+                                                ? null
+                                                : BoxDecoration(
+                                                    color: bubbleColor,
+                                                    borderRadius: BorderRadius.only(
+                                                      topLeft: const Radius.circular(22),
+                                                      topRight: const Radius.circular(22),
+                                                      bottomLeft: Radius.circular(isMe ? 22 : 8),
+                                                      bottomRight: Radius.circular(isMe ? 8 : 22),
+                                                    ),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
+                                                        blurRadius: 10,
+                                                        offset: const Offset(0, 2),
                                                       ),
                                                     ],
                                                   ),
-                                                ),
-                                              ],
+                                            child: _ChatMediaBubbleBody(
+                                              message: m,
+                                              isMe: isMe,
+                                              isDark: isDark,
+                                              textColor: textColor,
+                                              muted: muted,
+                                              senderName: _conv.isGroup && !isMe ? _senderLabel(m.senderId) : null,
+                                              onTapSharedPost: () => _openSharedPostOrReel(m),
+                                              onSaveSticker: () async {
+                                                if ((m.mediaUrl ?? '').isEmpty) return;
+                                                final item = EnnvoStickerItem(
+                                                  id: m.stickerType ?? m.id,
+                                                  title: m.content.isNotEmpty ? m.content : 'Sticker',
+                                                  url: m.mediaUrl!,
+                                                  type: m.type,
+                                                );
+                                                final saved = await EnnvoStickerService.instance.toggleSaveSticker(
+                                                  widget.currentUser.uid,
+                                                  item,
+                                                );
+                                                _loadStickers();
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(saved ? 'Sticker saved' : 'Sticker removed from saved'),
+                                                      behavior: SnackBarBehavior.floating,
+                                                      duration: const Duration(milliseconds: 1100),
+                                                    ),
+                                                  );
+                                                }
+                                              },
                                             ),
                                           ),
-                                        Container(
-                                          padding: isBorderlessMedia
-                                              ? EdgeInsets.zero
-                                              : const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
-                                          decoration: isBorderlessMedia
-                                              ? null
-                                              : BoxDecoration(
-                                                  color: bubbleColor,
-                                                  borderRadius: bubbleRadius,
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
-                                                      blurRadius: 8,
-                                                      offset: const Offset(0, 2),
-                                                    ),
-                                                  ],
-                                                ),
-                                          child: _ChatMediaBubbleBody(
-                                            message: m,
-                                            isMe: isMe,
-                                            isDark: isDark,
-                                            textColor: textColor,
-                                            muted: muted,
-                                            senderName: (_conv.isGroup && !isMe && isFirst)
-                                                ? _senderLabel(m.senderId)
-                                                : null,
-                                            onTapSharedPost: () => _openSharedPostOrReel(m),
-                                            onSaveSticker: () async {
-                                              if ((m.mediaUrl ?? '').isEmpty) return;
-                                              final item = EnnvoStickerItem(
-                                                id: m.stickerType ?? m.id,
-                                                title: m.content.isNotEmpty ? m.content : 'Sticker',
-                                                url: m.mediaUrl!,
-                                                type: m.type,
-                                              );
-                                              final saved = await EnnvoStickerService.instance.toggleSaveSticker(
-                                                widget.currentUser.uid,
-                                                item,
-                                              );
-                                              _loadStickers();
-                                              if (mounted) {
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(saved ? 'Sticker saved' : 'Sticker removed from saved'),
-                                                    behavior: SnackBarBehavior.floating,
-                                                    duration: const Duration(milliseconds: 1100),
-                                                  ),
-                                                );
-                                              }
-                                            },
-                                          ),
-                                        ),
-                                        if (showMetaRow) ...[
                                           const SizedBox(height: 3),
                                           Padding(
                                             padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1206,7 +1191,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                               children: [
                                                 if (!isMe && m.reactions.isNotEmpty) ...[
                                                   Container(
-                                                    margin: EdgeInsets.only(right: showTimestampText ? 6 : 0),
+                                                    margin: const EdgeInsets.only(right: 6),
                                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                     decoration: BoxDecoration(
                                                       color: isDark
@@ -1226,23 +1211,20 @@ class _ChatScreenState extends State<ChatScreen> {
                                                     ),
                                                   ),
                                                 ],
-                                                if (showTimestampText)
-                                                  Text(
-                                                    metaText,
-                                                    style: TextStyle(
-                                                      fontSize: 10.5,
-                                                      color: m.status == 'failed'
-                                                          ? EnnvoColors.danger
-                                                          : (receiptLabel == 'Seen'
-                                                              ? EnnvoColors.primaryBlue
-                                                              : muted),
-                                                      fontWeight: receiptLabel == 'Seen'
-                                                          ? FontWeight.w600
-                                                          : FontWeight.w400,
-                                                    ),
+                                                Text(
+                                                  metaText,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    color: receiptLabel == 'Seen'
+                                                        ? EnnvoColors.primaryBlue
+                                                        : muted,
+                                                    fontWeight: receiptLabel == 'Seen'
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w400,
                                                   ),
+                                                ),
                                                 if (isMe && m.reactions.isNotEmpty) ...[
-                                                  if (showTimestampText) const SizedBox(width: 6),
+                                                  const SizedBox(width: 6),
                                                   Container(
                                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                     decoration: BoxDecoration(
@@ -1267,7 +1249,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                             ),
                                           ),
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1890,7 +1872,6 @@ class _SwipeToReplyBubble extends StatefulWidget {
   final VoidCallback onReplyTriggered;
 
   const _SwipeToReplyBubble({
-    super.key,
     required this.child,
     required this.isMe,
     required this.onReplyTriggered,
@@ -2088,18 +2069,11 @@ class _ChatMediaBubbleBody extends StatelessWidget {
           GestureDetector(
             onTap: onTapSharedPost,
             child: Container(
-              width: 224,
-              margin: const EdgeInsets.only(bottom: 4),
+              width: 220,
+              margin: const EdgeInsets.only(bottom: 6),
               decoration: BoxDecoration(
-                color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white,
+                color: isMe ? Colors.black.withValues(alpha: 0.22) : (isDark ? Colors.black26 : const Color(0xFFF1F5F9)),
                 borderRadius: BorderRadius.circular(18),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
               ),
               clipBehavior: Clip.antiAlias,
               child: Column(
@@ -2110,27 +2084,12 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                       alignment: Alignment.center,
                       children: [
                         SizedBox(
-                          width: 224,
-                          height: 162,
+                          width: 220,
+                          height: 156,
                           child: EnnvoMediaImage(
                             source: m.mediaUrl!,
                             fit: BoxFit.cover,
                             memCacheWidth: 500,
-                          ),
-                        ),
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.56),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              m.type == 'reel' ? 'Reel' : 'Post',
-                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
-                            ),
                           ),
                         ),
                         if (m.type == 'reel')
@@ -2146,7 +2105,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                       ],
                     ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+                    padding: const EdgeInsets.all(10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -2160,7 +2119,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                             m.postPreviewText!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.82)),
+                            style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.85)),
                           ),
                         ],
                       ],
@@ -2171,68 +2130,44 @@ class _ChatMediaBubbleBody extends StatelessWidget {
             ),
           ),
         ] else if (m.type == 'album' && m.albumUrls.isNotEmpty) ...[
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 236),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: EdgeInsets.zero,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: m.albumUrls.length == 2 ? 2 : 2,
-                  crossAxisSpacing: 3,
-                  mainAxisSpacing: 3,
-                  childAspectRatio: m.albumUrls.length == 2 ? 0.85 : 1.0,
-                ),
-                itemCount: m.albumUrls.length > 4 ? 4 : m.albumUrls.length,
-                itemBuilder: (ctx, idx) {
-                  final url = m.albumUrls[idx];
-                  final extra = idx == 3 && m.albumUrls.length > 4 ? m.albumUrls.length - 4 : 0;
-                  return GestureDetector(
-                    onTap: () => _openImageLightbox(ctx, url),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        EnnvoMediaImage(source: url, fit: BoxFit.cover, memCacheWidth: 420),
-                        if (extra > 0)
-                          Container(
-                            color: Colors.black.withValues(alpha: 0.52),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '+$extra',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        else
-                          Positioned(
-                            right: 5,
-                            bottom: 5,
-                            child: GestureDetector(
-                              onTap: () => _downloadMedia(ctx, url, isVideo: false, prefix: 'ennvo_chat_photo'),
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.56),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.download_rounded, color: Colors.white, size: 13),
-                              ),
-                            ),
-                          ),
-                      ],
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: m.albumUrls.map((url) {
+              return GestureDetector(
+                onTap: () => _openImageLightbox(context, url),
+                child: Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox(
+                        width: 108,
+                        height: 108,
+                        child: EnnvoMediaImage(source: url, fit: BoxFit.cover, memCacheWidth: 420),
+                      ),
                     ),
-                  );
-                },
-              ),
-            ),
+                    Positioned(
+                      right: 5,
+                      bottom: 5,
+                      child: GestureDetector(
+                        onTap: () => _downloadMedia(context, url, isVideo: false, prefix: 'ennvo_chat_photo'),
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.56),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.download_rounded, color: Colors.white, size: 13),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           ),
-          if (m.content.isNotEmpty && !m.content.endsWith('photos')) const SizedBox(height: 6),
+          const SizedBox(height: 6),
         ] else if (m.type == 'image' && (m.mediaUrl ?? '').isNotEmpty) ...[
           GestureDetector(
             onTap: () => _openImageLightbox(context, m.mediaUrl!),
@@ -2332,7 +2267,6 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                       _VoiceEqualizerBars(
                         active: active,
                         color: isMe ? Colors.white : EnnvoColors.primaryBlue,
-                        waveform: m.waveform,
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -2390,8 +2324,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
             m.type != 'audio' &&
             m.type != 'file' &&
             m.type != 'video' &&
-            !(m.type == 'image' && (m.content == 'Photo' || m.content.trim().isEmpty)) &&
-            !(m.type == 'album' && m.content.endsWith('photos')) &&
+            !(m.type == 'image' && m.content == 'Photo') &&
             m.content.trim().isNotEmpty)
           Text(
             m.content,
@@ -2405,12 +2338,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
 class _VoiceEqualizerBars extends StatefulWidget {
   final bool active;
   final Color color;
-  final List<double> waveform;
-  const _VoiceEqualizerBars({
-    required this.active,
-    required this.color,
-    this.waveform = const [],
-  });
+  const _VoiceEqualizerBars({required this.active, required this.color});
 
   @override
   State<_VoiceEqualizerBars> createState() => _VoiceEqualizerBarsState();
@@ -2444,28 +2372,22 @@ class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTic
 
   @override
   Widget build(BuildContext context) {
-    const fallbackBars = [0.35, 0.72, 0.48, 0.92, 0.58, 0.80, 0.42, 0.76, 0.55, 0.88, 0.40, 0.64, 0.78, 0.45, 0.68, 0.52];
-    final bars = widget.waveform.isNotEmpty
-        ? widget.waveform.take(20).toList()
-        : fallbackBars;
-
+    const baseHeights = [7.0, 14.0, 10.0, 18.0, 12.0, 16.0, 9.0, 15.0, 11.0, 17.0, 8.0, 13.0];
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (_, __) => Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          for (var i = 0; i < bars.length; i++)
+          for (var i = 0; i < baseHeights.length; i++)
             Container(
               width: 2.5,
               height: widget.active
-                  ? (5.0 +
-                      bars[i].clamp(0.12, 1.0) *
-                          (8.0 + 10.0 * ((math.sin((_ctrl.value * math.pi * 2) + i * 0.65) + 1) * 0.5)))
-                  : (5.0 + bars[i].clamp(0.12, 1.0) * 16.0),
-              margin: const EdgeInsets.symmetric(horizontal: 1.3),
+                  ? (5.0 + ((math.sin((_ctrl.value * math.pi * 2) + i * 0.7) + 1) * 0.5) * 14.0)
+                  : baseHeights[i],
+              margin: const EdgeInsets.symmetric(horizontal: 1.4),
               decoration: BoxDecoration(
-                color: widget.color.withValues(alpha: widget.active ? 0.96 : 0.74),
+                color: widget.color.withValues(alpha: widget.active ? 0.95 : 0.72),
                 borderRadius: BorderRadius.circular(3),
               ),
             ),
@@ -2575,15 +2497,11 @@ class _CallingOverlay extends StatefulWidget {
   final String peerName;
   final String peerAvatar;
   final bool isVideo;
-  final CallSession? initialCall;
-  final Future<CallSession>? outgoingCallFuture;
 
   const _CallingOverlay({
     required this.peerName,
     required this.peerAvatar,
     required this.isVideo,
-    this.initialCall,
-    this.outgoingCallFuture,
   });
 
   @override
@@ -2593,81 +2511,6 @@ class _CallingOverlay extends StatefulWidget {
 class _CallingOverlayState extends State<_CallingOverlay> {
   bool _muted = false;
   bool _speaker = false;
-  CallSession? _activeCall;
-  StreamSubscription<CallSession?>? _callSub;
-  Timer? _elapsedTimer;
-  int _connectedSec = 0;
-  bool _closed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initialCall != null) {
-      _bindCallSession(widget.initialCall!);
-    } else if (widget.outgoingCallFuture != null) {
-      widget.outgoingCallFuture!.then((session) {
-        if (!mounted || _closed) return;
-        _bindCallSession(session);
-      }).catchError((_) {});
-    }
-  }
-
-  void _bindCallSession(CallSession session) {
-    setState(() => _activeCall = session);
-    if (session.status == 'connected') {
-      _startCallTimer();
-    }
-    _callSub?.cancel();
-    _callSub = ChatService.instance.subscribeCallSession(session.id).listen((updated) {
-      if (!mounted || updated == null || _closed) return;
-      setState(() => _activeCall = updated);
-      if (updated.status == 'connected' && _elapsedTimer == null) {
-        _startCallTimer();
-      } else if ((updated.status == 'ended' || updated.status == 'declined') && !_closed) {
-        _closed = true;
-        Navigator.of(context).maybePop();
-      }
-    });
-  }
-
-  void _startCallTimer() {
-    _elapsedTimer?.cancel();
-    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _connectedSec += 1);
-    });
-  }
-
-  Future<void> _hangUp() async {
-    _closed = true;
-    final call = _activeCall;
-    if (call != null) {
-      await ChatService.instance.updateCallStatus(
-        callId: call.id,
-        calleeId: call.calleeId,
-        status: 'ended',
-      );
-    }
-    if (mounted) Navigator.of(context).maybePop();
-  }
-
-  @override
-  void dispose() {
-    _callSub?.cancel();
-    _elapsedTimer?.cancel();
-    super.dispose();
-  }
-
-  String _formatCallStatus() {
-    final status = _activeCall?.status ?? 'ringing';
-    if (status == 'connected') {
-      final mins = (_connectedSec ~/ 60).toString().padLeft(2, '0');
-      final secs = (_connectedSec % 60).toString().padLeft(2, '0');
-      return '${widget.isVideo ? 'Video call' : 'Connected'} · $mins:$secs';
-    }
-    if (status == 'declined') return 'Declined';
-    if (status == 'ended') return 'Call ended';
-    return widget.isVideo ? 'Video calling...' : 'Calling...';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -2693,7 +2536,7 @@ class _CallingOverlayState extends State<_CallingOverlay> {
               ),
               const SizedBox(height: 6),
               Text(
-                _formatCallStatus(),
+                widget.isVideo ? 'Video calling...' : 'Calling...',
                 style: const TextStyle(color: Colors.white70, fontSize: 14.5),
               ),
               const Spacer(),
@@ -2710,7 +2553,7 @@ class _CallingOverlayState extends State<_CallingOverlay> {
                     icon: Icons.call_end_rounded,
                     label: 'End',
                     isDanger: true,
-                    onTap: _hangUp,
+                    onTap: () => Navigator.of(context).pop(),
                   ),
                   _CallBtn(
                     icon: _speaker ? Icons.volume_up_rounded : Icons.volume_down_rounded,
@@ -2769,7 +2612,7 @@ class _CallBtn extends StatelessWidget {
   }
 }
 
-class _ChatDetailsPage extends StatefulWidget {
+class _ChatDetailsSheet extends StatefulWidget {
   final EnnvoUser currentUser;
   final ChatConversation conversation;
   final String peerId;
@@ -2779,7 +2622,7 @@ class _ChatDetailsPage extends StatefulWidget {
   final VoidCallback onConversationDeleted;
   final VoidCallback onOpenPeerProfile;
 
-  const _ChatDetailsPage({
+  const _ChatDetailsSheet({
     required this.currentUser,
     required this.conversation,
     required this.peerId,
@@ -2791,39 +2634,78 @@ class _ChatDetailsPage extends StatefulWidget {
   });
 
   @override
-  State<_ChatDetailsPage> createState() => _ChatDetailsPageState();
+  State<_ChatDetailsSheet> createState() => _ChatDetailsSheetState();
 }
 
-class _ChatDetailsPageState extends State<_ChatDetailsPage> {
-  late ChatConversation _conv;
+class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
+  final ImagePicker _picker = ImagePicker();
   late bool _muted;
+  late double _blur;
+  late double _brightness;
 
   @override
   void initState() {
     super.initState();
-    _conv = widget.conversation;
-    _muted = _conv.isMutedFor(widget.currentUser.uid);
+    _muted = widget.conversation.isMutedFor(widget.currentUser.uid);
+    _blur = widget.conversation.themeBlur;
+    _brightness = widget.conversation.themeBrightness;
   }
 
-  void _openAllMediaPage() {
+  Future<void> _applyTheme(String id, String type, String value) async {
+    await ChatService.instance.updateConversationTheme(
+      conversationId: widget.conversation.id,
+      themeId: id,
+      themeType: type,
+      themeValue: value,
+      blur: _blur,
+      brightness: _brightness,
+    );
+  }
+
+  Future<void> _pickWallpaper() async {
+    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
+    if (file == null || !mounted) return;
+    final bytes = await file.readAsBytes();
+    final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
+      bytes: bytes,
+      filename: 'wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      pathPrefix: 'chats/themes',
+    );
+    await _applyTheme('custom', 'image', url);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chat wallpaper updated'), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
+
+  void _openAllMediaSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final media = widget.messages
         .where((m) => (m.type == 'image' || m.type == 'album' || m.type == 'video') && (m.mediaUrl ?? '').isNotEmpty)
         .toList();
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) {
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          return Scaffold(
-            backgroundColor: isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F9FF),
-            appBar: AppBar(
-              title: Text('Shared Media (${media.length})'),
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-            ),
-            body: media.isEmpty
-                ? const Center(child: Text('No shared photos or videos yet'))
-                : GridView.builder(
-                    padding: const EdgeInsets.all(12),
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? EnnvoColors.darkSurface : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Shared Media (${media.length})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              if (media.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 34),
+                  child: Text('No shared photos or videos yet'),
+                )
+              else
+                SizedBox(
+                  height: 300,
+                  child: GridView.builder(
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
                       crossAxisSpacing: 6,
@@ -2839,230 +2721,12 @@ class _ChatDetailsPageState extends State<_ChatDetailsPage> {
                       ),
                     ),
                   ),
-          );
-        },
+                ),
+            ],
+          ),
+        ),
       ),
     );
-  }
-
-  Future<void> _openThemePage() async {
-    final updated = await Navigator.of(context).push<ChatConversation>(
-      MaterialPageRoute(
-        builder: (_) => _ChatThemePage(conversation: _conv),
-      ),
-    );
-    if (mounted && updated != null) {
-      setState(() => _conv = updated);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
-    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final cardBg = isDark ? EnnvoColors.darkSurface : Colors.white;
-
-    return Scaffold(
-      backgroundColor: isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F9FF),
-      appBar: AppBar(
-        title: const Text('Chat Details'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-        children: [
-          Center(
-            child: EnnvoAvatar(
-              imageUrl: widget.peerAvatar,
-              fallbackName: widget.peerName,
-              radius: 44,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Text(widget.peerName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: fg)),
-          ),
-          if (_conv.isGroup) ...[
-            const SizedBox(height: 4),
-            Center(
-              child: Text('${_conv.participantIds.length} members', style: TextStyle(fontSize: 13, color: muted)),
-            ),
-          ],
-          const SizedBox(height: 20),
-
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              children: [
-                if (!_conv.isGroup)
-                  ListTile(
-                    leading: const Icon(Icons.person_outline_rounded, color: EnnvoColors.primaryBlue),
-                    title: Text('View Profile', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                    trailing: Icon(Icons.chevron_right_rounded, color: muted),
-                    onTap: widget.onOpenPeerProfile,
-                  ),
-                ListTile(
-                  leading: const Icon(Icons.palette_outlined, color: EnnvoColors.primaryBlue),
-                  title: Text('Chat Theme & Wallpaper', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                  subtitle: Text(
-                    (_conv.themeValue ?? '').isNotEmpty ? 'Custom wallpaper active' : 'Default theme',
-                    style: TextStyle(fontSize: 12, color: muted),
-                  ),
-                  trailing: Icon(Icons.chevron_right_rounded, color: muted),
-                  onTap: _openThemePage,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.perm_media_outlined, color: EnnvoColors.primaryBlue),
-                  title: Text('All Media & Files', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                  trailing: Icon(Icons.chevron_right_rounded, color: muted),
-                  onTap: _openAllMediaPage,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.ios_share_rounded, color: EnnvoColors.primaryBlue),
-                  title: Text('Share Profile', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                  onTap: () => SharePlus.instance.share(ShareParams(text: 'Connect with ${widget.peerName} on Ennvo!')),
-                ),
-                SwitchListTile(
-                  secondary: const Icon(Icons.notifications_off_outlined, color: EnnvoColors.primaryBlue),
-                  title: Text('Mute Notifications', style: TextStyle(color: fg, fontWeight: FontWeight.w500)),
-                  value: _muted,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) {
-                    setState(() => _muted = v);
-                    ChatService.instance.toggleMuteConversation(
-                      conversationId: _conv.id,
-                      myUid: widget.currentUser.uid,
-                      mute: v,
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              children: [
-                if (!_conv.isGroup && widget.peerId.isNotEmpty) ...[
-                  ListTile(
-                    leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
-                    title: const Text('Block User', style: TextStyle(color: EnnvoColors.danger)),
-                    onTap: () async {
-                      await UserService.instance.blockUser(
-                        myUid: widget.currentUser.uid,
-                        targetUid: widget.peerId,
-                      );
-                      if (mounted) Navigator.of(context).pop();
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.flag_outlined, color: EnnvoColors.danger),
-                    title: const Text('Report User', style: TextStyle(color: EnnvoColors.danger)),
-                    onTap: () async {
-                      await ChatService.instance.reportUser(
-                        reporterUid: widget.currentUser.uid,
-                        reportedUid: widget.peerId,
-                        conversationId: _conv.id,
-                        reason: 'Chat report',
-                      );
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Report submitted'), behavior: SnackBarBehavior.floating),
-                        );
-                      }
-                    },
-                  ),
-                ],
-                ListTile(
-                  leading: const Icon(Icons.delete_forever_outlined, color: EnnvoColors.danger),
-                  title: const Text('Delete Chat', style: TextStyle(color: EnnvoColors.danger)),
-                  onTap: () async {
-                    await ChatService.instance.deleteConversation(_conv.id);
-                    widget.onConversationDeleted();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChatThemePage extends StatefulWidget {
-  final ChatConversation conversation;
-  const _ChatThemePage({required this.conversation});
-
-  @override
-  State<_ChatThemePage> createState() => _ChatThemePageState();
-}
-
-class _ChatThemePageState extends State<_ChatThemePage> {
-  final ImagePicker _picker = ImagePicker();
-  late String _themeId;
-  late String _themeType;
-  late String _themeValue;
-  late double _blur;
-  late double _brightness;
-  bool _uploading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _themeId = widget.conversation.themeId ?? 'default';
-    _themeType = widget.conversation.themeType ?? '';
-    _themeValue = widget.conversation.themeValue ?? '';
-    _blur = widget.conversation.themeBlur;
-    _brightness = widget.conversation.themeBrightness;
-  }
-
-  Future<void> _applyTheme(String id, String type, String value) async {
-    setState(() {
-      _themeId = id;
-      _themeType = type;
-      _themeValue = value;
-    });
-    await ChatService.instance.updateConversationTheme(
-      conversationId: widget.conversation.id,
-      themeId: id,
-      themeType: type,
-      themeValue: value,
-      blur: _blur,
-      brightness: _brightness,
-    );
-  }
-
-  Future<void> _pickWallpaper() async {
-    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
-    if (file == null || !mounted) return;
-    setState(() => _uploading = true);
-    try {
-      final bytes = await file.readAsBytes();
-      final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
-        bytes: bytes,
-        filename: 'wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
-        pathPrefix: 'chats/themes',
-      );
-      await _applyTheme('custom', 'image', url);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Chat wallpaper updated'), behavior: SnackBarBehavior.floating),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _uploading = false);
-    }
   }
 
   @override
@@ -3071,103 +2735,212 @@ class _ChatThemePageState extends State<_ChatThemePage> {
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
 
-    return Scaffold(
-      backgroundColor: isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F9FF),
-      appBar: AppBar(
-        title: const Text('Chat Theme & Wallpaper'),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
-        children: [
-          Text('Color Presets & Wallpaper', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg)),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 16,
-            runSpacing: 14,
+    return DraggableScrollableSheet(
+      initialChildSize: 0.78,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (ctx, scrollCtrl) => Container(
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(isDark),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
             children: [
-              for (final preset in [
-                ('default', 'Default', ''),
-                ('midnight', 'Midnight', '#0B1F4D'),
-                ('emerald', 'Emerald', '#064E3B'),
-                ('violet', 'Aurora', '#4C1D95'),
-                ('crimson', 'Velvet', '#7F1D1D'),
-              ])
-                GestureDetector(
-                  onTap: () => _applyTheme(preset.$1, preset.$3.isEmpty ? '' : 'solid', preset.$3),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 54,
-                        height: 54,
-                        decoration: BoxDecoration(
-                          color: preset.$3.isEmpty
-                              ? (isDark ? EnnvoColors.darkCard : const Color(0xFFE2E8F0))
-                              : Color(0xFF000000 | int.parse(preset.$3.substring(1), radix: 16)),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: _themeId == preset.$1
-                                ? EnnvoColors.primaryBlue
-                                : EnnvoColors.primaryBlue.withValues(alpha: 0.3),
-                            width: _themeId == preset.$1 ? 2.6 : 1.2,
-                          ),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: EnnvoAvatar(
+                  imageUrl: widget.peerAvatar,
+                  fallbackName: widget.peerName,
+                  radius: 38,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Center(
+                child: Text(widget.peerName, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg)),
+              ),
+              const SizedBox(height: 16),
+
+              // Chat Theme Presets + Custom 4K Wallpaper
+              Text('Chat Theme & Wallpaper', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg)),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  for (final preset in [
+                    ('default', 'Default', ''),
+                    ('midnight', 'Midnight', '#0B1F4D'),
+                    ('emerald', 'Emerald', '#064E3B'),
+                    ('violet', 'Aurora', '#4C1D95'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: GestureDetector(
+                        onTap: () => _applyTheme(preset.$1, preset.$3.isEmpty ? '' : 'solid', preset.$3),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: preset.$3.isEmpty
+                                    ? (isDark ? EnnvoColors.darkCard : const Color(0xFFE2E8F0))
+                                    : Color(0xFF000000 | int.parse(preset.$3.substring(1), radix: 16)),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(preset.$2, style: TextStyle(fontSize: 11, color: muted)),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Text(preset.$2, style: TextStyle(fontSize: 12, color: muted)),
-                    ],
+                    ),
+                  GestureDetector(
+                    onTap: _pickWallpaper,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.wallpaper_rounded, color: EnnvoColors.primaryBlue, size: 20),
+                        ),
+                        const SizedBox(height: 4),
+                        Text('Photo', style: TextStyle(fontSize: 11, color: muted)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if ((widget.conversation.themeValue ?? '').isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text('Wallpaper Blur', style: TextStyle(fontSize: 12, color: muted)),
+                Slider(
+                  value: _blur,
+                  min: 0,
+                  max: 16,
+                  activeColor: EnnvoColors.primaryBlue,
+                  onChanged: (v) => setState(() => _blur = v),
+                  onChangeEnd: (_) => _applyTheme(
+                    widget.conversation.themeId ?? 'custom',
+                    widget.conversation.themeType ?? 'image',
+                    widget.conversation.themeValue ?? '',
                   ),
                 ),
-              GestureDetector(
-                onTap: _uploading ? null : _pickWallpaper,
-                child: Column(
-                  children: [
-                    Container(
-                      width: 54,
-                      height: 54,
-                      decoration: BoxDecoration(
-                        color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
-                      ),
-                      child: _uploading
-                          ? const Padding(
-                              padding: EdgeInsets.all(14),
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.wallpaper_rounded, color: EnnvoColors.primaryBlue, size: 22),
-                    ),
-                    const SizedBox(height: 6),
-                    Text('4K Photo', style: TextStyle(fontSize: 12, color: muted)),
-                  ],
+                Text('Wallpaper Brightness', style: TextStyle(fontSize: 12, color: muted)),
+                Slider(
+                  value: _brightness,
+                  min: 0.4,
+                  max: 1.2,
+                  activeColor: EnnvoColors.primaryBlue,
+                  onChanged: (v) => setState(() => _brightness = v),
+                  onChangeEnd: (_) => _applyTheme(
+                    widget.conversation.themeId ?? 'custom',
+                    widget.conversation.themeType ?? 'image',
+                    widget.conversation.themeValue ?? '',
+                  ),
                 ),
+              ],
+              const Divider(height: 24),
+
+              if (!widget.conversation.isGroup)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.person_outline_rounded, color: EnnvoColors.primaryBlue),
+                  title: Text('View Profile', style: TextStyle(color: fg)),
+                  onTap: widget.onOpenPeerProfile,
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.ios_share_rounded, color: EnnvoColors.primaryBlue),
+                title: Text('Share Profile', style: TextStyle(color: fg)),
+                onTap: () => SharePlus.instance.share(ShareParams(text: 'Connect with ${widget.peerName} on Ennvo!')),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.perm_media_outlined, color: EnnvoColors.primaryBlue),
+                title: Text('All Media & Files', style: TextStyle(color: fg)),
+                trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                onTap: _openAllMediaSheet,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.notifications_off_outlined, color: EnnvoColors.primaryBlue),
+                title: Text('Mute Notifications', style: TextStyle(color: fg)),
+                value: _muted,
+                activeColor: EnnvoColors.primaryBlue,
+                onChanged: (v) {
+                  setState(() => _muted = v);
+                  ChatService.instance.toggleMuteConversation(
+                    conversationId: widget.conversation.id,
+                    myUid: widget.currentUser.uid,
+                    mute: v,
+                  );
+                },
+              ),
+              const Divider(height: 18),
+              if (!widget.conversation.isGroup && widget.peerId.isNotEmpty) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
+                  title: const Text('Block User', style: TextStyle(color: EnnvoColors.danger)),
+                  onTap: () async {
+                    await UserService.instance.blockUser(
+                      myUid: widget.currentUser.uid,
+                      targetUid: widget.peerId,
+                    );
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.flag_outlined, color: EnnvoColors.danger),
+                  title: const Text('Report User', style: TextStyle(color: EnnvoColors.danger)),
+                  onTap: () async {
+                    await ChatService.instance.reportUser(
+                      reporterUid: widget.currentUser.uid,
+                      reportedUid: widget.peerId,
+                      conversationId: widget.conversation.id,
+                      reason: 'Chat report',
+                    );
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Report submitted'), behavior: SnackBarBehavior.floating),
+                      );
+                    }
+                  },
+                ),
+              ],
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.delete_forever_outlined, color: EnnvoColors.danger),
+                title: const Text('Delete Chat', style: TextStyle(color: EnnvoColors.danger)),
+                onTap: () async {
+                  await ChatService.instance.deleteConversation(widget.conversation.id);
+                  widget.onConversationDeleted();
+                },
               ),
             ],
           ),
-          if (_themeValue.isNotEmpty) ...[
-            const SizedBox(height: 28),
-            Text('Wallpaper Blur', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
-            Slider(
-              value: _blur,
-              min: 0,
-              max: 16,
-              activeColor: EnnvoColors.primaryBlue,
-              onChanged: (v) => setState(() => _blur = v),
-              onChangeEnd: (_) => _applyTheme(_themeId, _themeType, _themeValue),
-            ),
-            const SizedBox(height: 10),
-            Text('Wallpaper Brightness', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
-            Slider(
-              value: _brightness,
-              min: 0.4,
-              max: 1.2,
-              activeColor: EnnvoColors.primaryBlue,
-              onChanged: (v) => setState(() => _brightness = v),
-              onChangeEnd: (_) => _applyTheme(_themeId, _themeType, _themeValue),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
