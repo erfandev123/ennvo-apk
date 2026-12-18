@@ -14,6 +14,7 @@ import '../../services/media_upload_service.dart';
 import '../../services/search_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
@@ -77,10 +78,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _privacyMode = widget.currentUser.privacyMode;
     _myStatusNote = widget.currentUser.statusNote;
     _convScrollCtrl.addListener(_onConvScroll);
+    final cachedPeople = SearchService.instance.cachedUsers;
+    if (cachedPeople.isNotEmpty) {
+      _activePeople = mergeUniqueFriends([cachedPeople], excludeUid: widget.currentUser.uid);
+    }
     _loadFriendPrefs();
     _preloadCachedConvs();
     _loadPeople();
-    _loadingFallbackTimer = Timer(const Duration(milliseconds: 1100), () {
+    _loadingFallbackTimer = Timer(const Duration(milliseconds: 850), () {
       if (mounted && _convsLoading) {
         setState(() => _convsLoading = false);
       }
@@ -180,54 +185,79 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final cached = SearchService.instance.cachedUsers;
     if (cached.isNotEmpty && mounted) {
       setState(() {
-        _activePeople = cached.where((u) => u.uid != widget.currentUser.uid).toList();
+        _activePeople = mergeUniqueFriends([cached], excludeUid: widget.currentUser.uid);
       });
     }
 
-    List<List<EnnvoUser>> results = const [];
-    try {
-      results = await Future.wait([
-        SearchService.instance.fetchUsersDirectory(limitCount: 80),
-        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false),
-        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true),
-      ]).timeout(const Duration(seconds: 4));
-    } catch (_) {
-      results = [SearchService.instance.cachedUsers];
-    }
+    final results = await Future.wait<List<EnnvoUser>>([
+      SearchService.instance
+          .fetchUsersDirectory(limitCount: 80)
+          .timeout(const Duration(seconds: 4), onTimeout: () => const <EnnvoUser>[])
+          .catchError((_) => const <EnnvoUser>[]),
+      UserService.instance
+          .fetchFollowConnections(widget.currentUser.uid, followers: false)
+          .timeout(const Duration(seconds: 4), onTimeout: () => const <EnnvoUser>[])
+          .catchError((_) => const <EnnvoUser>[]),
+      UserService.instance
+          .fetchFollowConnections(widget.currentUser.uid, followers: true)
+          .timeout(const Duration(seconds: 4), onTimeout: () => const <EnnvoUser>[])
+          .catchError((_) => const <EnnvoUser>[]),
+    ]);
 
-    final byId = <String, EnnvoUser>{};
-    for (final list in results) {
-      for (final u in list) {
-        if (u.uid.isEmpty || u.uid == widget.currentUser.uid) continue;
-        byId[u.uid] = u;
-      }
-    }
+    final convPeers = <EnnvoUser>[];
     for (final c in _conversations) {
       if (c.isGroup) continue;
       final pid = c.otherParticipantId(widget.currentUser.uid);
       if (pid.isEmpty || pid == widget.currentUser.uid) continue;
-      byId.putIfAbsent(
-        pid,
-        () => EnnvoUser(
+      final title = c.displayTitle(widget.currentUser.uid);
+      convPeers.add(
+        EnnvoUser(
           uid: pid,
-          name: c.displayTitle(widget.currentUser.uid),
-          username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
+          name: title,
+          username: sanitizeUsername(title),
           email: '',
           avatar: c.displayAvatar(widget.currentUser.uid),
         ),
       );
     }
-    if (byId.isEmpty) {
-      for (final u in SearchService.fallbackCreators) {
-        if (u.uid != widget.currentUser.uid) byId[u.uid] = u;
-      }
+
+    final storyAuthors = <EnnvoUser>[
+      for (final s in _stories)
+        if (s.authorId.isNotEmpty && s.authorId != widget.currentUser.uid)
+          EnnvoUser(
+            uid: s.authorId,
+            name: s.authorName,
+            username: sanitizeUsername(s.authorName),
+            email: '',
+            avatar: s.authorAvatar,
+            isVerified: s.authorVerified,
+          ),
+    ];
+
+    var merged = mergeUniqueFriends(
+      [
+        results[1], // following
+        results[2], // followers
+        results[0], // directory
+        cached,
+        convPeers,
+        storyAuthors,
+      ],
+      excludeUid: widget.currentUser.uid,
+    );
+
+    if (merged.isEmpty) {
+      merged = mergeUniqueFriends(
+        [SearchService.fallbackCreators],
+        excludeUid: widget.currentUser.uid,
+      );
     }
 
-    final merged = byId.values.toList();
     UserService.instance.seedUsers(merged);
     if (!mounted) return;
     setState(() {
       _activePeople = merged;
+      _convsLoading = false;
     });
   }
 
@@ -1431,50 +1461,67 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   List<_StoryStripFriend> _buildStoryStripFriends(Map<String, EnnvoUser> liveMap) {
-    final map = <String, _StoryStripFriend>{};
+    final storiesByUid = <String, List<StoryItem>>{};
+    final storyAuthors = <EnnvoUser>[];
     for (final s in _stories) {
-      if (s.authorId == widget.currentUser.uid || _hiddenFriendIds.contains(s.authorId)) {
+      if (s.authorId.isEmpty ||
+          s.authorId == widget.currentUser.uid ||
+          _hiddenFriendIds.contains(s.authorId)) {
         continue;
       }
-      final resolved = liveMap[s.authorId] ??
-          EnnvoUser(
-            uid: s.authorId,
-            name: s.authorName,
-            username: s.authorName.toLowerCase().replaceAll(' ', ''),
-            email: '',
-            avatar: s.authorAvatar,
-            isVerified: s.authorVerified,
-          );
-      map.putIfAbsent(
-        s.authorId,
-        () => _StoryStripFriend(user: resolved, stories: []),
+      storiesByUid.putIfAbsent(s.authorId, () => <StoryItem>[]).add(s);
+      storyAuthors.add(
+        liveMap[s.authorId] ??
+            EnnvoUser(
+              uid: s.authorId,
+              name: s.authorName,
+              username: sanitizeUsername(s.authorName),
+              email: '',
+              avatar: s.authorAvatar,
+              isVerified: s.authorVerified,
+            ),
       );
-      map[s.authorId]!.stories.add(s);
     }
-    for (final raw in _activePeople) {
-      if (raw.uid == widget.currentUser.uid || _hiddenFriendIds.contains(raw.uid)) continue;
-      final u = liveMap[raw.uid] ?? raw;
-      if (map.containsKey(u.uid)) {
-        map[u.uid] = _StoryStripFriend(user: u, stories: map[u.uid]!.stories);
-      } else {
-        map[u.uid] = _StoryStripFriend(user: u, stories: const []);
-      }
-    }
+
+    final convPeers = <EnnvoUser>[];
     for (final c in _conversations) {
       if (c.isGroup) continue;
       final pid = c.otherParticipantId(widget.currentUser.uid);
-      if (pid.isEmpty || pid == widget.currentUser.uid || _hiddenFriendIds.contains(pid)) continue;
-      final u = liveMap[pid] ??
-          EnnvoUser(
-            uid: pid,
-            name: c.displayTitle(widget.currentUser.uid),
-            username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
-            email: '',
-            avatar: c.displayAvatar(widget.currentUser.uid),
-          );
-      map.putIfAbsent(pid, () => _StoryStripFriend(user: u, stories: const []));
+      if (pid.isEmpty ||
+          pid == widget.currentUser.uid ||
+          _hiddenFriendIds.contains(pid)) {
+        continue;
+      }
+      convPeers.add(
+        liveMap[pid] ??
+            EnnvoUser(
+              uid: pid,
+              name: c.displayTitle(widget.currentUser.uid),
+              username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
+              email: '',
+              avatar: c.displayAvatar(widget.currentUser.uid),
+            ),
+      );
     }
-    final list = map.values.toList();
+
+    final uniqueUsers = mergeUniqueFriends(
+      [
+        storyAuthors,
+        _activePeople.map((u) => liveMap[u.uid] ?? u).toList(),
+        convPeers,
+      ],
+      excludeUid: widget.currentUser.uid,
+    ).where((u) => !_hiddenFriendIds.contains(u.uid));
+
+    final list = uniqueUsers
+        .map(
+          (u) => _StoryStripFriend(
+            user: liveMap[u.uid] ?? u,
+            stories: storiesByUid[u.uid] ?? const [],
+          ),
+        )
+        .toList();
+
     list.sort((a, b) {
       final aPinned = _pinnedFriendIds.contains(a.user.uid);
       final bPinned = _pinnedFriendIds.contains(b.user.uid);
@@ -1548,10 +1595,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
             .map((c) => c.otherParticipantId(me.uid))
             .where((id) => id.isNotEmpty)
             .toSet();
-        final baseFriends = storyFriends.isNotEmpty
-            ? storyFriends.map((e) => e.user).toList()
-            : _activePeople;
-        final visibleFriends = baseFriends
+        final dedupedFriends = mergeUniqueFriends(
+          [
+            _activePeople.map((u) => liveMap[u.uid] ?? u).toList(),
+            storyFriends.map((e) => e.user).toList(),
+          ],
+          excludeUid: me.uid,
+        );
+        final visibleFriends = dedupedFriends
             .where((u) =>
                 u.uid.isNotEmpty &&
                 u.uid != me.uid &&
@@ -1560,7 +1611,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     ? !convPeerIds.contains(u.uid) || visibleConvs.isEmpty
                     : (u.name.toLowerCase().contains(q) ||
                         u.username.toLowerCase().contains(q))))
-            .take(24)
+            .take(28)
             .toList();
         final unreadMsgCount = _conversations.fold<int>(
           0,

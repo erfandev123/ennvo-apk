@@ -3,6 +3,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/reel_post.dart';
+import '../utils/discovery_logic.dart';
 
 class EnnvoSongItem {
   final String id;
@@ -314,9 +316,103 @@ class SavedSongsService {
     return nowSaved;
   }
 
-  Future<List<EnnvoSongItem>> searchOnlineSongs(String query) async {
-    final clean = query.trim();
-    final term = clean.isEmpty ? 'trending pop lofi' : clean;
+  List<EnnvoSongItem> _cachedAppSongs = const [];
+  DateTime? _lastAppSongsFetch;
+
+  List<EnnvoSongItem> get cachedAppSongs => _cachedAppSongs;
+
+  Future<List<EnnvoSongItem>> getAppSongs({bool forceRefresh = false}) async {
+    final now = DateTime.now();
+    if (!forceRefresh &&
+        _cachedAppSongs.isNotEmpty &&
+        _lastAppSongsFetch != null &&
+        now.difference(_lastAppSongsFetch!) < const Duration(minutes: 2)) {
+      return _cachedAppSongs;
+    }
+
+    final merged = <String, EnnvoSongItem>{};
+    final order = <String>[];
+
+    void addSong(EnnvoSongItem item) {
+      final title = item.title.trim();
+      if (title.isEmpty) return;
+      final lower = title.toLowerCase();
+      if (lower == 'original audio' || lower == 'original sound') return;
+      final key = item.normalizedKey;
+      final existing = merged[key];
+      if (existing == null) {
+        merged[key] = item;
+        order.add(key);
+      } else if ((existing.previewUrl.isEmpty && item.previewUrl.isNotEmpty) ||
+          (existing.coverUrl.isEmpty && item.coverUrl.isNotEmpty)) {
+        merged[key] = EnnvoSongItem(
+          id: existing.id,
+          title: existing.title,
+          artist: existing.artist,
+          coverUrl: existing.coverUrl.isNotEmpty ? existing.coverUrl : item.coverUrl,
+          previewUrl: existing.previewUrl.isNotEmpty ? existing.previewUrl : item.previewUrl,
+          durationLabel: existing.durationLabel,
+        );
+      }
+    }
+
+    try {
+      final db = FirebaseFirestore.instance;
+      final results = await Future.wait<QuerySnapshot<Map<String, dynamic>>?>([
+        db
+            .collection('songs')
+            .limit(40)
+            .get()
+            .then<QuerySnapshot<Map<String, dynamic>>?>((s) => s)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null),
+        db
+            .collection('posts')
+            .orderBy('createdAt', descending: true)
+            .limit(60)
+            .get()
+            .then<QuerySnapshot<Map<String, dynamic>>?>((s) => s)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null),
+      ]);
+
+      final songsSnap = results[0];
+      if (songsSnap != null) {
+        for (final doc in songsSnap.docs) {
+          final data = doc.data();
+          addSong(
+            EnnvoSongItem.fromMap({
+              'id': doc.id,
+              'title': data['title'] ?? data['songTitle'] ?? '',
+              'artist': data['artist'] ?? data['songArtist'] ?? 'Ennvo Creator',
+              'coverUrl': data['coverUrl'] ?? data['artworkUrl'] ?? '',
+              'previewUrl': data['previewUrl'] ?? data['songUrl'] ?? data['url'] ?? '',
+              'durationLabel': data['durationLabel'] ?? '0:30',
+            }),
+          );
+        }
+      }
+
+      final postsSnap = results[1];
+      if (postsSnap != null) {
+        final posts = postsSnap.docs
+            .map((d) => ReelPost.fromMap(d.data(), fallbackId: d.id))
+            .where((p) => p.privacy == 'public')
+            .toList();
+        for (final postSong in extractSongsFromPosts(posts)) {
+          addSong(postSong);
+        }
+      }
+    } catch (_) {}
+
+    final collected = order.map((k) => merged[k]!).toList();
+    if (collected.isNotEmpty) {
+      _cachedAppSongs = collected;
+      _lastAppSongsFetch = now;
+      return collected;
+    }
+    return _cachedAppSongs;
+  }
+
+  Future<List<EnnvoSongItem>> _searchItunes(String term) async {
     try {
       final uri = Uri.https('itunes.apple.com', '/search', {
         'term': term,
@@ -324,7 +420,7 @@ class SavedSongsService {
         'entity': 'song',
         'limit': '24',
       });
-      final res = await http.get(uri).timeout(const Duration(seconds: 7));
+      final res = await http.get(uri).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
         final decoded = jsonDecode(res.body);
         final results = decoded is Map ? decoded['results'] : null;
@@ -350,13 +446,41 @@ class SavedSongsService {
               ),
             );
           }
-          if (parsed.isNotEmpty) return parsed;
+          return parsed;
         }
       }
     } catch (_) {}
+    return const [];
+  }
 
-    if (clean.isEmpty) return curatedSongs;
+  Future<List<EnnvoSongItem>> searchOnlineSongs(String query) async {
+    final clean = query.trim();
     final lower = clean.toLowerCase();
+    final results = await Future.wait<List<EnnvoSongItem>>([
+      getAppSongs(),
+      _searchItunes(clean.isEmpty ? 'trending pop lofi' : clean),
+    ]);
+
+    final appSongs = results[0];
+    final itunesSongs = results[1];
+    final matchingAppSongs = clean.isEmpty
+        ? appSongs
+        : appSongs
+            .where((s) =>
+                s.title.toLowerCase().contains(lower) ||
+                s.artist.toLowerCase().contains(lower))
+            .toList();
+
+    final seen = <String>{};
+    final combined = <EnnvoSongItem>[];
+    for (final s in [...matchingAppSongs, ...itunesSongs]) {
+      if (seen.add(s.normalizedKey)) {
+        combined.add(s);
+      }
+    }
+
+    if (combined.isNotEmpty) return combined;
+    if (clean.isEmpty) return curatedSongs;
     return curatedSongs
         .where((s) =>
             s.title.toLowerCase().contains(lower) ||
@@ -374,14 +498,23 @@ class SavedSongsService {
     if (cached != null && cached.isNotEmpty) return cached;
 
     try {
+      final appSongs = await getAppSongs();
+      for (final item in appSongs) {
+        if (item.normalizedKey == key && item.previewUrl.trim().isNotEmpty) {
+          final url = item.previewUrl.trim();
+          _resolvedPreviewCache[key] = url;
+          return url;
+        }
+      }
       for (final query in ['${song.title} ${song.artist}', song.title]) {
         final q = query.trim();
         if (q.isEmpty) continue;
-        final matches = await searchOnlineSongs(q);
+        final matches = await _searchItunes(q);
         for (final item in matches) {
           if (item.previewUrl.trim().isNotEmpty) {
-            _resolvedPreviewCache[key] = item.previewUrl.trim();
-            return item.previewUrl.trim();
+            final url = item.previewUrl.trim();
+            _resolvedPreviewCache[key] = url;
+            return url;
           }
         }
       }

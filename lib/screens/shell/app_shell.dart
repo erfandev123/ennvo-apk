@@ -330,6 +330,52 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     );
   }
 
+  void _declineIncomingCall(CallSession call) {
+    InAppNotificationService.instance.dismissIncomingCall(call.id);
+    unawaited(
+      ChatService.instance.updateCallStatus(
+        callId: call.id,
+        calleeId: call.calleeId,
+        status: 'declined',
+      ),
+    );
+  }
+
+  void _acceptIncomingCall(CallSession call) {
+    InAppNotificationService.instance.dismissIncomingCall(call.id);
+    unawaited(
+      ChatService.instance.updateCallStatus(
+        callId: call.id,
+        calleeId: call.calleeId,
+        status: 'connected',
+      ),
+    );
+    final conv = ChatConversation(
+      id: call.conversationId.isNotEmpty
+          ? call.conversationId
+          : 'direct_${([_user.uid, call.callerId]..sort()).join('_')}',
+      participantIds: [_user.uid, call.callerId],
+      participantNames: {
+        _user.uid: _user.name,
+        call.callerId: call.callerName,
+      },
+      participantAvatars: {
+        _user.uid: _user.avatar,
+        call.callerId: call.callerAvatar,
+      },
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          currentUser: _user,
+          conversation: conv,
+          onOpenProfile: _openUserProfile,
+          initialIncomingCall: call,
+        ),
+      ),
+    );
+  }
+
   void _handleSystemBack() {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final action = resolveBackNavigationAction(
@@ -558,6 +604,98 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                   },
                 ),
               ),
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 8,
+                left: 14,
+                right: 14,
+                child: ValueListenableBuilder<CallSession?>(
+                  valueListenable: InAppNotificationService.instance.activeIncomingCall,
+                  builder: (context, incomingCall, _) {
+                    if (incomingCall == null) return const SizedBox.shrink();
+                    return Container(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0B1220),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: EnnvoColors.skyAccent.withValues(alpha: 0.45),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.38),
+                            blurRadius: 22,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          EnnvoAvatar(
+                            imageUrl: incomingCall.callerAvatar,
+                            fallbackName: incomingCall.callerName,
+                            radius: 22,
+                            ringColor: EnnvoColors.onlineGreen,
+                            ringWidth: 2,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  incomingCall.callerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  incomingCall.isVideo
+                                      ? 'Incoming video call...'
+                                      : 'Incoming voice call...',
+                                  style: const TextStyle(
+                                    color: EnnvoColors.skyAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => _declineIncomingCall(incomingCall),
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xFFEF4444),
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.call_end_rounded, size: 20),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            onPressed: () => _acceptIncomingCall(incomingCall),
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xFF10B981),
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: Icon(
+                              incomingCall.isVideo
+                                  ? Icons.videocam_rounded
+                                  : Icons.call_rounded,
+                              size: 20,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
             ],
           ),
           bottomNavigationBar: hideBottomNav
@@ -757,7 +895,7 @@ class _FloatingGlassNavBar extends StatefulWidget {
 }
 
 class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
-  static const double _pillWidth = 326;
+  static const double _pillWidth = 334;
   static const double _pillPad = 5;
   int? _dragHoverSlot;
   double? _dragFraction;
@@ -831,7 +969,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Center(
           heightFactor: 1,
           child: GestureDetector(
@@ -845,7 +983,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                 filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                 child: Container(
                   width: _pillWidth,
-                  height: 50,
+                  height: 58,
                   padding: const EdgeInsets.all(_pillPad),
                   decoration: BoxDecoration(
                     color: pillBg,
@@ -919,8 +1057,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                                   scale: _isDragging && activeSlot == 2 ? 1.14 : 1.0,
                                   duration: const Duration(milliseconds: 120),
                                   child: Container(
-                                    width: 34,
-                                    height: 34,
+                                    width: 38,
+                                    height: 38,
                                     decoration: const BoxDecoration(
                                       shape: BoxShape.circle,
                                       gradient: LinearGradient(

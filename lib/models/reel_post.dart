@@ -39,6 +39,16 @@ class ReelPost {
   final bool bigTextItalic;
   final String bigTextAlign;
   final double bigTextScale;
+  final String? filterId;
+  final double mediaZoom;
+  final double mediaOffsetX;
+  final double mediaOffsetY;
+  final String? overlayText;
+  final String? overlayTextColor;
+  final String? overlaySticker;
+  final double overlayX;
+  final double overlayY;
+  final double overlayScale;
   final DateTime? createdAt;
 
   const ReelPost({
@@ -80,6 +90,16 @@ class ReelPost {
     this.bigTextItalic = false,
     this.bigTextAlign = 'center',
     this.bigTextScale = 1.0,
+    this.filterId,
+    this.mediaZoom = 1.0,
+    this.mediaOffsetX = 0.0,
+    this.mediaOffsetY = 0.0,
+    this.overlayText,
+    this.overlayTextColor,
+    this.overlaySticker,
+    this.overlayX = 0.5,
+    this.overlayY = 0.5,
+    this.overlayScale = 1.0,
     this.createdAt,
   });
 
@@ -156,6 +176,16 @@ class ReelPost {
       bigTextItalic: map['bigTextItalic'] == true,
       bigTextAlign: (map['bigTextAlign'] ?? 'center').toString(),
       bigTextScale: (map['bigTextScale'] as num?)?.toDouble() ?? 1.0,
+      filterId: map['filterId']?.toString(),
+      mediaZoom: ((map['mediaZoom'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 4.0),
+      mediaOffsetX: (map['mediaOffsetX'] as num?)?.toDouble() ?? 0.0,
+      mediaOffsetY: (map['mediaOffsetY'] as num?)?.toDouble() ?? 0.0,
+      overlayText: map['overlayText']?.toString(),
+      overlayTextColor: map['overlayTextColor']?.toString(),
+      overlaySticker: map['overlaySticker']?.toString(),
+      overlayX: ((map['overlayX'] as num?)?.toDouble() ?? 0.5).clamp(0.05, 0.95),
+      overlayY: ((map['overlayY'] as num?)?.toDouble() ?? 0.5).clamp(0.08, 0.92),
+      overlayScale: ((map['overlayScale'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 3.0),
       createdAt: _parseTimestamp(map['createdAt']),
     );
   }
@@ -204,6 +234,16 @@ class ReelPost {
       'bigTextItalic': bigTextItalic,
       'bigTextAlign': bigTextAlign,
       'bigTextScale': bigTextScale,
+      if (filterId != null) 'filterId': filterId,
+      if (mediaZoom != 1.0) 'mediaZoom': mediaZoom,
+      if (mediaOffsetX != 0.0) 'mediaOffsetX': mediaOffsetX,
+      if (mediaOffsetY != 0.0) 'mediaOffsetY': mediaOffsetY,
+      if (overlayText != null) 'overlayText': overlayText,
+      if (overlayTextColor != null) 'overlayTextColor': overlayTextColor,
+      if (overlaySticker != null) 'overlaySticker': overlaySticker,
+      if (overlayX != 0.5) 'overlayX': overlayX,
+      if (overlayY != 0.5) 'overlayY': overlayY,
+      if (overlayScale != 1.0) 'overlayScale': overlayScale,
       'createdAt': createdAt?.millisecondsSinceEpoch,
     };
   }
@@ -259,6 +299,16 @@ class ReelPost {
       bigTextItalic: bigTextItalic,
       bigTextAlign: bigTextAlign,
       bigTextScale: bigTextScale,
+      filterId: filterId,
+      mediaZoom: mediaZoom,
+      mediaOffsetX: mediaOffsetX,
+      mediaOffsetY: mediaOffsetY,
+      overlayText: overlayText,
+      overlayTextColor: overlayTextColor,
+      overlaySticker: overlaySticker,
+      overlayX: overlayX,
+      overlayY: overlayY,
+      overlayScale: overlayScale,
       createdAt: createdAt,
     );
   }

@@ -44,11 +44,13 @@ class ReelStoryStudioScreen extends StatefulWidget {
 }
 
 class _StudioFilterPreset {
+  final String id;
   final String name;
   final Color previewColor;
   final List<double>? matrix;
 
   const _StudioFilterPreset({
+    required this.id,
     required this.name,
     required this.previewColor,
     required this.matrix,
@@ -85,11 +87,13 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
 
   static const List<_StudioFilterPreset> _filters = [
     _StudioFilterPreset(
+      id: 'none',
       name: 'Original',
       previewColor: Color(0xFF94A3B8),
       matrix: null,
     ),
     _StudioFilterPreset(
+      id: 'cool',
       name: 'Sky Blue',
       previewColor: Color(0xFF38BDF8),
       matrix: [
@@ -100,6 +104,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       ],
     ),
     _StudioFilterPreset(
+      id: 'warm',
       name: 'Golden',
       previewColor: Color(0xFFF59E0B),
       matrix: [
@@ -110,6 +115,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       ],
     ),
     _StudioFilterPreset(
+      id: 'noir',
       name: 'Noir',
       previewColor: Color(0xFF334155),
       matrix: [
@@ -120,6 +126,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       ],
     ),
     _StudioFilterPreset(
+      id: 'vivid',
       name: 'Neon',
       previewColor: Color(0xFFEC4899),
       matrix: [
@@ -130,6 +137,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       ],
     ),
     _StudioFilterPreset(
+      id: 'vintage',
       name: 'Vintage',
       previewColor: Color(0xFFD97706),
       matrix: [
@@ -186,15 +194,30 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   // Text Story
   String _textStoryBgHex = '#2563EB';
 
-  // Studio Overlays & CapCut Trim State
+  // Studio Overlays, Zoom/Pan & CapCut Trim State
+  bool _toolsCollapsed = false;
+  double _mediaZoom = 1.0;
+  double _mediaOffsetX = 0.0;
+  double _mediaOffsetY = 0.0;
+  double _baseMediaZoom = 1.0;
+  Offset _baseMediaOffset = Offset.zero;
   String _overlayText = '';
   Color _overlayTextColor = Colors.white;
   String _overlaySticker = '';
+  double _overlayX = 0.5;
+  double _overlayY = 0.5;
+  double _overlayScale = 1.0;
+  double _baseOverlayScale = 1.0;
   double _brightness = 0.0;
   double _contrast = 1.0;
   double _trimStart = 0.0;
   double _trimEnd = 1.0;
   bool _savingToDevice = false;
+
+  static String _colorToHex(Color c) {
+    final rgb = (c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+    return '#$rgb';
+  }
 
   // Upload & Publish Metadata
   String _coverDataUri = '';
@@ -546,154 +569,88 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
-  /// Sleek bottom-up Gallery sheet allowing Photos (4K), Video, or Multi-Media without System FileManager.
+  static bool _isVideoMediaFile(XFile file) {
+    final mime = (file.mimeType ?? '').toLowerCase();
+    if (mime.startsWith('video/')) return true;
+    final lower = file.path.toLowerCase();
+    return lower.endsWith('.mp4') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.3gp') ||
+        lower.endsWith('.avi');
+  }
+
+  /// Opens native device Gallery directly (supports both 4K photos & video without extra modal).
   Future<void> _pickFromGallery() async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(true),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Choose from Gallery',
-                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => Navigator.of(ctx).pop('video'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 18),
-                          decoration: BoxDecoration(
-                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white12),
-                          ),
-                          child: const Column(
-                            children: [
-                              Icon(Icons.videocam_rounded, color: EnnvoColors.skyAccent, size: 30),
-                              SizedBox(height: 8),
-                              Text('Video', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
-                              SizedBox(height: 2),
-                              Text('Reel or story clip', style: TextStyle(color: Colors.white60, fontSize: 11.5)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => Navigator.of(ctx).pop('photo'),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 18),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981).withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white12),
-                          ),
-                          child: const Column(
-                            children: [
-                              Icon(Icons.photo_library_rounded, color: Color(0xFF34D399), size: 30),
-                              SizedBox(height: 8),
-                              Text('Photos (4K)', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
-                              SizedBox(height: 2),
-                              Text('Up to 5 photos', style: TextStyle(color: Colors.white60, fontSize: 11.5)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (choice == null || !mounted) return;
+    final remaining = (5 - _photoDataUris.length).clamp(1, 5);
+    List<XFile> picked = const [];
     try {
-      if (choice == 'video') {
-        final vFile = await _picker.pickVideo(source: ImageSource.gallery);
-        if (vFile == null || !mounted) return;
-        setState(() {
-          _photoDataUris.clear();
-          _captureFormat = 'video';
-          _videoPath = vFile.path;
-          _stage = 1;
-        });
-        await _loadVideoPreview(vFile.path);
-        return;
+      picked = await _picker.pickMultipleMedia(
+        limit: remaining,
+        imageQuality: 100,
+      );
+    } catch (_) {
+      try {
+        final single = await _picker.pickMedia(imageQuality: 100);
+        if (single != null) picked = [single];
+      } catch (_) {
+        try {
+          final img = await _picker.pickImage(
+            source: ImageSource.gallery,
+            imageQuality: 100,
+          );
+          if (img != null) picked = [img];
+        } catch (_) {}
       }
+    }
 
-      final remaining = (5 - _photoDataUris.length).clamp(1, 5);
-      final picked = await _picker.pickMultiImage(limit: remaining, imageQuality: 100);
-      if (picked.isEmpty || !mounted) return;
+    if (picked.isEmpty || !mounted) return;
 
-      final added = <String>[];
-      for (final f in picked.take(remaining)) {
+    final videoFile = picked.cast<XFile?>().firstWhere(
+          (f) => f != null && _isVideoMediaFile(f),
+          orElse: () => null,
+        );
+    if (videoFile != null) {
+      setState(() {
+        _photoDataUris.clear();
+        _captureFormat = 'video';
+        _videoPath = videoFile.path;
+        _mediaZoom = 1.0;
+        _mediaOffsetX = 0.0;
+        _mediaOffsetY = 0.0;
+        _stage = 1;
+      });
+      await _loadVideoPreview(videoFile.path);
+      return;
+    }
+
+    final added = <String>[];
+    for (final f in picked.take(remaining)) {
+      try {
         final bytes = await f.readAsBytes();
         if (bytes.isNotEmpty) {
           added.add(encodeImageDataUri(bytes, filename: f.name));
         }
-      }
-      if (added.isNotEmpty && mounted) {
-        _videoPreviewCtrl?.removeListener(_onVideoPreviewTick);
-        await _videoPreviewCtrl?.dispose();
-        _videoPreviewCtrl = null;
-        setState(() {
-          _videoPath = null;
-          _videoPreviewReady = false;
-          _captureFormat = 'photo';
-          _photoDataUris.addAll(added);
-          if (_coverDataUri.isEmpty) _coverDataUri = added.first;
-          _stage = 1;
-        });
-      }
-    } catch (_) {
-      try {
-        final single = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 100);
-        if (single == null || !mounted) return;
-        final bytes = await single.readAsBytes();
-        if (bytes.isNotEmpty && mounted) {
-          final uri = encodeImageDataUri(bytes, filename: single.name);
-          _videoPreviewCtrl?.removeListener(_onVideoPreviewTick);
-          await _videoPreviewCtrl?.dispose();
-          _videoPreviewCtrl = null;
-          setState(() {
-            _videoPath = null;
-            _videoPreviewReady = false;
-            _captureFormat = 'photo';
-            _photoDataUris.add(uri);
-            if (_coverDataUri.isEmpty) _coverDataUri = uri;
-            _stage = 1;
-          });
-        }
       } catch (_) {}
+    }
+
+    if (added.isNotEmpty && mounted) {
+      _videoPreviewCtrl?.removeListener(_onVideoPreviewTick);
+      await _videoPreviewCtrl?.dispose();
+      _videoPreviewCtrl = null;
+      setState(() {
+        _videoPath = null;
+        _videoPreviewReady = false;
+        _captureFormat = 'photo';
+        _photoDataUris.addAll(added);
+        if (_coverDataUri.isEmpty) _coverDataUri = added.first;
+        _mediaZoom = 1.0;
+        _mediaOffsetX = 0.0;
+        _mediaOffsetY = 0.0;
+        _stage = 1;
+      });
     }
   }
 
@@ -834,9 +791,15 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           filterIdx: _filterIdx,
           brightness: _brightness,
           contrast: _contrast,
+          mediaZoom: _mediaZoom,
+          mediaOffsetX: _mediaOffsetX,
+          mediaOffsetY: _mediaOffsetY,
           overlayText: _overlayText,
           overlayTextColor: _overlayTextColor,
           overlaySticker: _overlaySticker,
+          overlayX: _overlayX,
+          overlayY: _overlayY,
+          overlayScale: _overlayScale,
           songTitle: _songTitle,
           songArtist: _songArtist,
           songUrl: _songUrl,
@@ -854,9 +817,15 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       _filterIdx = res.filterIdx;
       _brightness = res.brightness;
       _contrast = res.contrast;
+      _mediaZoom = res.mediaZoom;
+      _mediaOffsetX = res.mediaOffsetX;
+      _mediaOffsetY = res.mediaOffsetY;
       _overlayText = res.overlayText;
       _overlayTextColor = res.overlayTextColor;
       _overlaySticker = res.overlaySticker;
+      _overlayX = res.overlayX;
+      _overlayY = res.overlayY;
+      _overlayScale = res.overlayScale;
       _songTitle = res.songTitle;
       _songArtist = res.songArtist;
       _songUrl = res.songUrl;
@@ -1080,7 +1049,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     final snapUser = widget.currentUser;
     final snapTargetKind = _targetKind;
     final snapTitle = _titleCtrl.text.trim();
+    final snapFilterId = _filters[_filterIdx].id;
+    final snapMediaZoom = _mediaZoom;
+    final snapMediaOffsetX = _mediaOffsetX;
+    final snapMediaOffsetY = _mediaOffsetY;
     final snapOverlayText = _overlayText;
+    final snapOverlayTextColorHex = _colorToHex(_overlayTextColor);
+    final snapOverlaySticker = _overlaySticker;
+    final snapOverlayX = _overlayX;
+    final snapOverlayY = _overlayY;
+    final snapOverlayScale = _overlayScale;
     final snapPhotos = List<String>.from(_photoDataUris);
     final snapVideoPath = _videoPath;
     final snapCoverDataUri = _coverDataUri;
@@ -1114,7 +1092,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         user: snapUser,
         targetKind: snapTargetKind,
         cleanTitle: snapTitle,
+        filterId: snapFilterId,
+        mediaZoom: snapMediaZoom,
+        mediaOffsetX: snapMediaOffsetX,
+        mediaOffsetY: snapMediaOffsetY,
         overlayText: snapOverlayText,
+        overlayTextColorHex: snapOverlayTextColorHex,
+        overlaySticker: snapOverlaySticker,
+        overlayX: snapOverlayX,
+        overlayY: snapOverlayY,
+        overlayScale: snapOverlayScale,
         photoDataUris: snapPhotos,
         videoPath: snapVideoPath,
         coverDataUri: snapCoverDataUri,
@@ -1139,7 +1126,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     required EnnvoUser user,
     required String targetKind,
     required String cleanTitle,
+    required String filterId,
+    required double mediaZoom,
+    required double mediaOffsetX,
+    required double mediaOffsetY,
     required String overlayText,
+    required String overlayTextColorHex,
+    required String overlaySticker,
+    required double overlayX,
+    required double overlayY,
+    required double overlayScale,
     required List<String> photoDataUris,
     required String? videoPath,
     required String coverDataUri,
@@ -1254,6 +1250,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           allowComments: allowComments,
           allowReposts: allowReposts,
           hideLikeCount: hideLikeCount,
+          filterId: filterId,
+          mediaZoom: mediaZoom,
+          mediaOffsetX: mediaOffsetX,
+          mediaOffsetY: mediaOffsetY,
+          overlayText: overlayText.trim().isNotEmpty ? overlayText.trim() : null,
+          overlayTextColor: overlayText.trim().isNotEmpty ? overlayTextColorHex : null,
+          overlaySticker: overlaySticker.trim().isNotEmpty ? overlaySticker.trim() : null,
+          overlayX: overlayX,
+          overlayY: overlayY,
+          overlayScale: overlayScale,
         );
       }
 
@@ -1316,11 +1322,14 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(30),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 9 / 16,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
                       if (isTextStory)
                         Container(
                           decoration: BoxDecoration(
@@ -1514,49 +1523,60 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                         ),
                       ),
 
-                      // Right Camera Controls (hidden in Text Story)
+                      // Right Camera Controls with Hide/Unhide toggle (hidden in Text Story)
                       if (!isTextStory)
                         Positioned(
-                          right: 10,
-                          top: 76,
+                          right: 12,
+                          top: 72,
                           child: Column(
                             children: [
                               _StudioRailBtn(
-                                icon: Icons.flip_camera_ios_rounded,
-                                label: 'Flip',
-                                onTap: _flipCamera,
+                                icon: _toolsCollapsed
+                                    ? Icons.visibility_rounded
+                                    : Icons.visibility_off_rounded,
+                                label: _toolsCollapsed ? 'Tools' : 'Hide',
+                                active: _toolsCollapsed,
+                                onTap: () => setState(() => _toolsCollapsed = !_toolsCollapsed),
                               ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: _flashMode == FlashMode.off
-                                    ? Icons.flash_off_rounded
-                                    : (_flashMode == FlashMode.torch
-                                        ? Icons.flash_on_rounded
-                                        : Icons.flash_auto_rounded),
-                                label: 'Flash',
-                                active: _flashMode != FlashMode.off,
-                                onTap: _cycleFlash,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.speed_rounded,
-                                label: '${_speed}x',
-                                active: _speed != 1.0,
-                                onTap: _cycleSpeed,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.timer_outlined,
-                                label: _timerSec == 0 ? 'Timer' : '${_timerSec}s',
-                                active: _timerSec > 0,
-                                onTap: _cycleTimer,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.settings_outlined,
-                                label: 'Settings',
-                                onTap: _openStudioSettingsSheet,
-                              ),
+                              if (!_toolsCollapsed) ...[
+                                const SizedBox(height: 12),
+                                _StudioRailBtn(
+                                  icon: Icons.flip_camera_ios_rounded,
+                                  label: 'Flip',
+                                  onTap: _flipCamera,
+                                ),
+                                const SizedBox(height: 12),
+                                _StudioRailBtn(
+                                  icon: _flashMode == FlashMode.off
+                                      ? Icons.flash_off_rounded
+                                      : (_flashMode == FlashMode.torch
+                                          ? Icons.flash_on_rounded
+                                          : Icons.flash_auto_rounded),
+                                  label: 'Flash',
+                                  active: _flashMode != FlashMode.off,
+                                  onTap: _cycleFlash,
+                                ),
+                                const SizedBox(height: 12),
+                                _StudioRailBtn(
+                                  icon: Icons.speed_rounded,
+                                  label: '${_speed}x',
+                                  active: _speed != 1.0,
+                                  onTap: _cycleSpeed,
+                                ),
+                                const SizedBox(height: 12),
+                                _StudioRailBtn(
+                                  icon: Icons.timer_outlined,
+                                  label: _timerSec == 0 ? 'Timer' : '${_timerSec}s',
+                                  active: _timerSec > 0,
+                                  onTap: _cycleTimer,
+                                ),
+                                const SizedBox(height: 12),
+                                _StudioRailBtn(
+                                  icon: Icons.settings_outlined,
+                                  label: 'Settings',
+                                  onTap: _openStudioSettingsSheet,
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1652,6 +1672,8 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                         ),
                     ],
                   ),
+                ),
+              ),
                 ),
               ),
             ),
@@ -1928,184 +1950,229 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(28),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _buildCapturedPreview(activeMatrix),
+                child: LayoutBuilder(
+                  builder: (_, constraints) {
+                    final frameW = math.max(1.0, constraints.maxWidth);
+                    final frameH = math.max(1.0, constraints.maxHeight);
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildCapturedPreview(activeMatrix, frameW, frameH),
 
-                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
-                        IgnorePointer(
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                          if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
+                            Align(
+                              alignment: Alignment(
+                                (_overlayX * 2 - 1).clamp(-0.9, 0.9),
+                                (_overlayY * 2 - 1).clamp(-0.85, 0.85),
+                              ),
+                              child: GestureDetector(
+                                onScaleStart: (_) => _baseOverlayScale = _overlayScale,
+                                onScaleUpdate: (d) {
+                                  setState(() {
+                                    _overlayX = (_overlayX + d.focalPointDelta.dx / frameW)
+                                        .clamp(0.08, 0.92);
+                                    _overlayY = (_overlayY + d.focalPointDelta.dy / frameH)
+                                        .clamp(0.10, 0.90);
+                                    if (d.scale != 1.0) {
+                                      _overlayScale =
+                                          (_baseOverlayScale * d.scale).clamp(0.5, 2.6);
+                                    }
+                                  });
+                                },
+                                child: Transform.scale(
+                                  scale: _overlayScale,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (_overlaySticker.isNotEmpty)
+                                        Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
+                                      if (_overlayText.trim().isNotEmpty)
+                                        Container(
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 24,
+                                            vertical: 6,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(alpha: 0.48),
+                                            borderRadius: BorderRadius.circular(14),
+                                          ),
+                                          child: Text(
+                                            _overlayText,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: _overlayTextColor,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                          // Top bar: Close back to capture + Add Song
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            right: 12,
+                            child: Row(
                               children: [
-                                if (_overlaySticker.isNotEmpty)
-                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
-                                if (_overlayText.trim().isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                                GestureDetector(
+                                  onTap: () {
+                                    _videoPreviewCtrl?.pause();
+                                    setState(() => _stage = 0);
+                                  },
+                                  child: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.52),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                                  ),
+                                ),
+                                const Spacer(),
+                                GestureDetector(
+                                  onTap: _openSongSheet,
+                                  child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                     decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.48),
-                                      borderRadius: BorderRadius.circular(14),
+                                      color: Colors.black.withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
                                     ),
-                                    child: Text(
-                                      _overlayText,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: _overlayTextColor,
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.music_note_rounded,
+                                          color: EnnvoColors.skyAccent,
+                                          size: 16,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(maxWidth: 150),
+                                          child: Text(
+                                            _songTitle.isEmpty ? 'Add Song' : _songTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
+                                ),
+                                const Spacer(),
+                                const SizedBox(width: 38),
                               ],
                             ),
                           ),
-                        ),
 
-                      // Top bar: Close back to capture + Add Song
-                      Positioned(
-                        top: 12,
-                        left: 12,
-                        right: 12,
-                        child: Row(
-                          children: [
-                            GestureDetector(
-                              onTap: () {
-                                _videoPreviewCtrl?.pause();
-                                setState(() => _stage = 0);
-                              },
-                              child: Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.52),
-                                  shape: BoxShape.circle,
+                          // Right Vertical Studio Rail with Hide/Unhide toggle
+                          Positioned(
+                            right: 12,
+                            top: 72,
+                            child: Column(
+                              children: [
+                                _StudioRailBtn(
+                                  icon: _toolsCollapsed
+                                      ? Icons.visibility_rounded
+                                      : Icons.visibility_off_rounded,
+                                  label: _toolsCollapsed ? 'Tools' : 'Hide',
+                                  active: _toolsCollapsed,
+                                  onTap: () => setState(() => _toolsCollapsed = !_toolsCollapsed),
                                 ),
-                                child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
-                              ),
-                            ),
-                            const Spacer(),
-                            GestureDetector(
-                              onTap: _openSongSheet,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.55),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.music_note_rounded,
-                                      color: EnnvoColors.skyAccent,
-                                      size: 16,
+                                if (!_toolsCollapsed) ...[
+                                  const SizedBox(height: 12),
+                                  _StudioRailBtn(
+                                    icon: Icons.settings_outlined,
+                                    label: 'Settings',
+                                    onTap: _openStudioSettingsSheet,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _StudioRailBtn(
+                                    icon: Icons.share_outlined,
+                                    label: 'Share',
+                                    onTap: () => SharePlus.instance.share(
+                                      ShareParams(text: 'Creating a new $_targetKind on Ennvo!'),
                                     ),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 150),
-                                      child: Text(
-                                        _songTitle.isEmpty ? 'Add Song' : _songTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _StudioRailBtn(
+                                    icon: Icons.title_rounded,
+                                    label: 'Text',
+                                    active: _overlayText.isNotEmpty || _overlaySticker.isNotEmpty,
+                                    onTap: () => _openFullStudioEditor(initialTab: 'text'),
+                                  ),
+                                  if (hasPhotos) ...[
+                                    const SizedBox(height: 12),
+                                    _StudioRailBtn(
+                                      icon: Icons.crop_rotate_rounded,
+                                      label: 'Crop',
+                                      onTap: _cropCurrentPhoto,
                                     ),
                                   ],
-                                ),
-                              ),
+                                  const SizedBox(height: 12),
+                                  _StudioRailBtn(
+                                    icon: Icons.auto_fix_high_rounded,
+                                    label: 'Filters',
+                                    active: _showFiltersStrip || _filterIdx > 0,
+                                    onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _StudioRailBtn(
+                                    icon: Icons.download_rounded,
+                                    label: _savingToDevice ? 'Saving...' : 'Save',
+                                    active: _savingToDevice,
+                                    onTap: _saveStageMediaToDevice,
+                                  ),
+                                  if (hasVideo) ...[
+                                    const SizedBox(height: 12),
+                                    _StudioRailBtn(
+                                      icon: _videoMuted
+                                          ? Icons.volume_off_rounded
+                                          : Icons.volume_up_rounded,
+                                      label: _videoMuted ? 'Muted' : 'Audio',
+                                      active: _videoMuted,
+                                      onTap: () {
+                                        setState(() => _videoMuted = !_videoMuted);
+                                        _videoPreviewCtrl?.setVolume(_videoMuted ? 0 : 1);
+                                      },
+                                    ),
+                                  ],
+                                ],
+                              ],
                             ),
-                            const Spacer(),
-                            const SizedBox(width: 38),
-                          ],
-                        ),
-                      ),
-
-                      // Right Vertical Studio Rail: Settings, Share, Text, Crop (photos only), Studio, Save, Mute (video only)
-                      Positioned(
-                        right: 10,
-                        top: 72,
-                        child: Column(
-                          children: [
-                            _StudioRailBtn(
-                              icon: Icons.settings_outlined,
-                              label: 'Settings',
-                              onTap: _openStudioSettingsSheet,
-                            ),
-                            const SizedBox(height: 11),
-                            _StudioRailBtn(
-                              icon: Icons.share_outlined,
-                              label: 'Share',
-                              onTap: () => SharePlus.instance.share(ShareParams(text: 'Creating a new $_targetKind on Ennvo!')),
-                            ),
-                            const SizedBox(height: 11),
-                            _StudioRailBtn(
-                              icon: Icons.title_rounded,
-                              label: 'Text',
-                              active: _overlayText.isNotEmpty || _overlaySticker.isNotEmpty,
-                              onTap: () => _openFullStudioEditor(initialTab: 'text'),
-                            ),
-                            if (hasPhotos) ...[
-                              const SizedBox(height: 11),
-                              _StudioRailBtn(
-                                icon: Icons.crop_rotate_rounded,
-                                label: 'Crop',
-                                onTap: _cropCurrentPhoto,
-                              ),
-                            ],
-                            const SizedBox(height: 11),
-                            _StudioRailBtn(
-                              icon: Icons.auto_fix_high_rounded,
-                              label: 'Filters',
-                              active: _showFiltersStrip || _filterIdx > 0,
-                              onTap: () => setState(() => _showFiltersStrip = !_showFiltersStrip),
-                            ),
-                            const SizedBox(height: 11),
-                            _StudioRailBtn(
-                              icon: Icons.download_rounded,
-                              label: _savingToDevice ? 'Saving...' : 'Save',
-                              active: _savingToDevice,
-                              onTap: _saveStageMediaToDevice,
-                            ),
-                            if (hasVideo) ...[
-                              const SizedBox(height: 11),
-                              _StudioRailBtn(
-                                icon: _videoMuted
-                                    ? Icons.volume_off_rounded
-                                    : Icons.volume_up_rounded,
-                                label: _videoMuted ? 'Muted' : 'Audio',
-                                active: _videoMuted,
-                                onTap: () {
-                                  setState(() => _videoMuted = !_videoMuted);
-                                  _videoPreviewCtrl?.setVolume(_videoMuted ? 0 : 1);
-                                },
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-
-                      if (_showFiltersStrip)
-                        Positioned(
-                          right: 12,
-                          bottom: 20,
-                          child: _VerticalDraggableFilterRail(
-                            filters: _filters,
-                            selectedIndex: _filterIdx,
-                            onChanged: (idx) => setState(() => _filterIdx = idx),
                           ),
-                        ),
-                    ],
-                  ),
+
+                          if (_showFiltersStrip && !_toolsCollapsed)
+                            Positioned(
+                              right: 12,
+                              bottom: 20,
+                              child: _VerticalDraggableFilterRail(
+                                filters: _filters,
+                                selectedIndex: _filterIdx,
+                                onChanged: (idx) => setState(() => _filterIdx = idx),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -2195,6 +2262,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                         _photoDataUris.clear();
                         _videoPath = null;
                         _videoPreviewReady = false;
+                        _mediaZoom = 1.0;
+                        _mediaOffsetX = 0.0;
+                        _mediaOffsetY = 0.0;
                         _stage = 0;
                       });
                     },
@@ -2276,7 +2346,54 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     );
   }
 
-  Widget _buildCapturedPreview(List<double>? matrix) {
+  Widget _wrapInteractiveTransform(
+    Widget child,
+    double frameW,
+    double frameH,
+  ) {
+    return GestureDetector(
+      onDoubleTap: () => setState(() {
+        _mediaZoom = 1.0;
+        _mediaOffsetX = 0.0;
+        _mediaOffsetY = 0.0;
+      }),
+      onScaleStart: (_) {
+        _baseMediaZoom = _mediaZoom;
+        _baseMediaOffset = Offset(_mediaOffsetX, _mediaOffsetY);
+      },
+      onScaleUpdate: (details) {
+        setState(() {
+          if (details.scale != 1.0) {
+            _mediaZoom = (_baseMediaZoom * details.scale).clamp(0.75, 3.2);
+          }
+          if (_mediaZoom > 1.01) {
+            final maxShift = 0.45 * (_mediaZoom - 1.0);
+            _mediaOffsetX = (_baseMediaOffset.dx +
+                    (details.focalPointDelta.dx / frameW) * 1.4)
+                .clamp(-maxShift, maxShift);
+            _mediaOffsetY = (_baseMediaOffset.dy +
+                    (details.focalPointDelta.dy / frameH) * 1.4)
+                .clamp(-maxShift, maxShift);
+            _baseMediaOffset = Offset(_mediaOffsetX, _mediaOffsetY);
+          } else {
+            _mediaOffsetX = 0.0;
+            _mediaOffsetY = 0.0;
+          }
+        });
+      },
+      child: ClipRect(
+        child: Transform.translate(
+          offset: Offset(_mediaOffsetX * frameW, _mediaOffsetY * frameH),
+          child: Transform.scale(
+            scale: _mediaZoom,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCapturedPreview(List<double>? matrix, double frameW, double frameH) {
     if (_videoPath != null && _videoPreviewCtrl != null && _videoPreviewReady) {
       final ratio = _videoPreviewCtrl!.value.aspectRatio > 0
           ? _videoPreviewCtrl!.value.aspectRatio
@@ -2305,14 +2422,12 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            InteractiveViewer(
-              minScale: 1.0,
-              maxScale: 3.0,
-              child: video,
-            ),
+            _wrapInteractiveTransform(video, frameW, frameH),
             if (!_videoPreviewCtrl!.value.isPlaying)
-              const Center(
-                child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 64),
+              const IgnorePointer(
+                child: Center(
+                  child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 64),
+                ),
               ),
           ],
         ),
@@ -2327,23 +2442,19 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         itemBuilder: (_, idx) {
           Widget img = ColoredBox(
             color: Colors.black,
-            child: InteractiveViewer(
-              minScale: 1.0,
-              maxScale: 3.0,
-              child: Center(
-                child: EnnvoMediaImage(
-                  source: _photoDataUris[idx],
-                  fit: BoxFit.contain,
-                  width: double.infinity,
-                  height: double.infinity,
-                ),
+            child: Center(
+              child: EnnvoMediaImage(
+                source: _photoDataUris[idx],
+                fit: BoxFit.contain,
+                width: double.infinity,
+                height: double.infinity,
               ),
             ),
           );
           if (matrix != null) {
             img = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: img);
           }
-          return img;
+          return _wrapInteractiveTransform(img, frameW, frameH);
         },
       );
     }
@@ -2778,31 +2889,28 @@ class _StudioRailBtn extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Column(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: active
-                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.72)
-                  : Colors.black.withValues(alpha: 0.48),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Column(
+          children: [
+            Icon(
+              icon,
+              color: active ? EnnvoColors.skyAccent : Colors.white,
+              size: 24,
+              shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
             ),
-            child: Icon(icon, color: Colors.white, size: 19),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 10,
-              fontWeight: FontWeight.w500,
-              shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? EnnvoColors.skyAccent : Colors.white,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3107,9 +3215,15 @@ class _StudioEditorResult {
   final int filterIdx;
   final double brightness;
   final double contrast;
+  final double mediaZoom;
+  final double mediaOffsetX;
+  final double mediaOffsetY;
   final String overlayText;
   final Color overlayTextColor;
   final String overlaySticker;
+  final double overlayX;
+  final double overlayY;
+  final double overlayScale;
   final List<String> photoDataUris;
   final String songTitle;
   final String songArtist;
@@ -3122,9 +3236,15 @@ class _StudioEditorResult {
     required this.filterIdx,
     required this.brightness,
     required this.contrast,
+    required this.mediaZoom,
+    required this.mediaOffsetX,
+    required this.mediaOffsetY,
     required this.overlayText,
     required this.overlayTextColor,
     required this.overlaySticker,
+    required this.overlayX,
+    required this.overlayY,
+    required this.overlayScale,
     required this.photoDataUris,
     required this.songTitle,
     required this.songArtist,
@@ -3145,9 +3265,15 @@ class _StudioFullEditorPage extends StatefulWidget {
   final int filterIdx;
   final double brightness;
   final double contrast;
+  final double mediaZoom;
+  final double mediaOffsetX;
+  final double mediaOffsetY;
   final String overlayText;
   final Color overlayTextColor;
   final String overlaySticker;
+  final double overlayX;
+  final double overlayY;
+  final double overlayScale;
   final String songTitle;
   final String songArtist;
   final String songUrl;
@@ -3168,9 +3294,15 @@ class _StudioFullEditorPage extends StatefulWidget {
     required this.filterIdx,
     required this.brightness,
     required this.contrast,
+    required this.mediaZoom,
+    required this.mediaOffsetX,
+    required this.mediaOffsetY,
     required this.overlayText,
     required this.overlayTextColor,
     required this.overlaySticker,
+    required this.overlayX,
+    required this.overlayY,
+    required this.overlayScale,
     required this.songTitle,
     required this.songArtist,
     required this.songUrl,
@@ -3199,9 +3331,18 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
   late int _filterIdx;
   late double _brightness;
   late double _contrast;
+  late double _mediaZoom;
+  late double _mediaOffsetX;
+  late double _mediaOffsetY;
+  double _baseMediaZoom = 1.0;
+  Offset _baseMediaOffset = Offset.zero;
   late String _overlayText;
   late Color _overlayTextColor;
   late String _overlaySticker;
+  late double _overlayX;
+  late double _overlayY;
+  late double _overlayScale;
+  double _baseOverlayScale = 1.0;
   late List<String> _photos;
   late int _photoIdx;
   late String _songTitle;
@@ -3222,9 +3363,15 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
     _filterIdx = widget.filterIdx;
     _brightness = widget.brightness;
     _contrast = widget.contrast;
+    _mediaZoom = widget.mediaZoom;
+    _mediaOffsetX = widget.mediaOffsetX;
+    _mediaOffsetY = widget.mediaOffsetY;
     _overlayText = widget.overlayText;
     _overlayTextColor = widget.overlayTextColor;
     _overlaySticker = widget.overlaySticker;
+    _overlayX = widget.overlayX;
+    _overlayY = widget.overlayY;
+    _overlayScale = widget.overlayScale;
     _photos = List<String>.from(widget.photoDataUris);
     _photoIdx = _photos.isEmpty ? 0 : widget.previewPageIndex.clamp(0, _photos.length - 1);
     _songTitle = widget.songTitle;
@@ -3308,9 +3455,15 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
         filterIdx: _filterIdx,
         brightness: _brightness,
         contrast: _contrast,
+        mediaZoom: _mediaZoom,
+        mediaOffsetX: _mediaOffsetX,
+        mediaOffsetY: _mediaOffsetY,
         overlayText: _overlayText,
         overlayTextColor: _overlayTextColor,
         overlaySticker: _overlaySticker,
+        overlayX: _overlayX,
+        overlayY: _overlayY,
+        overlayScale: _overlayScale,
         photoDataUris: _photos,
         songTitle: _songTitle,
         songArtist: _songArtist,
@@ -3359,47 +3512,79 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(
-                        color: Colors.black,
-                        child: _buildPreviewContent(matrix),
-                      ),
-                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
-                        IgnorePointer(
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_overlaySticker.isNotEmpty)
-                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
-                                if (_overlayText.trim().isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.48),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Text(
-                                      _overlayText,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: _overlayTextColor,
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
+                child: LayoutBuilder(
+                  builder: (_, constraints) {
+                    final frameW = math.max(1.0, constraints.maxWidth);
+                    final frameH = math.max(1.0, constraints.maxHeight);
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                            color: Colors.black,
+                            child: _buildPreviewContent(matrix, frameW, frameH),
                           ),
-                        ),
-                    ],
-                  ),
+                          if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
+                            Align(
+                              alignment: Alignment(
+                                (_overlayX * 2 - 1).clamp(-0.9, 0.9),
+                                (_overlayY * 2 - 1).clamp(-0.85, 0.85),
+                              ),
+                              child: GestureDetector(
+                                onScaleStart: (_) => _baseOverlayScale = _overlayScale,
+                                onScaleUpdate: (d) {
+                                  setState(() {
+                                    _overlayX = (_overlayX + d.focalPointDelta.dx / frameW)
+                                        .clamp(0.08, 0.92);
+                                    _overlayY = (_overlayY + d.focalPointDelta.dy / frameH)
+                                        .clamp(0.10, 0.90);
+                                    if (d.scale != 1.0) {
+                                      _overlayScale =
+                                          (_baseOverlayScale * d.scale).clamp(0.5, 2.6);
+                                    }
+                                  });
+                                },
+                                child: Transform.scale(
+                                  scale: _overlayScale,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (_overlaySticker.isNotEmpty)
+                                        Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
+                                      if (_overlayText.trim().isNotEmpty)
+                                        Container(
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 24,
+                                            vertical: 6,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(alpha: 0.48),
+                                            borderRadius: BorderRadius.circular(14),
+                                          ),
+                                          child: Text(
+                                            _overlayText,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: _overlayTextColor,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -3476,7 +3661,7 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
     );
   }
 
-  Widget _buildPreviewContent(List<double>? matrix) {
+  Widget _buildPreviewContent(List<double>? matrix, double frameW, double frameH) {
     Widget content;
     if (_hasVideo) {
       final ctrl = widget.videoController!;
@@ -3500,8 +3685,10 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
               ),
             ),
             if (!ctrl.value.isPlaying)
-              const Center(
-                child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 56),
+              const IgnorePointer(
+                child: Center(
+                  child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 56),
+                ),
               ),
           ],
         ),
@@ -3518,9 +3705,49 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
     }
 
     if (matrix != null) {
-      return ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: content);
+      content = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: content);
     }
-    return content;
+
+    return GestureDetector(
+      onDoubleTap: () => setState(() {
+        _mediaZoom = 1.0;
+        _mediaOffsetX = 0.0;
+        _mediaOffsetY = 0.0;
+      }),
+      onScaleStart: (_) {
+        _baseMediaZoom = _mediaZoom;
+        _baseMediaOffset = Offset(_mediaOffsetX, _mediaOffsetY);
+      },
+      onScaleUpdate: (details) {
+        setState(() {
+          if (details.scale != 1.0) {
+            _mediaZoom = (_baseMediaZoom * details.scale).clamp(0.75, 3.2);
+          }
+          if (_mediaZoom > 1.01) {
+            final maxShift = 0.45 * (_mediaZoom - 1.0);
+            _mediaOffsetX = (_baseMediaOffset.dx +
+                    (details.focalPointDelta.dx / frameW) * 1.4)
+                .clamp(-maxShift, maxShift);
+            _mediaOffsetY = (_baseMediaOffset.dy +
+                    (details.focalPointDelta.dy / frameH) * 1.4)
+                .clamp(-maxShift, maxShift);
+            _baseMediaOffset = Offset(_mediaOffsetX, _mediaOffsetY);
+          } else {
+            _mediaOffsetX = 0.0;
+            _mediaOffsetY = 0.0;
+          }
+        });
+      },
+      child: ClipRect(
+        child: Transform.translate(
+          offset: Offset(_mediaOffsetX * frameW, _mediaOffsetY * frameH),
+          child: Transform.scale(
+            scale: _mediaZoom,
+            child: content,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildToolPanel() {

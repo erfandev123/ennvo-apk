@@ -11,6 +11,7 @@ class LocalPushNotificationService {
 
   static const String _messagesChannelId = 'ennvo_messages';
   static const String _activityChannelId = 'ennvo_activity';
+  static const String _callsChannelId = 'ennvo_calls';
 
   Future<void> init() async {
     if (_initialized) return;
@@ -38,6 +39,14 @@ class LocalPushNotificationService {
             importance: Importance.defaultImportance,
           ),
         );
+        await androidPlugin.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _callsChannelId,
+            'Voice & Video Calls',
+            description: 'Incoming audio and video call notifications from Ennvo friends',
+            importance: Importance.max,
+          ),
+        );
         await androidPlugin.requestNotificationsPermission();
       }
       _initialized = true;
@@ -50,23 +59,34 @@ class LocalPushNotificationService {
     required int id,
     required String title,
     required String body,
-    required String kind, // 'message' | 'activity'
+    required String kind, // 'message' | 'activity' | 'call'
     String? payload,
   }) async {
     if (!_initialized) {
       await init();
     }
     try {
+      final isCall = kind == 'call';
       final isMessage = kind == 'message';
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          isMessage ? _messagesChannelId : _activityChannelId,
-          isMessage ? 'Messages' : 'Activity & Followers',
-          channelDescription: isMessage
-              ? 'Direct and group message notifications from Ennvo friends'
-              : 'Likes, comments, reposts, mentions, and new followers',
-          importance: isMessage ? Importance.high : Importance.defaultImportance,
-          priority: isMessage ? Priority.high : Priority.defaultPriority,
+          isCall
+              ? _callsChannelId
+              : (isMessage ? _messagesChannelId : _activityChannelId),
+          isCall
+              ? 'Voice & Video Calls'
+              : (isMessage ? 'Messages' : 'Activity & Followers'),
+          channelDescription: isCall
+              ? 'Incoming audio and video call notifications from Ennvo friends'
+              : (isMessage
+                  ? 'Direct and group message notifications from Ennvo friends'
+                  : 'Likes, comments, reposts, mentions, and new followers'),
+          importance: isCall
+              ? Importance.max
+              : (isMessage ? Importance.high : Importance.defaultImportance),
+          priority: isCall
+              ? Priority.max
+              : (isMessage ? Priority.high : Priority.defaultPriority),
           icon: '@mipmap/ic_launcher',
         ),
       );

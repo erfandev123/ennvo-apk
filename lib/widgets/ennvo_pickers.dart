@@ -123,7 +123,7 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _debounce;
   int _tab = 0; // 0 = Discover, 1 = Saved
-  List<EnnvoSongItem> _tracks = SavedSongsService.curatedSongs;
+  List<EnnvoSongItem> _tracks = const [];
   List<EnnvoSongItem> _saved = const [];
   bool _loading = true;
 
@@ -133,18 +133,34 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
   @override
   void initState() {
     super.initState();
+    final cached = SavedSongsService.instance.cachedAppSongs;
+    if (cached.isNotEmpty) {
+      _tracks = cached;
+      _loading = false;
+    }
     _loadInitial();
   }
 
   Future<void> _loadInitial() async {
-    final results = await Future.wait([
-      SavedSongsService.instance.searchOnlineSongs(''),
+    final fast = await Future.wait([
+      SavedSongsService.instance.getAppSongs(),
       SavedSongsService.instance.getSavedSongs(),
     ]);
     if (!mounted) return;
+    if (fast[0].isNotEmpty || fast[1].isNotEmpty) {
+      setState(() {
+        if (fast[0].isNotEmpty) _tracks = fast[0];
+        _saved = fast[1];
+        _loading = false;
+      });
+    } else {
+      setState(() => _saved = fast[1]);
+    }
+
+    final merged = await SavedSongsService.instance.searchOnlineSongs('');
+    if (!mounted) return;
     setState(() {
-      _tracks = results[0];
-      _saved = results[1];
+      _tracks = merged;
       _loading = false;
     });
   }

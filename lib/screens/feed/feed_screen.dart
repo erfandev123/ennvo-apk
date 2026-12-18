@@ -60,6 +60,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   bool _routeVisible = true;
   String? _focusedPostId;
   Timer? _focusDebounce;
+  int _lastFocusEvalMs = 0;
 
   @override
   void initState() {
@@ -125,8 +126,16 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   }
 
   void _scheduleFocusEvaluation() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastFocusEvalMs >= 95) {
+      _lastFocusEvalMs = now;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFrontPost());
+    }
     _focusDebounce?.cancel();
-    _focusDebounce = Timer(const Duration(milliseconds: 180), _evaluateFrontPost);
+    _focusDebounce = Timer(const Duration(milliseconds: 120), () {
+      _lastFocusEvalMs = DateTime.now().millisecondsSinceEpoch;
+      _evaluateFrontPost();
+    });
   }
 
   void _evaluateFrontPost() {

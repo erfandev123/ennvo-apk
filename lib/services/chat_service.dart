@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
@@ -10,10 +13,47 @@ class ChatService {
   ChatService._();
   static final ChatService instance = ChatService._();
 
+  static const String _rtdbBaseUrl = 'https://ennvo-6c01c-default-rtdb.firebaseio.com';
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   List<String> _cachedRecentPeerIds = const [];
   final ValueNotifier<Set<String>> clearedActivityIds = ValueNotifier<Set<String>>(const {});
   final ValueNotifier<Set<String>> clearedUnreadConvIds = ValueNotifier<Set<String>>(const {});
+
+  Future<String?> _idToken() async {
+    try {
+      return await FirebaseAuth.instance.currentUser?.getIdToken();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _rtdbPut(String path, Map<String, dynamic> data) async {
+    try {
+      final token = await _idToken();
+      final q = (token != null && token.isNotEmpty) ? '?auth=$token' : '';
+      await http
+          .put(
+            Uri.parse('$_rtdbBaseUrl/$path.json$q'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(data),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
+  Future<void> _rtdbPatch(String path, Map<String, dynamic> data) async {
+    try {
+      final token = await _idToken();
+      final q = (token != null && token.isNotEmpty) ? '?auth=$token' : '';
+      await http
+          .patch(
+            Uri.parse('$_rtdbBaseUrl/$path.json$q'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(data),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
 
   List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
 
@@ -348,6 +388,7 @@ class ChatService {
     String? fileName,
     int? fileSizeBytes,
     int? audioDurationSec,
+    List<double> waveform = const [],
     String? stickerType,
     String? postId,
     String? postPreviewText,
@@ -364,8 +405,10 @@ class ChatService {
 
     final convRef = _db.collection('conversations').doc(conversationId);
     final msgRef = convRef.collection('messages').doc();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
 
-    await msgRef.set({
+    final msgPayload = <String, dynamic>{
+      'id': msgRef.id,
       'senderId': sender.uid,
       'type': type,
       'content': clean,
@@ -374,6 +417,7 @@ class ChatService {
       if (fileName != null) 'fileName': fileName,
       if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
       if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+      if (waveform.isNotEmpty) 'waveform': waveform,
       if (stickerType != null) 'stickerType': stickerType,
       if (postId != null) 'postId': postId,
       if (postPreviewText != null) 'postPreviewText': postPreviewText,
@@ -388,7 +432,9 @@ class ChatService {
       'seenBy': const <String>[],
       'status': 'sent',
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    };
+
+    await msgRef.set(msgPayload);
 
     final preview = postId != null
         ? (type == 'reel' ? 'Sent a reel' : 'Shared a post')
@@ -413,6 +459,33 @@ class ChatService {
       'updatedAt': FieldValue.serverTimestamp(),
       if (recipientId.isNotEmpty) 'unreadCount.$recipientId': FieldValue.increment(1),
     }, SetOptions(merge: true));
+
+    // Real-time RTDB dual-sync (non-blocking)
+    final rtdbMsg = Map<String, dynamic>.from(msgPayload)..['createdAt'] = nowMs;
+    unawaited(_rtdbPut('chats/$conversationId/messages/${msgRef.id}', rtdbMsg));
+    unawaited(_rtdbPatch('chats/$conversationId/meta', {
+      'lastMessage': preview,
+      'lastMessageType': type,
+      'lastSenderId': sender.uid,
+      'updatedAt': nowMs,
+    }));
+
+    // Real notification write for direct recipient
+    if (recipientId.isNotEmpty && recipientId != sender.uid) {
+      unawaited(
+        _db.collection('notifications').doc(recipientId).collection('items').add({
+          'type': 'message',
+          'targetType': 'chat',
+          'actorId': sender.uid,
+          'actorName': sender.name,
+          'actorAvatar': sender.avatar,
+          'content': preview,
+          'targetId': conversationId,
+          'isRead': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        }).catchError((_) {}),
+      );
+    }
   }
 
   Future<void> sendPostToFriend({
@@ -455,9 +528,11 @@ class ChatService {
         userId.startsWith('demo-')) {
       return;
     }
+    final ts = isTyping ? DateTime.now().millisecondsSinceEpoch : 0;
+    unawaited(_rtdbPatch('chats/$conversationId/typingBy', {userId: ts}));
     try {
       await _db.collection('conversations').doc(conversationId).update({
-        'typingBy.$userId': isTyping ? DateTime.now().millisecondsSinceEpoch : 0,
+        'typingBy.$userId': ts,
       });
     } catch (_) {}
   }
@@ -635,25 +710,129 @@ class ChatService {
     });
   }
 
-  Future<void> logCallAttempt({
+  Future<CallSession> startCallSession({
     required EnnvoUser caller,
     required String calleeId,
     required String conversationId,
     required bool isVideo,
   }) async {
-    if (caller.isDemo || conversationId.startsWith('demo-')) return;
+    final now = DateTime.now();
+    if (caller.isDemo || conversationId.startsWith('demo-')) {
+      return CallSession(
+        id: 'demo-call-${now.millisecondsSinceEpoch}',
+        callerId: caller.uid,
+        callerName: caller.name,
+        callerAvatar: caller.avatar,
+        calleeId: calleeId,
+        conversationId: conversationId,
+        isVideo: isVideo,
+        status: 'ringing',
+        createdAt: now,
+      );
+    }
+
+    final ref = _db.collection('calls').doc();
+    final session = CallSession(
+      id: ref.id,
+      callerId: caller.uid,
+      callerName: caller.name,
+      callerAvatar: caller.avatar,
+      calleeId: calleeId,
+      conversationId: conversationId,
+      isVideo: isVideo,
+      status: 'ringing',
+      createdAt: now,
+    );
+
     try {
-      await _db.collection('calls').add({
+      await ref.set({
+        'id': ref.id,
         'callerId': caller.uid,
         'callerName': caller.name,
         'callerAvatar': caller.avatar,
         'calleeId': calleeId,
         'conversationId': conversationId,
         'type': isVideo ? 'video' : 'audio',
+        'isVideo': isVideo,
         'status': 'ringing',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      unawaited(_rtdbPut('calls/$calleeId/${ref.id}', session.toMap()));
+      unawaited(_rtdbPut('call_sessions/${ref.id}', session.toMap()));
     } catch (_) {}
+    return session;
+  }
+
+  Future<void> updateCallStatus({
+    required String callId,
+    required String calleeId,
+    required String status,
+  }) async {
+    if (callId.isEmpty || callId.startsWith('demo-')) return;
+    try {
+      await _db.collection('calls').doc(callId).set({
+        'status': status,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      unawaited(_rtdbPatch('call_sessions/$callId', {'status': status}));
+      if (calleeId.isNotEmpty) {
+        unawaited(_rtdbPatch('calls/$calleeId/$callId', {'status': status}));
+      }
+    } catch (_) {}
+  }
+
+  Stream<CallSession?> subscribeCallSession(String callId) {
+    if (callId.isEmpty || callId.startsWith('demo-')) {
+      return const Stream.empty();
+    }
+    return _db.collection('calls').doc(callId).snapshots().map((snap) {
+      if (!snap.exists) return null;
+      return CallSession.fromDoc(snap);
+    });
+  }
+
+  Stream<CallSession?> subscribeIncomingCalls(String myUid) {
+    if (myUid.isEmpty || myUid.startsWith('demo-')) {
+      return const Stream.empty();
+    }
+    return _db
+        .collection('calls')
+        .where('calleeId', isEqualTo: myUid)
+        .where('status', isEqualTo: 'ringing')
+        .snapshots()
+        .map((snap) {
+      if (snap.docs.isEmpty) return null;
+      final now = DateTime.now();
+      final sessions = snap.docs
+          .map(CallSession.fromDoc)
+          .where((s) {
+            final ts = s.createdAt;
+            if (ts == null) return true;
+            return now.difference(ts).inSeconds.abs() <= 90;
+          })
+          .toList();
+      if (sessions.isEmpty) return null;
+      sessions.sort((a, b) {
+        final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        return tb.compareTo(ta);
+      });
+      return sessions.first;
+    });
+  }
+
+  Future<void> logCallAttempt({
+    required EnnvoUser caller,
+    required String calleeId,
+    required String conversationId,
+    required bool isVideo,
+  }) async {
+    await startCallSession(
+      caller: caller,
+      calleeId: calleeId,
+      conversationId: conversationId,
+      isVideo: isVideo,
+    );
   }
 
   Future<ChatConversation> createGroupConversation({
