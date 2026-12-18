@@ -859,12 +859,12 @@ List<EnnvoSongItem> extractSongsFromPosts(List<ReelPost> posts) {
   final byKey = <String, EnnvoSongItem>{};
   final order = <String>[];
   for (final p in posts) {
-    final title = (p.songTitle ?? '').trim();
+    final title = p.songTitle.trim();
     final url = (p.songUrl ?? '').trim();
     if (title.isEmpty && url.isEmpty) continue;
     final resolvedTitle = title.isNotEmpty ? title : 'Original Audio';
-    final resolvedArtist = (p.songArtist ?? '').trim().isNotEmpty
-        ? p.songArtist!.trim()
+    final resolvedArtist = p.songArtist.trim().isNotEmpty
+        ? p.songArtist.trim()
         : (p.authorName.trim().isNotEmpty ? p.authorName.trim() : 'Ennvo Creator');
     final item = EnnvoSongItem(
       id: 'post_${p.id}',
