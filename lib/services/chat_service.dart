@@ -483,7 +483,7 @@ class ChatService {
           'targetId': conversationId,
           'isRead': false,
           'createdAt': FieldValue.serverTimestamp(),
-        }).catchError((_) {}),
+        }).then<void>((_) {}, onError: (_) {}),
       );
     }
   }

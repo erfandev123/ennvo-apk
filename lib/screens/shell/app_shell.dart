@@ -635,7 +635,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                             imageUrl: incomingCall.callerAvatar,
                             fallbackName: incomingCall.callerName,
                             radius: 22,
-                            ringColor: EnnvoColors.onlineGreen,
+                            ringColor: EnnvoColors.success,
                             ringWidth: 2,
                           ),
                           const SizedBox(width: 12),
