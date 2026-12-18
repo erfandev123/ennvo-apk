@@ -15,6 +15,7 @@ import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
+import '../../widgets/feed_post_full_screen.dart';
 import '../reels/reels_screen.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -112,6 +113,21 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _load() async {
+    final cachedResults = await Future.wait([
+      SearchService.instance.loadCachedUsersDirectory(),
+      SearchService.instance.loadCachedDiscoverPosts(),
+    ]);
+    final cachedUsers = cachedResults[0] as List<EnnvoUser>;
+    final cachedPosts = cachedResults[1] as List<ReelPost>;
+    if (mounted && (cachedUsers.isNotEmpty || cachedPosts.isNotEmpty)) {
+      setState(() {
+        if (cachedUsers.isNotEmpty) _users = cachedUsers;
+        if (cachedPosts.isNotEmpty) _posts = cachedPosts;
+        _loading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFocusedItem());
+    }
+
     List<EnnvoUser> fetchedUsers = _users;
     List<ReelPost> fetchedPosts = const [];
     try {
@@ -125,7 +141,9 @@ class _SearchScreenState extends State<SearchScreen> {
     if (!mounted) return;
     final resolvedPosts = fetchedPosts.isNotEmpty
         ? fetchedPosts
-        : [...FeedService.fallbackFeedPosts, ...ReelsService.fallbackShowcaseReels];
+        : (_posts.isNotEmpty
+            ? _posts
+            : [...FeedService.fallbackFeedPosts, ...ReelsService.fallbackShowcaseReels]);
     setState(() {
       if (fetchedUsers.isNotEmpty) _users = fetchedUsers;
       _posts = resolvedPosts;
@@ -618,126 +636,19 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _openPostDetailModal(ReelPost post) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final similarPosts = findSimilarDiscoveryPosts(post, _posts, limit: 12);
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.84,
-        minChildSize: 0.45,
-        maxChildSize: 1.0,
-        expand: false,
-        builder: (sheetCtx, scrollController) => Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: isDark
-                  ? const [Color(0xFF0E1A30), EnnvoColors.darkCanvas]
-                  : const [Color(0xFFEFF6FF), Colors.white],
-            ),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: ListView(
-              controller: scrollController,
-              padding: const EdgeInsets.only(bottom: 32),
-              children: [
-                const SizedBox(height: 10),
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white24 : Colors.black26,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                FeedPostCard(
-                  post: post,
-                  currentUser: widget.currentUser,
-                  isFollowingAuthor: _followingIds.contains(post.authorId),
-                  isFocusedPost: true,
-                  onOpenProfile: (u) {
-                    Navigator.of(ctx).pop();
-                    widget.onOpenProfile(u);
-                  },
-                  onHashtagTap: (tag) {
-                    Navigator.of(ctx).pop();
-                    _queryCtrl.text = tag.replaceFirst('#', '');
-                    setState(() => _selectedTab = 'All');
-                  },
-                ),
-                if (similarPosts.isNotEmpty) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                    child: Text(
-                      'More like this',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            children: [
-                              for (var i = 0; i < similarPosts.length; i += 2)
-                                _PinterestPostPinCard(
-                                  post: similarPosts[i],
-                                  tall: i % 4 == 0,
-                                  onTap: () {
-                                    Navigator.of(ctx).pop();
-                                    if (similarPosts[i].type == 'reel') {
-                                      _openReelViewer([similarPosts[i]], 0);
-                                    } else {
-                                      _openPostDetailModal(similarPosts[i]);
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              for (var i = 1; i < similarPosts.length; i += 2)
-                                _PinterestPostPinCard(
-                                  post: similarPosts[i],
-                                  tall: i % 4 == 3,
-                                  onTap: () {
-                                    Navigator.of(ctx).pop();
-                                    if (similarPosts[i].type == 'reel') {
-                                      _openReelViewer([similarPosts[i]], 0);
-                                    } else {
-                                      _openPostDetailModal(similarPosts[i]);
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FeedPostFullScreenPage(
+          post: post,
+          currentUser: widget.currentUser,
+          followingIds: _followingIds,
+          onOpenProfile: widget.onOpenProfile,
+          similarPosts: similarPosts,
+          onHashtagTap: (tag) {
+            _queryCtrl.text = tag.replaceFirst('#', '');
+            setState(() => _selectedTab = 'All');
+          },
         ),
       ),
     );

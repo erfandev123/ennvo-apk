@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui';
+import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../services/reels_service.dart';
@@ -296,10 +297,13 @@ String formatActivityBody({
       if (isRepost) return 'liked your repost';
       if (isComment) return 'liked your comment';
       if (isReel) return 'liked your reel';
+      if (target == 'post') return 'liked your post';
       return 'liked your video';
     case 'comment':
       if (isStory) return 'replied to your story';
-      return isReel ? 'commented on your reel' : 'commented on your video';
+      if (isReel) return 'commented on your reel';
+      if (target == 'post') return 'commented on your post';
+      return 'commented on your video';
     case 'reply':
       if (isRepost) return 'replied to your repost';
       return 'replied to your comment';
@@ -761,4 +765,46 @@ List<SavedAccountEntry> removeSavedAccount(
   if (target.isEmpty) return entries;
   return entries.where((e) => e.user.uid != target).toList();
 }
+
+String formatChatReceiptStatus(ChatMessage message, {String peerId = ''}) {
+  if (message.id.startsWith('local_') || message.status == 'sending') {
+    return 'Sending';
+  }
+  if (message.status == 'failed') return 'Failed';
+  final target = peerId.trim();
+  final isSeen = message.status == 'seen' ||
+      (target.isEmpty
+          ? message.seenBy.isNotEmpty
+          : message.seenBy.contains(target));
+  if (isSeen) return 'Seen';
+  final isDelivered = message.status == 'delivered' ||
+      (target.isEmpty
+          ? message.deliveredTo.isNotEmpty
+          : message.deliveredTo.contains(target));
+  if (isDelivered) return 'Delivered';
+  return 'Sent';
+}
+
+({String text, bool truncated}) formatReelCaptionPreview(
+  String raw, {
+  bool expanded = false,
+  int maxChars = 76,
+}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return (text: '', truncated: false);
+  final singleLine = trimmed.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (singleLine.length <= maxChars) {
+    return (text: expanded ? trimmed : singleLine, truncated: false);
+  }
+  if (expanded) {
+    return (text: trimmed, truncated: true);
+  }
+  var cut = singleLine.substring(0, maxChars).trimRight();
+  final lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > (maxChars * 0.58).floor()) {
+    cut = cut.substring(0, lastSpace).trimRight();
+  }
+  return (text: cut, truncated: true);
+}
+
 

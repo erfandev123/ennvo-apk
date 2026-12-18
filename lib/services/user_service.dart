@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
@@ -100,6 +102,79 @@ class UserService {
     }
   }
 
+  Future<EnnvoUser?> loadCachedUser(String uid) async {
+    if (uid.isEmpty) return null;
+    final mem = liveUsers.value[uid];
+    if (mem != null) return mem;
+    if (uid.startsWith('demo-')) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ennvo_cached_user_$uid');
+      final parsed = EnnvoUser.fromJsonString(raw);
+      if (parsed != null) {
+        publishUser(parsed);
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveCachedUserDoc(EnnvoUser user) async {
+    if (user.uid.isEmpty || user.isDemo) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('ennvo_cached_user_${user.uid}', user.toJsonString());
+    } catch (_) {}
+  }
+
+  Future<List<ReelPost>> _loadCachedPostList(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(key);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((m) => ReelPost.fromMap(Map<String, dynamic>.from(m)))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _saveCachedPostList(String key, List<ReelPost> posts) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        key,
+        jsonEncode(posts.take(40).map((e) => e.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<List<ReelPost>> loadCachedUserPosts(String uid) async {
+    if (uid.isEmpty) return const [];
+    if (uid.startsWith('demo-')) {
+      return [
+        ...FeedService.fallbackFeedPosts.where((p) => p.authorId == uid),
+        ...ReelsService.fallbackShowcaseReels.where((r) => r.authorId == uid),
+      ];
+    }
+    return _loadCachedPostList('ennvo_cached_user_posts_$uid');
+  }
+
+  Future<List<ReelPost>> loadCachedUserReposts(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return const [];
+    return _loadCachedPostList('ennvo_cached_user_reposts_$uid');
+  }
+
+  Future<List<ReelPost>> loadCachedSavedPosts(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return const [];
+    return _loadCachedPostList('ennvo_cached_user_saved_$uid');
+  }
+
   Stream<EnnvoUser?> subscribeUser(String uid) {
     if (uid.isEmpty || uid.startsWith('demo-')) {
       return Stream.value(liveUsers.value[uid]);
@@ -108,6 +183,7 @@ class UserService {
       if (!snap.exists) return null;
       final user = EnnvoUser.fromDoc(snap);
       publishUser(user);
+      _saveCachedUserDoc(user);
       return user;
     });
   }
@@ -119,6 +195,7 @@ class UserService {
       if (!snap.exists) return null;
       final user = EnnvoUser.fromDoc(snap);
       publishUser(user);
+      _saveCachedUserDoc(user);
       return user;
     } catch (_) {
       return liveUsers.value[uid];
@@ -145,9 +222,10 @@ class UserService {
         final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
         return tb.compareTo(ta);
       });
+      _saveCachedPostList('ennvo_cached_user_posts_$uid', list);
       return list;
     } catch (_) {
-      return const [];
+      return loadCachedUserPosts(uid);
     }
   }
 
@@ -176,9 +254,10 @@ class UserService {
       for (final item in fetched) {
         if (item != null) results.add(item);
       }
+      _saveCachedPostList('ennvo_cached_user_reposts_$uid', results);
       return results;
     } catch (_) {
-      return const [];
+      return loadCachedUserReposts(uid);
     }
   }
 
@@ -198,9 +277,11 @@ class UserService {
           return pSnap.exists ? ReelPost.fromDoc(pSnap) : null;
         }),
       );
-      return fetched.whereType<ReelPost>().toList();
+      final list = fetched.whereType<ReelPost>().toList();
+      _saveCachedPostList('ennvo_cached_user_saved_$uid', list);
+      return list;
     } catch (_) {
-      return const [];
+      return loadCachedSavedPosts(uid);
     }
   }
 

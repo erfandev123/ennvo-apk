@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'models/ennvo_user.dart';
 import 'screens/auth/auth_screen.dart';
 import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
+import 'services/local_push_notification_service.dart';
 import 'theme/ennvo_theme.dart';
 import 'utils/discovery_logic.dart';
 import 'widgets/ennvo_icons.dart';
@@ -37,6 +39,7 @@ Future<void> main() async {
   }
 
   final prefs = await SharedPreferences.getInstance();
+  unawaited(LocalPushNotificationService.instance.init());
   final cachedUser = await AuthService.instance.getCachedUser();
   final isDark = prefs.getBool('ennvo_dark_mode') ?? false;
   final navStyle = prefs.getString('ennvo_nav_style') ?? 'classic';

@@ -28,7 +28,7 @@ import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
 import '../../widgets/ennvo_skeletons.dart';
-import '../../widgets/feed_post_card.dart';
+import '../../widgets/feed_post_full_screen.dart';
 import '../reels/reels_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -56,6 +56,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final AudioRecorder _audioRecorder = AudioRecorder();
 
   final List<ChatMessage> _optimistic = [];
+  List<ChatMessage> _cachedMessages = const [];
   List<ChatMessage> _latestMessages = const [];
 
   late ChatConversation _conv;
@@ -78,6 +79,10 @@ class _ChatScreenState extends State<ChatScreen> {
   int _recordSec = 0;
   Timer? _recordTimer;
   Timer? _ampTimer;
+  Timer? _typingTimer;
+  bool _isTypingLocal = false;
+  String _lastDeliveredSyncKey = '';
+  String _lastSeenSyncKey = '';
   final List<double> _voiceLevels = List<double>.filled(20, 0.22);
 
   String get _peerId => _conv.otherParticipantId(widget.currentUser.uid);
@@ -88,12 +93,24 @@ class _ChatScreenState extends State<ChatScreen> {
     _conv = widget.conversation;
     InAppNotificationService.instance.setActiveConversation(_conv.id);
     ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
+    _hydrateCachedMessages();
     _convSub = ChatService.instance.subscribeConversation(_conv.id).listen((updated) {
       if (mounted && updated != null) setState(() => _conv = updated);
     });
     _msgCtrl.addListener(_onTextChanged);
     _loadPeer();
     _loadStickers();
+  }
+
+  Future<void> _hydrateCachedMessages() async {
+    final cached = await ChatService.instance.loadCachedMessages(_conv.id);
+    if (!mounted || cached.isEmpty) return;
+    setState(() {
+      _cachedMessages = cached;
+      if (_latestMessages.isEmpty) {
+        _latestMessages = cached;
+      }
+    });
   }
 
   Future<void> _loadPeer() async {
@@ -116,6 +133,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onTextChanged() {
     final text = _msgCtrl.text;
+    _handleTypingSignal(text);
     final catalog = _allStickers.isNotEmpty ? _allStickers : EnnvoStickerService.builtInStickers;
     final suggestions = text.trim().isEmpty
         ? const <EnnvoStickerItem>[]
@@ -129,9 +147,53 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _handleTypingSignal(String rawText) {
+    final hasText = rawText.trim().isNotEmpty;
+    if (!hasText) {
+      _typingTimer?.cancel();
+      if (_isTypingLocal) {
+        _isTypingLocal = false;
+        ChatService.instance.setTypingStatus(
+          conversationId: _conv.id,
+          userId: widget.currentUser.uid,
+          isTyping: false,
+        );
+      }
+      return;
+    }
+    if (!_isTypingLocal) {
+      _isTypingLocal = true;
+      ChatService.instance.setTypingStatus(
+        conversationId: _conv.id,
+        userId: widget.currentUser.uid,
+        isTyping: true,
+      );
+    }
+    _typingTimer?.cancel();
+    _typingTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (_isTypingLocal) {
+        _isTypingLocal = false;
+        ChatService.instance.setTypingStatus(
+          conversationId: _conv.id,
+          userId: widget.currentUser.uid,
+          isTyping: false,
+        );
+      }
+    });
+  }
+
   @override
   void dispose() {
     InAppNotificationService.instance.setActiveConversation(null);
+    _typingTimer?.cancel();
+    if (_isTypingLocal) {
+      _isTypingLocal = false;
+      ChatService.instance.setTypingStatus(
+        conversationId: _conv.id,
+        userId: widget.currentUser.uid,
+        isTyping: false,
+      );
+    }
     _convSub?.cancel();
     _recordTimer?.cancel();
     _ampTimer?.cancel();
@@ -175,6 +237,15 @@ class _ChatScreenState extends State<ChatScreen> {
     if (content.isEmpty && mediaUrl == null && albumUrls.isEmpty) return;
 
     final replySnapshot = _replyTo;
+    _typingTimer?.cancel();
+    if (_isTypingLocal) {
+      _isTypingLocal = false;
+      ChatService.instance.setTypingStatus(
+        conversationId: _conv.id,
+        userId: widget.currentUser.uid,
+        isTyping: false,
+      );
+    }
     if (overrideContent == null) {
       _msgCtrl.clear();
     }
@@ -681,24 +752,12 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isDark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (_) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 12, bottom: 24),
-          child: SingleChildScrollView(
-            child: FeedPostCard(
-              post: post,
-              currentUser: widget.currentUser,
-              isFollowingAuthor: false,
-              onOpenProfile: widget.onOpenProfile ?? (_) {},
-            ),
-          ),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FeedPostFullScreenPage(
+          post: post,
+          currentUser: widget.currentUser,
+          onOpenProfile: widget.onOpenProfile ?? (_) {},
         ),
       ),
     );
@@ -784,14 +843,21 @@ class _ChatScreenState extends State<ChatScreen> {
                         ],
                       ),
                       Text(
-                        _conv.isGroup
-                            ? '${_conv.participantIds.length} members'
-                            : ((livePeer?.isOnline ?? false) ? 'Active now' : 'Ennvo Chat'),
+                        _conv.isPeerTyping(widget.currentUser.uid)
+                            ? 'Typing...'
+                            : (_conv.isGroup
+                                ? '${_conv.participantIds.length} members'
+                                : ((livePeer?.isOnline ?? false) ? 'Active now' : 'Ennvo Chat')),
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: (!_conv.isGroup && (livePeer?.isOnline ?? false))
-                              ? EnnvoColors.success
-                              : muted,
+                          fontWeight: _conv.isPeerTyping(widget.currentUser.uid)
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: _conv.isPeerTyping(widget.currentUser.uid)
+                              ? EnnvoColors.primaryBlue
+                              : ((!_conv.isGroup && (livePeer?.isOnline ?? false))
+                                  ? EnnvoColors.success
+                                  : muted),
                         ),
                       ),
                     ],
@@ -805,14 +871,25 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.only(right: 6),
               child: GestureDetector(
                 onTap: () => _startCall(isVideo: false),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.2 : 0.11),
-                    shape: BoxShape.circle,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
+                        ),
+                      ),
+                      child: const Icon(Icons.call_rounded, color: EnnvoColors.primaryBlue, size: 19),
+                    ),
                   ),
-                  child: const Icon(Icons.call_rounded, color: EnnvoColors.primaryBlue, size: 19),
                 ),
               ),
             ),
@@ -820,14 +897,25 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.only(right: 4),
               child: GestureDetector(
                 onTap: () => _startCall(isVideo: true),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.2 : 0.11),
-                    shape: BoxShape.circle,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
+                        ),
+                      ),
+                      child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 20),
+                    ),
                   ),
-                  child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 21),
                 ),
               ),
             ),
@@ -849,7 +937,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: StreamBuilder<List<ChatMessage>>(
                     stream: ChatService.instance.subscribeMessages(_conv.id),
                     builder: (context, snapshot) {
-                      final remote = snapshot.data ?? const <ChatMessage>[];
+                      final remote = (snapshot.hasData && snapshot.data!.isNotEmpty)
+                          ? snapshot.data!
+                          : (snapshot.connectionState == ConnectionState.waiting
+                              ? _cachedMessages
+                              : (snapshot.data ?? const <ChatMessage>[]));
                       final remoteKeys = remote.map((m) => '${m.senderId}:${m.type}:${m.content}').toSet();
                       final pending = _optimistic
                           .where((o) => !remoteKeys.contains('${o.senderId}:${o.type}:${o.content}'))
@@ -859,11 +951,59 @@ class _ChatScreenState extends State<ChatScreen> {
                           .toList();
                       _latestMessages = messages;
 
-                      if (snapshot.connectionState == ConnectionState.waiting && messages.isEmpty) {
+                      if (snapshot.hasData && snapshot.data!.isNotEmpty) {
+                        final liveRemote = snapshot.data!;
+                        final incomingUndelivered = liveRemote
+                            .where((m) =>
+                                m.senderId != widget.currentUser.uid &&
+                                !m.id.startsWith('local_') &&
+                                !m.deliveredTo.contains(widget.currentUser.uid))
+                            .toList();
+                        final incomingUnseen = liveRemote
+                            .where((m) =>
+                                m.senderId != widget.currentUser.uid &&
+                                !m.id.startsWith('local_') &&
+                                !m.seenBy.contains(widget.currentUser.uid))
+                            .toList();
+                        if (incomingUndelivered.isNotEmpty) {
+                          final key = '${incomingUndelivered.length}:${incomingUndelivered.last.id}';
+                          if (key != _lastDeliveredSyncKey) {
+                            _lastDeliveredSyncKey = key;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted) return;
+                              ChatService.instance.markMessagesDelivered(
+                                conversationId: _conv.id,
+                                myUid: widget.currentUser.uid,
+                                messages: liveRemote,
+                              );
+                            });
+                          }
+                        }
+                        if (incomingUnseen.isNotEmpty) {
+                          final key = '${incomingUnseen.length}:${incomingUnseen.last.id}';
+                          if (key != _lastSeenSyncKey) {
+                            _lastSeenSyncKey = key;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted) return;
+                              ChatService.instance.markMessagesSeen(
+                                conversationId: _conv.id,
+                                myUid: widget.currentUser.uid,
+                                messages: liveRemote,
+                              );
+                            });
+                          }
+                        }
+                      }
+
+                      final peerTyping = _conv.isPeerTyping(widget.currentUser.uid);
+
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          messages.isEmpty &&
+                          !peerTyping) {
                         return const EnnvoConversationSkeletonList(count: 6);
                       }
 
-                      if (messages.isEmpty) {
+                      if (messages.isEmpty && !peerTyping) {
                         return Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -881,8 +1021,14 @@ class _ChatScreenState extends State<ChatScreen> {
                       return ListView.builder(
                         controller: _scrollCtrl,
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-                        itemCount: messages.length,
+                        itemCount: messages.length + (peerTyping ? 1 : 0),
                         itemBuilder: (_, idx) {
+                          if (peerTyping && idx == messages.length) {
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: _TypingIndicatorBubble(isDark: isDark),
+                            );
+                          }
                           final m = messages[idx];
                           final isMe = m.senderId == widget.currentUser.uid;
                           final isSticker = m.type == 'sticker' || m.type == 'gif';
@@ -894,131 +1040,217 @@ class _ChatScreenState extends State<ChatScreen> {
                                       ? EnnvoColors.darkCard.withValues(alpha: 0.94)
                                       : Colors.white.withValues(alpha: 0.96)));
                           final textColor = isMe ? Colors.white : fg;
+                          final receiptLabel = isMe
+                              ? formatChatReceiptStatus(m, peerId: _peerId)
+                              : '';
+                          final metaText = m.status == 'sending'
+                              ? 'Sending'
+                              : '${formatRelativeTime(m.createdAt)}${m.editedAt != null ? ' · edited' : ''}${receiptLabel.isNotEmpty ? ' · $receiptLabel' : ''}';
 
-                          return _SwipeToReplyBubble(
-                            isMe: isMe,
-                            onReplyTriggered: () {
-                              setState(() => _replyTo = m);
-                              _focusNode.requestFocus();
-                            },
-                            child: Align(
-                              alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                              child: GestureDetector(
-                                onLongPress: () => _showBubbleMenu(m, isMe),
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-                                  child: Column(
-                                    crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                                    children: [
-                                      if (m.replyToText != null && m.replyToText!.isNotEmpty)
-                                        Container(
-                                          margin: const EdgeInsets.only(bottom: 4),
-                                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                          decoration: BoxDecoration(
-                                            color: isDark
-                                                ? Colors.white.withValues(alpha: 0.08)
-                                                : const Color(0xFFEAF1FF),
-                                            borderRadius: BorderRadius.circular(14),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(
-                                                width: 2.5,
-                                                height: 22,
-                                                decoration: BoxDecoration(
-                                                  color: EnnvoColors.primaryBlue,
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
+                          return TweenAnimationBuilder<double>(
+                            key: ValueKey('msg_${m.id}'),
+                            tween: Tween<double>(begin: 0.0, end: 1.0),
+                            duration: const Duration(milliseconds: 210),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, anim, child) => Opacity(
+                              opacity: anim,
+                              child: Transform.translate(
+                                offset: Offset(0, (1.0 - anim) * 8.0),
+                                child: child,
+                              ),
+                            ),
+                            child: _SwipeToReplyBubble(
+                              isMe: isMe,
+                              onReplyTriggered: () {
+                                setState(() => _replyTo = m);
+                                _focusNode.requestFocus();
+                              },
+                              child: Align(
+                                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                                child: GestureDetector(
+                                  onLongPress: () => _showBubbleMenu(m, isMe),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 9),
+                                      child: Column(
+                                        crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                        children: [
+                                          if (m.replyToText != null && m.replyToText!.isNotEmpty)
+                                            Container(
+                                              margin: const EdgeInsets.only(bottom: 4),
+                                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? Colors.white.withValues(alpha: 0.08)
+                                                    : const Color(0xFFEAF1FF),
+                                                borderRadius: BorderRadius.circular(14),
                                               ),
-                                              const SizedBox(width: 8),
-                                              Flexible(
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    if ((m.replyToSender ?? '').isNotEmpty)
-                                                      Text(
-                                                        m.replyToSender!,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 10.5,
-                                                          fontWeight: FontWeight.w700,
-                                                          color: EnnvoColors.primaryBlue,
-                                                        ),
-                                                      ),
-                                                    Text(
-                                                      m.replyToText!,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 11.5,
-                                                        color: fg.withValues(alpha: 0.76),
-                                                      ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    width: 2.5,
+                                                    height: 22,
+                                                    decoration: BoxDecoration(
+                                                      color: EnnvoColors.primaryBlue,
+                                                      borderRadius: BorderRadius.circular(4),
                                                     ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      Container(
-                                        margin: const EdgeInsets.only(bottom: 8),
-                                        padding: isSticker
-                                            ? const EdgeInsets.all(2)
-                                            : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                        decoration: isSticker
-                                            ? null
-                                            : BoxDecoration(
-                                                color: bubbleColor,
-                                                borderRadius: BorderRadius.only(
-                                                  topLeft: const Radius.circular(22),
-                                                  topRight: const Radius.circular(22),
-                                                  bottomLeft: Radius.circular(isMe ? 22 : 8),
-                                                  bottomRight: Radius.circular(isMe ? 8 : 22),
-                                                ),
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
-                                                    blurRadius: 10,
-                                                    offset: const Offset(0, 2),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        if ((m.replyToSender ?? '').isNotEmpty)
+                                                          Text(
+                                                            m.replyToSender!,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              fontSize: 10.5,
+                                                              fontWeight: FontWeight.w700,
+                                                              color: EnnvoColors.primaryBlue,
+                                                            ),
+                                                          ),
+                                                        Text(
+                                                          m.replyToText!,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 11.5,
+                                                            color: fg.withValues(alpha: 0.76),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ],
                                               ),
-                                        child: _ChatMediaBubbleBody(
-                                          message: m,
-                                          isMe: isMe,
-                                          isDark: isDark,
-                                          textColor: textColor,
-                                          muted: muted,
-                                          senderName: _conv.isGroup && !isMe ? _senderLabel(m.senderId) : null,
-                                          onTapSharedPost: () => _openSharedPostOrReel(m),
-                                          onSaveSticker: () async {
-                                            if ((m.mediaUrl ?? '').isEmpty) return;
-                                            final item = EnnvoStickerItem(
-                                              id: m.stickerType ?? m.id,
-                                              title: m.content.isNotEmpty ? m.content : 'Sticker',
-                                              url: m.mediaUrl!,
-                                              type: m.type,
-                                            );
-                                            final saved = await EnnvoStickerService.instance.toggleSaveSticker(
-                                              widget.currentUser.uid,
-                                              item,
-                                            );
-                                            _loadStickers();
-                                            if (mounted) {
-                                              ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(saved ? 'Sticker saved' : 'Sticker removed from saved'),
-                                                  behavior: SnackBarBehavior.floating,
-                                                  duration: const Duration(milliseconds: 1100),
+                                            ),
+                                          Container(
+                                            padding: isSticker
+                                                ? const EdgeInsets.all(2)
+                                                : const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
+                                            decoration: isSticker
+                                                ? null
+                                                : BoxDecoration(
+                                                    color: bubbleColor,
+                                                    borderRadius: BorderRadius.only(
+                                                      topLeft: const Radius.circular(22),
+                                                      topRight: const Radius.circular(22),
+                                                      bottomLeft: Radius.circular(isMe ? 22 : 8),
+                                                      bottomRight: Radius.circular(isMe ? 8 : 22),
+                                                    ),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
+                                                        blurRadius: 10,
+                                                        offset: const Offset(0, 2),
+                                                      ),
+                                                    ],
+                                                  ),
+                                            child: _ChatMediaBubbleBody(
+                                              message: m,
+                                              isMe: isMe,
+                                              isDark: isDark,
+                                              textColor: textColor,
+                                              muted: muted,
+                                              senderName: _conv.isGroup && !isMe ? _senderLabel(m.senderId) : null,
+                                              onTapSharedPost: () => _openSharedPostOrReel(m),
+                                              onSaveSticker: () async {
+                                                if ((m.mediaUrl ?? '').isEmpty) return;
+                                                final item = EnnvoStickerItem(
+                                                  id: m.stickerType ?? m.id,
+                                                  title: m.content.isNotEmpty ? m.content : 'Sticker',
+                                                  url: m.mediaUrl!,
+                                                  type: m.type,
+                                                );
+                                                final saved = await EnnvoStickerService.instance.toggleSaveSticker(
+                                                  widget.currentUser.uid,
+                                                  item,
+                                                );
+                                                _loadStickers();
+                                                if (mounted) {
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(saved ? 'Sticker saved' : 'Sticker removed from saved'),
+                                                      behavior: SnackBarBehavior.floating,
+                                                      duration: const Duration(milliseconds: 1100),
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (!isMe && m.reactions.isNotEmpty) ...[
+                                                  Container(
+                                                    margin: const EdgeInsets.only(right: 6),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: isDark
+                                                          ? Colors.white.withValues(alpha: 0.12)
+                                                          : Colors.white,
+                                                      borderRadius: BorderRadius.circular(999),
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: Colors.black.withValues(alpha: 0.06),
+                                                          blurRadius: 4,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    child: Text(
+                                                      m.reactions.values.take(4).join(' '),
+                                                      style: const TextStyle(fontSize: 11.5),
+                                                    ),
+                                                  ),
+                                                ],
+                                                Text(
+                                                  metaText,
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    color: receiptLabel == 'Seen'
+                                                        ? EnnvoColors.primaryBlue
+                                                        : muted,
+                                                    fontWeight: receiptLabel == 'Seen'
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w400,
+                                                  ),
                                                 ),
-                                              );
-                                            }
-                                          },
-                                        ),
+                                                if (isMe && m.reactions.isNotEmpty) ...[
+                                                  const SizedBox(width: 6),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: isDark
+                                                          ? Colors.white.withValues(alpha: 0.12)
+                                                          : Colors.white,
+                                                      borderRadius: BorderRadius.circular(999),
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: Colors.black.withValues(alpha: 0.06),
+                                                          blurRadius: 4,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    child: Text(
+                                                      m.reactions.values.take(4).join(' '),
+                                                      style: const TextStyle(fontSize: 11.5),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1213,14 +1445,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ],
                               )
                             : Row(
-                                crossAxisAlignment: CrossAxisAlignment.end,
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  // Soft Rounded Circular Camera Button on Left
+                                  // Soft Rounded Circular Camera Button on Left (40x40)
                                   GestureDetector(
                                     onTap: _captureCameraPhoto,
                                     child: Container(
-                                      width: 42,
-                                      height: 42,
+                                      width: 40,
+                                      height: 40,
                                       decoration: BoxDecoration(
                                         color: EnnvoColors.primaryBlue,
                                         shape: BoxShape.circle,
@@ -1232,23 +1464,24 @@ class _ChatScreenState extends State<ChatScreen> {
                                           ),
                                         ],
                                       ),
-                                      child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 20),
+                                      child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 19),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
 
-                                  // Clean Borderless Pill Input with File, Sticker & Voice/Send Inside
+                                  // Slim Borderless Pill Input with File & Sticker Inside
                                   Expanded(
                                     child: Container(
-                                      padding: const EdgeInsets.fromLTRB(14, 3, 5, 3),
+                                      constraints: const BoxConstraints(minHeight: 40),
+                                      padding: const EdgeInsets.fromLTRB(14, 2, 6, 2),
                                       decoration: BoxDecoration(
                                         color: isDark
                                             ? Colors.white.withValues(alpha: 0.11)
                                             : Colors.white.withValues(alpha: 0.96),
-                                        borderRadius: BorderRadius.circular(28),
+                                        borderRadius: BorderRadius.circular(24),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black.withValues(alpha: isDark ? 0.16 : 0.05),
+                                            color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.05),
                                             blurRadius: 10,
                                             offset: const Offset(0, 2),
                                           ),
@@ -1277,9 +1510,15 @@ class _ChatScreenState extends State<ChatScreen> {
                                               decoration: InputDecoration(
                                                 hintText: 'Message...',
                                                 hintStyle: TextStyle(color: muted, fontSize: 14),
+                                                filled: false,
                                                 border: InputBorder.none,
+                                                enabledBorder: InputBorder.none,
+                                                focusedBorder: InputBorder.none,
+                                                disabledBorder: InputBorder.none,
+                                                errorBorder: InputBorder.none,
+                                                focusedErrorBorder: InputBorder.none,
                                                 isDense: true,
-                                                contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                                contentPadding: const EdgeInsets.symmetric(vertical: 8),
                                               ),
                                             ),
                                           ),
@@ -1293,8 +1532,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                               });
                                             },
                                             child: Container(
-                                              width: 32,
-                                              height: 32,
+                                              width: 30,
+                                              height: 30,
                                               decoration: BoxDecoration(
                                                 color: _showAttachMenu
                                                     ? EnnvoColors.primaryBlue.withValues(alpha: 0.18)
@@ -1304,7 +1543,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                               child: Icon(
                                                 _showAttachMenu ? Icons.close_rounded : Icons.attach_file_rounded,
                                                 color: _showAttachMenu ? EnnvoColors.primaryBlue : muted,
-                                                size: 17,
+                                                size: 16,
                                               ),
                                             ),
                                           ),
@@ -1318,8 +1557,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                               });
                                             },
                                             child: Container(
-                                              width: 32,
-                                              height: 32,
+                                              width: 30,
+                                              height: 30,
                                               decoration: BoxDecoration(
                                                 color: _showStickerDrawer
                                                     ? EnnvoColors.primaryBlue.withValues(alpha: 0.18)
@@ -1329,38 +1568,47 @@ class _ChatScreenState extends State<ChatScreen> {
                                               child: Icon(
                                                 Icons.emoji_emotions_outlined,
                                                 color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
-                                                size: 18,
+                                                size: 17,
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          ValueListenableBuilder<TextEditingValue>(
-                                            valueListenable: _msgCtrl,
-                                            builder: (_, val, __) {
-                                              final hasText = val.text.trim().isNotEmpty;
-                                              return GestureDetector(
-                                                onTap: hasText ? _sendMessage : _startOrSendVoice,
-                                                onLongPressStart: hasText ? null : (_) => _startVoiceHold(),
-                                                onLongPressEnd: hasText ? null : (_) => _finishVoiceHold(),
-                                                child: AnimatedContainer(
-                                                  duration: const Duration(milliseconds: 160),
-                                                  width: 34,
-                                                  height: 34,
-                                                  decoration: const BoxDecoration(
-                                                    color: EnnvoColors.primaryBlue,
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: hasText
-                                                      ? const EnnvoSendIcon(size: 16, color: Colors.white)
-                                                      : const Icon(Icons.mic_rounded, color: Colors.white, size: 18),
-                                                ),
-                                              );
-                                            },
                                           ),
                                         ],
                                       ),
                                     ),
+                                  ),
+                                  const SizedBox(width: 8),
+
+                                  // Matching 40x40 Voice / Send Circle Button on Right
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _msgCtrl,
+                                    builder: (_, val, __) {
+                                      final hasText = val.text.trim().isNotEmpty;
+                                      return GestureDetector(
+                                        onTap: hasText ? _sendMessage : _startOrSendVoice,
+                                        onLongPressStart: hasText ? null : (_) => _startVoiceHold(),
+                                        onLongPressEnd: hasText ? null : (_) => _finishVoiceHold(),
+                                        child: AnimatedContainer(
+                                          duration: const Duration(milliseconds: 160),
+                                          width: 40,
+                                          height: 40,
+                                          decoration: BoxDecoration(
+                                            color: EnnvoColors.primaryBlue,
+                                            shape: BoxShape.circle,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                                                blurRadius: 10,
+                                                offset: const Offset(0, 3),
+                                              ),
+                                            ],
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: hasText
+                                              ? const EnnvoSendIcon(size: 17, color: Colors.white)
+                                              : const Icon(Icons.mic_rounded, color: Colors.white, size: 19),
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ),
@@ -1763,24 +2011,14 @@ class _ChatMediaBubbleBody extends StatelessWidget {
     if (m.type == 'sticker' || m.type == 'gif') {
       return GestureDetector(
         onTap: onSaveSticker,
-        child: Column(
-          crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 132,
-              height: 132,
-              child: EnnvoMediaImage(
-                source: m.mediaUrl ?? '',
-                fit: BoxFit.contain,
-                errorWidget: (_) => const Center(child: Text('✨', style: TextStyle(fontSize: 56))),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              m.status == 'sending' ? 'Sending' : formatRelativeTime(m.createdAt),
-              style: TextStyle(fontSize: 10.5, color: muted),
-            ),
-          ],
+        child: SizedBox(
+          width: 132,
+          height: 132,
+          child: EnnvoMediaImage(
+            source: m.mediaUrl ?? '',
+            fit: BoxFit.contain,
+            errorWidget: (_) => const Center(child: Text('✨', style: TextStyle(fontSize: 56))),
+          ),
         ),
       );
     }
@@ -2092,30 +2330,6 @@ class _ChatMediaBubbleBody extends StatelessWidget {
             m.content,
             style: TextStyle(fontSize: 14.5, color: textColor, height: 1.35),
           ),
-
-        const SizedBox(height: 3),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              m.status == 'sending'
-                  ? 'Sending'
-                  : '${formatRelativeTime(m.createdAt)}${m.editedAt != null ? ' (edited)' : ''}',
-              style: TextStyle(fontSize: 10.5, color: textColor.withValues(alpha: 0.65)),
-            ),
-            if (m.reactions.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isMe ? Colors.white.withValues(alpha: 0.2) : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(m.reactions.values.take(4).join(' '), style: const TextStyle(fontSize: 11.5)),
-              ),
-            ],
-          ],
-        ),
       ],
     );
   }
@@ -2726,6 +2940,85 @@ class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TypingIndicatorBubble extends StatefulWidget {
+  final bool isDark;
+  const _TypingIndicatorBubble({required this.isDark});
+
+  @override
+  State<_TypingIndicatorBubble> createState() => _TypingIndicatorBubbleState();
+}
+
+class _TypingIndicatorBubbleState extends State<_TypingIndicatorBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: widget.isDark
+            ? EnnvoColors.darkCard.withValues(alpha: 0.94)
+            : Colors.white.withValues(alpha: 0.96),
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(20),
+          topRight: Radius.circular(20),
+          bottomLeft: Radius.circular(6),
+          bottomRight: Radius.circular(20),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: widget.isDark ? 0.14 : 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              Container(
+                width: 6.5,
+                height: 6.5,
+                margin: EdgeInsets.only(right: i < 2 ? 5 : 0),
+                decoration: BoxDecoration(
+                  color: EnnvoColors.primaryBlue.withValues(
+                    alpha: (0.32 +
+                            0.65 *
+                                (0.5 +
+                                    0.5 *
+                                        math.sin((_ctrl.value * math.pi * 2) - i * 0.9)))
+                        .clamp(0.25, 1.0),
+                  ),
+                  shape: BoxShape.circle,
+                ),
+              ),
+          ],
         ),
       ),
     );

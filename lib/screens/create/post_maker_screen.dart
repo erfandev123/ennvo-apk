@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import '../../services/audio_playback_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
+import '../../services/upload_progress_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -605,80 +607,167 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
 
     setState(() {
       _publishing = true;
-      _uploadProgress = 0.12;
       _error = null;
     });
 
+    final snapPhotos = List<_LocalPostPhoto>.from(_photos);
+    final snapVideoPath = _videoPath;
+    final snapUser = widget.currentUser;
+    final snapCategory = _category;
+    final snapPrivacy = _privacy;
+    final snapSongTitle = _songTitle;
+    final snapSongArtist = _songArtist;
+    final snapSongUrl = _songUrl;
+    final snapBgColor = _selectedBgColor;
+    final snapBigMode = _bigTextMode;
+    final snapLocation = _location;
+    final snapMentions = _mentionedFriends.map((u) => '@${u.username}').toList();
+    final snapFeeling = _feeling;
+    final snapAllowComments = _allowComments;
+    final snapAllowReposts = _allowReposts;
+    final snapHideLikeCount = _hideLikeCount;
+    final snapBigBold = _bigTextBold;
+    final snapBigItalic = _bigTextItalic;
+    final snapBigAlign = _bigTextAlign;
+    final snapBigScale = _bigTextScale;
+
+    final uploadId = 'post_${DateTime.now().millisecondsSinceEpoch}';
+    UploadProgressService.instance.enqueue(
+      id: uploadId,
+      kind: 'post',
+      label: snapVideoPath != null
+          ? 'Uploading video post...'
+          : (snapPhotos.isNotEmpty ? 'Uploading photos...' : 'Publishing post...'),
+      initialProgress: 0.14,
+    );
+
+    unawaited(EnnvoAudioPlaybackService.instance.stop());
+    Navigator.of(context).pop(true);
+
+    unawaited(
+      _executeBackgroundPostUpload(
+        uploadId: uploadId,
+        user: snapUser,
+        text: cleanText,
+        photos: snapPhotos,
+        videoPath: snapVideoPath,
+        category: snapCategory,
+        privacy: snapPrivacy,
+        songTitle: snapSongTitle,
+        songArtist: snapSongArtist,
+        songUrl: snapSongUrl,
+        bgColor: snapBgColor,
+        bigTextMode: snapBigMode,
+        location: snapLocation,
+        mentions: snapMentions,
+        feeling: snapFeeling,
+        allowComments: snapAllowComments,
+        allowReposts: snapAllowReposts,
+        hideLikeCount: snapHideLikeCount,
+        bigTextBold: snapBigBold,
+        bigTextItalic: snapBigItalic,
+        bigTextAlign: snapBigAlign,
+        bigTextScale: snapBigScale,
+      ),
+    );
+  }
+
+  static Future<void> _executeBackgroundPostUpload({
+    required String uploadId,
+    required EnnvoUser user,
+    required String text,
+    required List<_LocalPostPhoto> photos,
+    required String? videoPath,
+    required String category,
+    required String privacy,
+    required String? songTitle,
+    required String? songArtist,
+    required String? songUrl,
+    required String bgColor,
+    required bool bigTextMode,
+    required String? location,
+    required List<String> mentions,
+    required String? feeling,
+    required bool allowComments,
+    required bool allowReposts,
+    required bool hideLikeCount,
+    required bool bigTextBold,
+    required bool bigTextItalic,
+    required String bigTextAlign,
+    required double bigTextScale,
+  }) async {
     try {
       final uploadedUrls = <String>[];
-      final totalItems = _photos.length + (_videoPath != null ? 1 : 0);
+      final totalItems = photos.length + (videoPath != null ? 1 : 0);
 
-      for (int i = 0; i < _photos.length; i++) {
-        final item = _photos[i];
+      for (int i = 0; i < photos.length; i++) {
+        final item = photos[i];
         final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
           bytes: item.bytes,
           filename: item.name,
           pathPrefix: 'posts/photos',
         );
         uploadedUrls.add(url);
-        if (mounted && totalItems > 0) {
-          setState(() => _uploadProgress = 0.15 + (0.70 * ((i + 1) / totalItems)));
+        if (totalItems > 0) {
+          UploadProgressService.instance.updateProgress(
+            uploadId,
+            0.18 + (0.65 * ((i + 1) / totalItems)),
+            label: 'Uploading photo ${i + 1} of ${photos.length}...',
+          );
         }
       }
 
-      if (_videoPath != null && _videoPath!.isNotEmpty) {
+      if (videoPath != null && videoPath.isNotEmpty) {
+        UploadProgressService.instance.updateProgress(
+          uploadId,
+          0.55,
+          label: 'Uploading video...',
+        );
         final videoUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
-          filePath: _videoPath!,
+          filePath: videoPath,
           filename: 'post_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
           pathPrefix: 'posts/videos',
         );
         uploadedUrls.add(videoUrl);
       }
 
-      if (mounted) setState(() => _uploadProgress = 0.9);
-
-      final isBig = uploadedUrls.isEmpty && _bigTextMode && _selectedBgColor.isNotEmpty;
-
-      await FeedService.instance.createPost(
-        user: widget.currentUser,
-        text: cleanText,
-        type: 'post',
-        mediaUrls: uploadedUrls,
-        category: _category,
-        privacy: _privacy,
-        songTitle: _songTitle,
-        songArtist: _songArtist,
-        songUrl: _songUrl,
-        bgColor: isBig ? _selectedBgColor : null,
-        location: _location,
-        mentions: _mentionedFriends.map((u) => '@${u.username}').toList(),
-        feeling: _feeling,
-        allowComments: _allowComments,
-        allowReposts: _allowReposts,
-        hideLikeCount: _hideLikeCount,
-        bigTextBold: isBig ? _bigTextBold : false,
-        bigTextItalic: isBig ? _bigTextItalic : false,
-        bigTextAlign: isBig ? _bigTextAlign : 'center',
-        bigTextScale: isBig ? _bigTextScale : 1.0,
+      UploadProgressService.instance.updateProgress(
+        uploadId,
+        0.9,
+        label: 'Finishing post...',
       );
 
-      await EnnvoAudioPlaybackService.instance.stop();
+      final isBig = uploadedUrls.isEmpty && bigTextMode && bgColor.isNotEmpty;
 
-      if (mounted) {
-        setState(() => _uploadProgress = 1.0);
-        Navigator.of(context).pop(true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Post published to Ennvo Feed!'), behavior: SnackBarBehavior.floating),
-        );
-      }
+      await FeedService.instance.createPost(
+        user: user,
+        text: text,
+        type: 'post',
+        mediaUrls: uploadedUrls,
+        category: category,
+        privacy: privacy,
+        songTitle: songTitle,
+        songArtist: songArtist,
+        songUrl: songUrl,
+        bgColor: isBig ? bgColor : null,
+        location: location,
+        mentions: mentions,
+        feeling: feeling,
+        allowComments: allowComments,
+        allowReposts: allowReposts,
+        hideLikeCount: hideLikeCount,
+        bigTextBold: isBig ? bigTextBold : false,
+        bigTextItalic: isBig ? bigTextItalic : false,
+        bigTextAlign: isBig ? bigTextAlign : 'center',
+        bigTextScale: isBig ? bigTextScale : 1.0,
+      );
+
+      UploadProgressService.instance.complete(uploadId, label: 'Post published!');
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _publishing = false;
-          _uploadProgress = 0.0;
-          _error = e.toString().replaceFirst('Exception: ', '');
-        });
-      }
+      UploadProgressService.instance.fail(
+        uploadId,
+        e.toString().replaceFirst('Exception: ', ''),
+      );
     }
   }
 

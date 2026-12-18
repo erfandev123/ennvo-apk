@@ -20,6 +20,7 @@ class ChatConversation {
   final double themeBrightness;
   final List<String> mutedBy;
   final List<String> blockedBy;
+  final Map<String, int> typingBy;
 
   const ChatConversation({
     required this.id,
@@ -41,6 +42,7 @@ class ChatConversation {
     this.themeBrightness = 1.0,
     this.mutedBy = const [],
     this.blockedBy = const [],
+    this.typingBy = const {},
   });
 
   static DateTime? _parseTs(dynamic raw) {
@@ -80,6 +82,19 @@ class ChatConversation {
     final blockedRaw = map['blockedBy'];
     final blocked = blockedRaw is List ? blockedRaw.map((e) => e.toString()).toList() : const <String>[];
 
+    final typingMap = <String, int>{};
+    if (map['typingBy'] is Map) {
+      (map['typingBy'] as Map).forEach((k, v) {
+        if (v is num) {
+          typingMap[k.toString()] = v.toInt();
+        } else if (v is Timestamp) {
+          typingMap[k.toString()] = v.millisecondsSinceEpoch;
+        } else if (v == true) {
+          typingMap[k.toString()] = DateTime.now().millisecondsSinceEpoch;
+        }
+      });
+    }
+
     return ChatConversation(
       id: (map['id'] ?? fallbackId ?? '').toString(),
       participantIds: ids,
@@ -100,6 +115,7 @@ class ChatConversation {
       themeBrightness: (map['themeBrightness'] as num?)?.toDouble() ?? 1.0,
       mutedBy: muted,
       blockedBy: blocked,
+      typingBy: typingMap,
     );
   }
 
@@ -138,6 +154,16 @@ class ChatConversation {
 
   bool isBlockedFor(String myUid) => blockedBy.contains(myUid);
 
+  bool isPeerTyping(String myUid, {int? nowMs, int maxAgeMs = 6000}) {
+    if (typingBy.isEmpty) return false;
+    final ref = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    for (final entry in typingBy.entries) {
+      if (entry.key == myUid || entry.value <= 0) continue;
+      if ((ref - entry.value).abs() <= maxAgeMs) return true;
+    }
+    return false;
+  }
+
   Map<String, dynamic> toCacheMap() => {
         'id': id,
         'participantIds': participantIds,
@@ -158,6 +184,7 @@ class ChatConversation {
         'themeBrightness': themeBrightness,
         if (mutedBy.isNotEmpty) 'mutedBy': mutedBy,
         if (blockedBy.isNotEmpty) 'blockedBy': blockedBy,
+        if (typingBy.isNotEmpty) 'typingBy': typingBy,
       };
 
   ChatConversation copyWith({
@@ -168,6 +195,7 @@ class ChatConversation {
     double? themeBrightness,
     List<String>? mutedBy,
     List<String>? blockedBy,
+    Map<String, int>? typingBy,
   }) {
     return ChatConversation(
       id: id,
@@ -189,6 +217,7 @@ class ChatConversation {
       themeBrightness: themeBrightness ?? this.themeBrightness,
       mutedBy: mutedBy ?? this.mutedBy,
       blockedBy: blockedBy ?? this.blockedBy,
+      typingBy: typingBy ?? this.typingBy,
     );
   }
 }
@@ -247,6 +276,8 @@ class ChatMessage {
   final DateTime? editedAt;
   final List<String> deletedFor;
   final String status;
+  final List<String> deliveredTo;
+  final List<String> seenBy;
 
   const ChatMessage({
     required this.id,
@@ -272,6 +303,8 @@ class ChatMessage {
     this.editedAt,
     this.deletedFor = const [],
     this.status = 'sent',
+    this.deliveredTo = const [],
+    this.seenBy = const [],
   });
 
   factory ChatMessage.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
@@ -297,6 +330,10 @@ class ChatMessage {
 
     final delRaw = map['deletedFor'];
     final deletedFor = delRaw is List ? delRaw.map((e) => e.toString()).toList() : const <String>[];
+    final deliveredRaw = map['deliveredTo'];
+    final deliveredTo = deliveredRaw is List ? deliveredRaw.map((e) => e.toString()).toList() : const <String>[];
+    final seenRaw = map['seenBy'];
+    final seenBy = seenRaw is List ? seenRaw.map((e) => e.toString()).toList() : const <String>[];
 
     return ChatMessage(
       id: (map['id'] ?? fallbackId ?? '').toString(),
@@ -322,10 +359,40 @@ class ChatMessage {
       editedAt: ChatConversation._parseTs(map['editedAt']),
       deletedFor: deletedFor,
       status: (map['status'] ?? 'sent').toString(),
+      deliveredTo: deliveredTo,
+      seenBy: seenBy,
     );
   }
 
   factory ChatMessage.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     return ChatMessage.fromMap(doc.data() ?? const {}, fallbackId: doc.id);
   }
+
+  Map<String, dynamic> toCacheMap() => {
+        'id': id,
+        'senderId': senderId,
+        'type': type,
+        'content': content,
+        if (mediaUrl != null) 'mediaUrl': mediaUrl,
+        if (albumUrls.isNotEmpty) 'albumUrls': albumUrls,
+        if (fileName != null) 'fileName': fileName,
+        if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
+        if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+        if (stickerType != null) 'stickerType': stickerType,
+        if (postId != null) 'postId': postId,
+        if (postPreviewText != null) 'postPreviewText': postPreviewText,
+        if (postAuthorName != null) 'postAuthorName': postAuthorName,
+        if (storyReply != null) 'storyReply': storyReply!.toMap(),
+        if (replyToId != null) 'replyToId': replyToId,
+        if (replyToText != null) 'replyToText': replyToText,
+        if (replyToSender != null) 'replyToSender': replyToSender,
+        if (replyToType != null) 'replyToType': replyToType,
+        if (reactions.isNotEmpty) 'reactions': reactions,
+        'createdAt': createdAt?.millisecondsSinceEpoch,
+        if (editedAt != null) 'editedAt': editedAt!.millisecondsSinceEpoch,
+        if (deletedFor.isNotEmpty) 'deletedFor': deletedFor,
+        'status': status,
+        if (deliveredTo.isNotEmpty) 'deliveredTo': deliveredTo,
+        if (seenBy.isNotEmpty) 'seenBy': seenBy,
+      };
 }

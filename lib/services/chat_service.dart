@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
@@ -11,8 +12,24 @@ class ChatService {
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   List<String> _cachedRecentPeerIds = const [];
+  final ValueNotifier<Set<String>> clearedActivityIds = ValueNotifier<Set<String>>(const {});
+  final ValueNotifier<Set<String>> clearedUnreadConvIds = ValueNotifier<Set<String>>(const {});
 
   List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
+
+  void markActivityIdsCleared(Iterable<String> ids) {
+    final next = Set<String>.from(clearedActivityIds.value)..addAll(ids);
+    if (next.length != clearedActivityIds.value.length) {
+      clearedActivityIds.value = next;
+    }
+  }
+
+  void markConversationUnreadCleared(String conversationId) {
+    if (conversationId.isEmpty) return;
+    if (!clearedUnreadConvIds.value.contains(conversationId)) {
+      clearedUnreadConvIds.value = {...clearedUnreadConvIds.value, conversationId};
+    }
+  }
 
   static final List<ChatConversation> demoConversations = [
     ChatConversation(
@@ -126,6 +143,57 @@ class ChatService {
     });
   }
 
+  Future<List<ChatMessage>> loadCachedMessages(String conversationId) async {
+    if (conversationId.isEmpty) return const [];
+    if (conversationId.startsWith('demo-')) {
+      return [
+        ChatMessage(
+          id: 'dm-1',
+          senderId: 'demo-creator-maya',
+          content: 'Hey! Welcome to Ennvo Android Inbox.',
+          createdAt: DateTime.now().subtract(const Duration(minutes: 15)),
+        ),
+        ChatMessage(
+          id: 'dm-2',
+          senderId: 'demo-user-alex',
+          content: 'Feels just like Web Ennvo!',
+          createdAt: DateTime.now().subtract(const Duration(minutes: 10)),
+        ),
+        ChatMessage(
+          id: 'dm-3',
+          senderId: 'demo-creator-maya',
+          content: 'Did you see the new sunset reel in Dhaka?',
+          createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
+        ),
+      ];
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ennvo_cached_msgs_$conversationId');
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => ChatMessage.fromMap(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _saveCachedMessages(String conversationId, List<ChatMessage> msgs) async {
+    if (conversationId.isEmpty || conversationId.startsWith('demo-')) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = msgs.length > 60 ? msgs.sublist(msgs.length - 60) : msgs;
+      await prefs.setString(
+        'ennvo_cached_msgs_$conversationId',
+        jsonEncode(trimmed.map((m) => m.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
   Stream<List<ChatMessage>> subscribeMessages(String conversationId) {
     if (conversationId.startsWith('demo-')) {
       return Stream.value([
@@ -157,7 +225,11 @@ class ChatService {
         .orderBy('createdAt', descending: false)
         .limit(150)
         .snapshots()
-        .map((snap) => snap.docs.map(ChatMessage.fromDoc).toList());
+        .map((snap) {
+      final list = snap.docs.map(ChatMessage.fromDoc).toList();
+      _saveCachedMessages(conversationId, list);
+      return list;
+    });
   }
 
   Future<ChatConversation> getOrCreateDirectConversation({
@@ -312,6 +384,8 @@ class ChatService {
       if (replyToSender != null) 'replyToSender': replyToSender,
       if (replyToType != null) 'replyToType': replyToType,
       'reactions': <String, String>{},
+      'deliveredTo': const <String>[],
+      'seenBy': const <String>[],
       'status': 'sent',
       'createdAt': FieldValue.serverTimestamp(),
     });
@@ -361,11 +435,96 @@ class ChatService {
   }
 
   Future<void> markConversationRead(String conversationId, String myUid) async {
+    markConversationUnreadCleared(conversationId);
     if (conversationId.startsWith('demo-') || myUid.startsWith('demo-')) return;
     try {
       await _db.collection('conversations').doc(conversationId).update({
         'unreadCount.$myUid': 0,
       });
+    } catch (_) {}
+  }
+
+  Future<void> setTypingStatus({
+    required String conversationId,
+    required String userId,
+    required bool isTyping,
+  }) async {
+    if (conversationId.isEmpty ||
+        userId.isEmpty ||
+        conversationId.startsWith('demo-') ||
+        userId.startsWith('demo-')) {
+      return;
+    }
+    try {
+      await _db.collection('conversations').doc(conversationId).update({
+        'typingBy.$userId': isTyping ? DateTime.now().millisecondsSinceEpoch : 0,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> markMessagesDelivered({
+    required String conversationId,
+    required String myUid,
+    required List<ChatMessage> messages,
+  }) async {
+    if (conversationId.isEmpty ||
+        myUid.isEmpty ||
+        conversationId.startsWith('demo-') ||
+        myUid.startsWith('demo-')) {
+      return;
+    }
+    final pending = messages
+        .where(
+          (m) =>
+              m.senderId != myUid &&
+              !m.id.startsWith('local_') &&
+              !m.deliveredTo.contains(myUid),
+        )
+        .toList();
+    if (pending.isEmpty) return;
+    try {
+      final batch = _db.batch();
+      final msgCol = _db.collection('conversations').doc(conversationId).collection('messages');
+      for (final m in pending.take(30)) {
+        batch.update(msgCol.doc(m.id), {
+          'deliveredTo': FieldValue.arrayUnion([myUid]),
+        });
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+
+  Future<void> markMessagesSeen({
+    required String conversationId,
+    required String myUid,
+    required List<ChatMessage> messages,
+  }) async {
+    if (conversationId.isEmpty ||
+        myUid.isEmpty ||
+        conversationId.startsWith('demo-') ||
+        myUid.startsWith('demo-')) {
+      return;
+    }
+    final pending = messages
+        .where(
+          (m) =>
+              m.senderId != myUid &&
+              !m.id.startsWith('local_') &&
+              !m.seenBy.contains(myUid),
+        )
+        .toList();
+    if (pending.isEmpty) return;
+    try {
+      final batch = _db.batch();
+      final msgCol = _db.collection('conversations').doc(conversationId).collection('messages');
+      for (final m in pending.take(30)) {
+        batch.update(msgCol.doc(m.id), {
+          'deliveredTo': FieldValue.arrayUnion([myUid]),
+          'seenBy': FieldValue.arrayUnion([myUid]),
+          'status': 'seen',
+        });
+      }
+      await batch.commit();
     } catch (_) {}
   }
 
@@ -645,6 +804,7 @@ class ChatService {
           .limit(50)
           .get();
       if (unread.docs.isEmpty) return;
+      markActivityIdsCleared(unread.docs.map((d) => d.id));
       final batch = _db.batch();
       for (final d in unread.docs) {
         batch.update(d.reference, {'isRead': true});

@@ -203,6 +203,50 @@ jobs:
                 : "\n    lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n";
               appGradle = appGradle.replace(/android\s*\{/, (m) => `${m}${lintBlock}`);
             }
+
+            if (!appGradle.includes("coreLibraryDesugaring")) {
+              if (isKts) {
+                if (appGradle.includes("compileOptions")) {
+                  appGradle = appGradle.replace(
+                    /compileOptions\s*\{/,
+                    "compileOptions {\n        isCoreLibraryDesugaringEnabled = true"
+                  );
+                } else {
+                  appGradle = appGradle.replace(
+                    /android\s*\{/,
+                    "android {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }"
+                  );
+                }
+                if (/dependencies\s*\{/.test(appGradle)) {
+                  appGradle = appGradle.replace(
+                    /dependencies\s*\{/,
+                    "dependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")"
+                  );
+                } else {
+                  appGradle += "\ndependencies {\n    coreLibraryDesugaring(\"com.android.tools:desugar_jdk_libs:2.1.4\")\n}\n";
+                }
+              } else {
+                if (appGradle.includes("compileOptions")) {
+                  appGradle = appGradle.replace(
+                    /compileOptions\s*\{/,
+                    "compileOptions {\n        coreLibraryDesugaringEnabled true"
+                  );
+                } else {
+                  appGradle = appGradle.replace(
+                    /android\s*\{/,
+                    "android {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }"
+                  );
+                }
+                if (/dependencies\s*\{/.test(appGradle)) {
+                  appGradle = appGradle.replace(
+                    /dependencies\s*\{/,
+                    "dependencies {\n    coreLibraryDesugaring \"com.android.tools:desugar_jdk_libs:2.1.4\""
+                  );
+                } else {
+                  appGradle += "\ndependencies {\n    coreLibraryDesugaring \"com.android.tools:desugar_jdk_libs:2.1.4\"\n}\n";
+                }
+              }
+            }
             fs.writeFileSync(appGradlePath, appGradle);
 
             // 3. Patch AndroidManifest.xml
@@ -222,6 +266,7 @@ jobs:
               "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>",
               "<uses-permission android:name=\"android.permission.CAMERA\"/>",
               "<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
+              "<uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\"/>",
               "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>",

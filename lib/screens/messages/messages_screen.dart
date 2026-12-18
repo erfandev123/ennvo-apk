@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -271,6 +272,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   void _openConv(ChatConversation conv) {
+    ChatService.instance.markConversationUnreadCleared(conv.id);
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ChatScreen(
@@ -1250,6 +1252,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   void _openActivitySheet() {
+    if (_notifications.isNotEmpty) {
+      ChatService.instance.markActivityIdsCleared(_notifications.map((n) => n.id));
+    }
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ActivityScreen(
@@ -1495,13 +1500,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ? Colors.white.withValues(alpha: 0.1)
         : Colors.white.withValues(alpha: 0.78);
 
-    return ValueListenableBuilder<Map<String, EnnvoUser>>(
-      valueListenable: UserService.instance.liveUsers,
-      builder: (context, liveMap, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        UserService.instance.liveUsers,
+        ChatService.instance.clearedActivityIds,
+        ChatService.instance.clearedUnreadConvIds,
+      ]),
+      builder: (context, _) {
+        final liveMap = UserService.instance.liveUsers.value;
+        final clearedActIds = ChatService.instance.clearedActivityIds.value;
+        final clearedConvIds = ChatService.instance.clearedUnreadConvIds.value;
         final me = liveMap[widget.currentUser.uid] ?? widget.currentUser;
         final storyFriends = _buildStoryStripFriends(liveMap);
 
-        final unreadActCount = _notifications.where((n) => !n.isRead).length;
+        final unreadActCount = _notifications
+            .where((n) => !n.isRead && !clearedActIds.contains(n.id))
+            .length;
         final latestAct = _notifications.isNotEmpty
             ? '${liveMap[_notifications.first.actorId]?.name ?? _notifications.first.actorName} ${_notifications.first.content}'
             : 'Notifications & alerts';
@@ -1550,7 +1564,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
             .toList();
         final unreadMsgCount = _conversations.fold<int>(
           0,
-          (sum, c) => sum + c.unreadFor(me.uid),
+          (sum, c) => sum + (clearedConvIds.contains(c.id) ? 0 : c.unreadFor(me.uid)),
         );
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -1765,27 +1779,46 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                   return InkWell(
                                     onTap: _openActivitySheet,
                                     child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8.5),
                                       child: Row(
                                         children: [
-                                          Container(
-                                            width: 52,
-                                            height: 52,
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              gradient: LinearGradient(
-                                                begin: Alignment.topLeft,
-                                                end: Alignment.bottomRight,
-                                                colors: [Color(0xFFF43F5E), EnnvoColors.primaryBlue],
+                                          ClipOval(
+                                            child: BackdropFilter(
+                                              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                                              child: Container(
+                                                width: 50,
+                                                height: 50,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  gradient: LinearGradient(
+                                                    begin: Alignment.topLeft,
+                                                    end: Alignment.bottomRight,
+                                                    colors: isDark
+                                                        ? [
+                                                            const Color(0xFFF43F5E).withValues(alpha: 0.30),
+                                                            EnnvoColors.primaryBlue.withValues(alpha: 0.34),
+                                                          ]
+                                                        : [
+                                                            const Color(0xFFF43F5E).withValues(alpha: 0.16),
+                                                            EnnvoColors.primaryBlue.withValues(alpha: 0.22),
+                                                          ],
+                                                  ),
+                                                  border: Border.all(
+                                                    color: isDark
+                                                        ? Colors.white.withValues(alpha: 0.18)
+                                                        : Colors.white.withValues(alpha: 0.78),
+                                                    width: 1.1,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.notifications_active_rounded,
+                                                  color: isDark ? Colors.white : EnnvoColors.primaryBlue,
+                                                  size: 23,
+                                                ),
                                               ),
                                             ),
-                                            child: const Icon(
-                                              Icons.notifications_active_rounded,
-                                              color: Colors.white,
-                                              size: 24,
-                                            ),
                                           ),
-                                          const SizedBox(width: 14),
+                                          const SizedBox(width: 13),
                                           Expanded(
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1800,7 +1833,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                     color: fg,
                                                   ),
                                                 ),
-                                                const SizedBox(height: 2),
+                                                const SizedBox(height: 1),
                                                 Text(
                                                   latestAct,
                                                   maxLines: 1,
@@ -1884,7 +1917,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                             onTap: () => _openDirectUser(f),
                                             onLongPress: () => _openFriendHoldMenu(user: f),
                                             child: Padding(
-                                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7.5),
                                               child: Row(
                                                 children: [
                                                   EnnvoAvatar(
@@ -1894,7 +1927,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                     showOnlineDot: f.isOnline,
                                                     isOnline: f.isOnline,
                                                   ),
-                                                  const SizedBox(width: 14),
+                                                  const SizedBox(width: 13),
                                                   Expanded(
                                                     child: Column(
                                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1922,7 +1955,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                             ),
                                                           ],
                                                         ),
-                                                        const SizedBox(height: 2),
+                                                        const SizedBox(height: 1),
                                                         Text(
                                                           '@${f.username} · Tap to message',
                                                           maxLines: 1,
@@ -1965,7 +1998,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                     : null;
                                 final title = livePeer?.name ?? conv.displayTitle(me.uid);
                                 final avatar = livePeer?.avatar ?? conv.displayAvatar(me.uid);
-                                final unread = conv.unreadFor(me.uid);
+                                final unread = clearedConvIds.contains(conv.id) ? 0 : conv.unreadFor(me.uid);
                                 final peerOnline = !conv.isGroup &&
                                     ((livePeer?.isOnline ?? false) ||
                                         _activePeople.any((p) => p.uid == otherId && p.isOnline));
@@ -1988,17 +2021,17 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                       ? null
                                       : () => _openFriendHoldMenu(user: peerObj, conv: conv),
                                   child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8.5),
                                     child: Row(
                                       children: [
                                         EnnvoAvatar(
                                           imageUrl: avatar,
                                           fallbackName: title,
-                                          radius: 27,
+                                          radius: 26,
                                           showOnlineDot: peerOnline,
                                           isOnline: peerOnline,
                                         ),
-                                        const SizedBox(width: 14),
+                                        const SizedBox(width: 13),
                                         Expanded(
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2036,7 +2069,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                   ],
                                                 ],
                                               ),
-                                              const SizedBox(height: 2),
+                                              const SizedBox(height: 1),
                                               Text(
                                                 conv.lastMessage.isNotEmpty
                                                     ? conv.lastMessage

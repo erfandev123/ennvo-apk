@@ -33,10 +33,16 @@ class EnnvoAudioPlaybackService {
   final ValueNotifier<Duration> position = ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<Duration> duration = ValueNotifier<Duration>(Duration.zero);
 
+  String? _activeOwnerId;
+  int _playSeq = 0;
+
+  String? get activeOwnerId => _activeOwnerId;
+
   Future<void> playUrl(
     String url, {
     bool loop = false,
     bool toggleIfSame = true,
+    String? ownerId,
   }) async {
     final clean = url.trim();
     if (clean.isEmpty) return;
@@ -45,26 +51,39 @@ class EnnvoAudioPlaybackService {
       if (isPlaying.value) {
         await pause();
       } else {
+        _activeOwnerId = ownerId ?? _activeOwnerId;
         await resume();
       }
       return;
     }
 
+    final seq = ++_playSeq;
     try {
       await _player.stop();
+      if (seq != _playSeq) return;
+      _activeOwnerId = ownerId;
       activeUrl.value = clean;
       position.value = Duration.zero;
       await _player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.release);
+      if (seq != _playSeq) return;
       await _player.setVolume(isMuted.value ? 0.0 : 1.0);
+      if (seq != _playSeq) return;
       if (clean.startsWith('http://') || clean.startsWith('https://')) {
         await _player.play(UrlSource(clean));
       } else {
         await _player.play(DeviceFileSource(clean));
       }
+      if (seq != _playSeq) {
+        await _player.stop();
+        return;
+      }
       isPlaying.value = true;
     } catch (_) {
-      activeUrl.value = null;
-      isPlaying.value = false;
+      if (seq == _playSeq) {
+        _activeOwnerId = null;
+        activeUrl.value = null;
+        isPlaying.value = false;
+      }
     }
   }
 
@@ -97,7 +116,19 @@ class EnnvoAudioPlaybackService {
     } catch (_) {}
   }
 
+  Future<void> stopIfOwned(String ownerId) async {
+    if (ownerId.isEmpty || _activeOwnerId != ownerId) return;
+    await stop();
+  }
+
+  Future<void> stopIfOwnerPrefix(String prefix) async {
+    if (prefix.isEmpty || !(_activeOwnerId?.startsWith(prefix) ?? false)) return;
+    await stop();
+  }
+
   Future<void> stop() async {
+    _playSeq++;
+    _activeOwnerId = null;
     try {
       await _player.stop();
     } catch (_) {}

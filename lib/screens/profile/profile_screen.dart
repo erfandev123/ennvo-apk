@@ -64,8 +64,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _loading = true;
   bool _following = false;
   bool _followsMe = false;
-  int _tab = 0; // 0: Feed, 1: Reels, 2: Reposts, 3: Saved, 4: Private
-  String _savedFilter = 'all'; // 'all' | 'reels' | 'posts' | 'songs' | 'stickers' | 'drafts'
+  int _tab = 0; // 0: Feed, 1: Reels, 2: Reposts, 3: Saved, 4: Private, 5: Drafts
+  String _savedFilter = 'all'; // 'all' | 'reels' | 'posts' | 'songs' | 'stickers'
   int _visibleFeedCount = 12;
 
   bool get _isOwn => _profile.uid == widget.currentUser.uid;
@@ -130,6 +130,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _load() async {
+    // 1. Instant local cache hydration before remote fetches
+    final cachedProfile = await UserService.instance.loadCachedUser(_profile.uid);
+    final cachedPosts = await UserService.instance.loadCachedUserPosts(_profile.uid);
+    final cachedReposts = await UserService.instance.loadCachedUserReposts(_profile.uid);
+    final cachedSaved = _isOwn
+        ? await UserService.instance.loadCachedSavedPosts(_profile.uid)
+        : const <ReelPost>[];
+
+    if (mounted &&
+        (cachedProfile != null ||
+            cachedPosts.isNotEmpty ||
+            cachedReposts.isNotEmpty ||
+            cachedSaved.isNotEmpty)) {
+      setState(() {
+        if (cachedProfile != null) _profile = cachedProfile;
+        if (cachedPosts.isNotEmpty) _posts = cachedPosts;
+        if (cachedReposts.isNotEmpty) _reposts = cachedReposts;
+        if (cachedSaved.isNotEmpty) _savedPosts = cachedSaved;
+        _loading = false;
+      });
+    }
+    if (_isOwn) {
+      unawaited(_refreshLocalSaved());
+    }
+
     if (!_isOwn) {
       unawaited(
         UserService.instance.recordProfileView(
@@ -139,9 +164,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     }
 
-    final freshProfile = await UserService.instance.fetchUser(_profile.uid);
-    final posts = await UserService.instance.fetchUserPosts(_profile.uid);
-    final reposts = await UserService.instance.fetchUserReposts(_profile.uid);
+    final coreResults = await Future.wait([
+      UserService.instance.fetchUser(_profile.uid),
+      UserService.instance.fetchUserPosts(_profile.uid),
+      UserService.instance.fetchUserReposts(_profile.uid),
+    ]);
+    final freshProfile = coreResults[0] as EnnvoUser?;
+    final posts = coreResults[1] as List<ReelPost>;
+    final reposts = coreResults[2] as List<ReelPost>;
 
     List<ReelPost> savedPosts = const [];
     List<EnnvoDraftItem> drafts = const [];
@@ -215,8 +245,133 @@ class _ProfileScreenState extends State<ProfileScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Switch Account',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: fg),
+                    ),
+                  ),
+                  Text(
+                    'Hold account to manage',
+                    style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w500),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: accounts.length,
+                  itemBuilder: (_, idx) {
+                    final entry = accounts[idx];
+                    final user = entry.user;
+                    final isCurrent = user.uid == widget.currentUser.uid;
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      leading: EnnvoAvatar(
+                        imageUrl: user.avatar,
+                        fallbackName: user.name,
+                        radius: 22,
+                      ),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              user.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w600, color: fg),
+                            ),
+                          ),
+                          if (user.isVerified || user.isCeo || user.isCreator) ...[
+                            const SizedBox(width: 4),
+                            EnnvoUserBadges(
+                              isVerified: user.isVerified,
+                              isCeo: user.isCeo,
+                              isCreator: user.isCreator,
+                              size: 14,
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Text('@${user.username}', style: TextStyle(fontSize: 12.5, color: muted)),
+                      trailing: isCurrent
+                          ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.primaryBlue, size: 22)
+                          : Icon(Icons.chevron_right_rounded, color: muted, size: 20),
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        if (isCurrent) return;
+                        final switched = await AuthService.instance.switchAccount(user);
+                        widget.onAccountSwitched?.call(switched);
+                      },
+                      onLongPress: () {
+                        Navigator.of(ctx).pop();
+                        _openAccountManagerSheet(targetUser: user);
+                      },
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  widget.onAddAccountRequested?.call();
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: EnnvoColors.primaryBlue,
+                  side: BorderSide(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
+                label: const Text('Add Another Account', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAccountManagerSheet({required EnnvoUser targetUser}) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
+    var accounts = await AccountSwitcherService.instance.loadSavedAccounts();
+    if (!mounted) return;
+
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? EnnvoColors.darkSurface : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
+        builder: (ctx, setMgrState) => SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
@@ -236,25 +391,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Switch Account',
+                  'Account Manager',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: fg),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'All Accounts (${accounts.length})',
+                  style: TextStyle(fontSize: 12.5, color: muted),
                 ),
                 const SizedBox(height: 10),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: ListView.builder(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: accounts.length,
+                    separatorBuilder: (_, __) => Divider(height: 1, color: divider),
                     itemBuilder: (_, idx) {
                       final entry = accounts[idx];
                       final user = entry.user;
                       final isCurrent = user.uid == widget.currentUser.uid;
+                      final isSelected = user.uid == targetUser.uid;
                       return ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                         leading: EnnvoAvatar(
                           imageUrl: user.avatar,
                           fallbackName: user.name,
-                          radius: 22,
+                          radius: 20,
                         ),
                         title: Row(
                           children: [
@@ -266,29 +428,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 style: TextStyle(fontWeight: FontWeight.w600, color: fg),
                               ),
                             ),
-                            if (user.isVerified || user.isCeo || user.isCreator) ...[
-                              const SizedBox(width: 4),
-                              EnnvoUserBadges(
-                                isVerified: user.isVerified,
-                                isCeo: user.isCeo,
-                                isCreator: user.isCreator,
-                                size: 14,
+                            if (isCurrent) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'Active',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: EnnvoColors.primaryBlue,
+                                  ),
+                                ),
+                              ),
+                            ] else if (isSelected) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: muted.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'Selected',
+                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: muted),
+                                ),
                               ),
                             ],
                           ],
                         ),
-                        subtitle: Text('@${user.username}', style: TextStyle(fontSize: 12.5, color: muted)),
-                        trailing: isCurrent
-                            ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.primaryBlue, size: 22)
-                            : IconButton(
-                                icon: Icon(Icons.close_rounded, color: muted, size: 18),
-                                tooltip: 'Remove saved account',
-                                onPressed: () async {
-                                  await AccountSwitcherService.instance.removeAccount(user.uid);
-                                  accounts = await AccountSwitcherService.instance.loadSavedAccounts();
-                                  setSheetState(() {});
-                                },
-                              ),
+                        subtitle: Text('@${user.username}', style: TextStyle(fontSize: 12, color: muted)),
                         onTap: () async {
                           Navigator.of(ctx).pop();
                           if (isCurrent) return;
@@ -299,21 +472,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     },
                   ),
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    widget.onAddAccountRequested?.call();
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: EnnvoColors.primaryBlue,
-                    side: BorderSide(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                const SizedBox(height: 10),
+                Divider(height: 1, color: divider),
+                if (widget.onOpenSettings != null)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const EnnvoSettingsIcon(size: 20, color: EnnvoColors.primaryBlue),
+                    title: Text('Settings & Privacy', style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                    trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      widget.onOpenSettings?.call();
+                    },
                   ),
-                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 19),
-                  label: const Text('Add Another Account', style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
+                if (targetUser.uid != widget.currentUser.uid)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(Icons.person_remove_outlined, color: EnnvoColors.danger),
+                    title: Text(
+                      'Remove @${targetUser.username} from device',
+                      style: const TextStyle(fontWeight: FontWeight.w600, color: EnnvoColors.danger),
+                    ),
+                    onTap: () async {
+                      await AccountSwitcherService.instance.removeAccount(targetUser.uid);
+                      accounts = await AccountSwitcherService.instance.loadSavedAccounts();
+                      if (!ctx.mounted) return;
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Removed @${targetUser.username} from this device'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                  )
+                else
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: Icon(Icons.info_outline_rounded, color: muted),
+                    title: Text(
+                      'Switch to another account first to remove @${targetUser.username}',
+                      style: TextStyle(fontSize: 12.5, color: muted),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -752,7 +953,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final publicReelPosts = _posts.where((p) => p.type == 'reel' && p.privacy != 'private').toList();
     final privatePosts = _posts.where((p) => p.privacy == 'private').toList();
     final showPrivateTab = _isOwn && privatePosts.isNotEmpty;
-    final activeTab = (_tab == 4 && !showPrivateTab) ? 0 : _tab;
+    final showDraftsTab = _isOwn && _drafts.isNotEmpty;
+    var activeTab = _tab;
+    if (activeTab == 4 && !showPrivateTab) activeTab = 0;
+    if (activeTab == 5 && !showDraftsTab) activeTab = 0;
     final topPad = MediaQuery.of(context).padding.top;
     final totalLikes = computeProfileTotalLikes(_posts);
 
@@ -769,200 +973,203 @@ class _ProfileScreenState extends State<ProfileScreen> {
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
           child: Scaffold(
             backgroundColor: bg,
-            body: NotificationListener<ScrollNotification>(
-              onNotification: _handleInnerScroll,
-              child: NestedScrollView(
-                controller: _scrollCtrl,
-                physics: const BouncingScrollPhysics(),
-                headerSliverBuilder: (_, __) => [
-                  SliverToBoxAdapter(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Banner with Adaptive White/Dark Bottom Glow Fade
-                        Stack(
-                          children: [
-                            Container(
-                              height: 168 + topPad * 0.42,
-                              width: double.infinity,
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: isDark
-                                      ? const [Color(0xFF0B2763), Color(0xFF0A162D), EnnvoColors.darkCanvas]
-                                      : const [EnnvoColors.royalBlue, EnnvoColors.skyAccent, Color(0xFFDBEAFE)],
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Pinned Compact Banner (Stays fixed while content underneath pulls to refresh)
+                Stack(
+                  children: [
+                    Container(
+                      height: 118 + topPad * 0.42,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? const [
+                                  Color(0xFF0E295E),
+                                  Color(0xFF0A1B3D),
+                                  Color(0xFF081226),
+                                  EnnvoColors.darkCanvas,
+                                ]
+                              : const [
+                                  Color(0xFFBFDBFE),
+                                  Color(0xFFDBEAFE),
+                                  Color(0xFFEFF6FF),
+                                  Colors.white,
+                                ],
+                        ),
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (liveProfile.banner.isNotEmpty)
+                            EnnvoMediaImage(
+                              source: liveProfile.banner,
+                              fit: BoxFit.cover,
+                            ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.0, 0.36, 0.70, 0.92, 1.0],
+                                colors: [
+                                  Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+                                  Colors.transparent,
+                                  bg.withValues(alpha: isDark ? 0.54 : 0.62),
+                                  bg.withValues(alpha: isDark ? 0.94 : 0.96),
+                                  bg,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      top: topPad + 8,
+                      left: 14,
+                      right: 14,
+                      child: Row(
+                        children: [
+                          if (widget.targetUser != null)
+                            _GlassCircleBtn(
+                              onTap: () => Navigator.of(context).pop(),
+                              child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
+                            ),
+                          const Spacer(),
+                          if (_isOwn) ...[
+                            GestureDetector(
+                              onTap: _openProfileViewersSheet,
+                              child: Container(
+                                height: 38,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: _profileViewers.isNotEmpty ? 9 : 0,
+                                ),
+                                constraints: const BoxConstraints(minWidth: 38),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.42),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      Icons.visibility_outlined,
+                                      color: Colors.white,
+                                      size: 18,
+                                    ),
+                                    if (_profileViewers.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      EnnvoAvatar(
+                                        imageUrl: _profileViewers.first.avatar,
+                                        fallbackName: _profileViewers.first.name,
+                                        radius: 12,
+                                        ringColor: Colors.white.withValues(alpha: 0.85),
+                                        ringWidth: 1.4,
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (liveProfile.banner.isNotEmpty)
-                                    EnnvoMediaImage(
-                                      source: liveProfile.banner,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        stops: const [0.0, 0.34, 0.68, 0.90, 1.0],
-                                        colors: [
-                                          Colors.black.withValues(alpha: isDark ? 0.28 : 0.12),
-                                          Colors.transparent,
-                                          bg.withValues(alpha: isDark ? 0.56 : 0.64),
-                                          bg.withValues(alpha: isDark ? 0.94 : 0.96),
-                                          bg,
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
-                            Positioned(
-                              top: topPad + 8,
-                              left: 14,
-                              right: 14,
-                              child: Row(
-                                children: [
-                                  if (widget.targetUser != null)
-                                    _GlassCircleBtn(
-                                      onTap: () => Navigator.of(context).pop(),
-                                      child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
-                                    ),
-                                  const Spacer(),
-                                  if (_isOwn) ...[
-                                    GestureDetector(
-                                      onTap: _openProfileViewersSheet,
-                                      child: Container(
-                                        height: 38,
-                                        padding: EdgeInsets.symmetric(
-                                          horizontal: _profileViewers.isNotEmpty ? 9 : 0,
-                                        ),
-                                        constraints: const BoxConstraints(minWidth: 38),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.42),
-                                          borderRadius: BorderRadius.circular(999),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            const Icon(
-                                              Icons.visibility_outlined,
-                                              color: Colors.white,
-                                              size: 18,
-                                            ),
-                                            if (_profileViewers.isNotEmpty) ...[
-                                              const SizedBox(width: 6),
-                                              EnnvoAvatar(
-                                                imageUrl: _profileViewers.first.avatar,
-                                                fallbackName: _profileViewers.first.name,
-                                                radius: 12,
-                                                ringColor: Colors.white.withValues(alpha: 0.85),
-                                                ringWidth: 1.4,
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    if (widget.onOpenSettings != null) const SizedBox(width: 8),
-                                  ],
-                                  if (_isOwn && widget.onOpenSettings != null)
-                                    _GlassCircleBtn(
-                                      onTap: widget.onOpenSettings!,
-                                      child: const EnnvoSettingsIcon(size: 19, color: Colors.white),
-                                    )
-                                  else if (!_isOwn)
-                                    _GlassCircleBtn(
-                                      onTap: _openOtherUserMenu,
-                                      child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
-                                    ),
-                                ],
-                              ),
-                            ),
+                            if (widget.onOpenSettings != null) const SizedBox(width: 8),
                           ],
-                        ),
+                          if (_isOwn && widget.onOpenSettings != null)
+                            _GlassCircleBtn(
+                              onTap: widget.onOpenSettings!,
+                              child: const EnnvoSettingsIcon(size: 19, color: Colors.white),
+                            )
+                          else if (!_isOwn)
+                            _GlassCircleBtn(
+                              onTap: _openOtherUserMenu,
+                              child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 20),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
 
-                        // Compact Asymmetric Identity: Left (Name + Account Chevron + Badges + @username + Single-Line Stats), Right (Enlarged Lifted Avatar)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                Expanded(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _handleInnerScroll,
+                    child: RefreshIndicator(
+                      notificationPredicate: (n) => n.depth <= 1,
+                      color: EnnvoColors.primaryBlue,
+                      onRefresh: _load,
+                      child: NestedScrollView(
+                        controller: _scrollCtrl,
+                        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                        headerSliverBuilder: (_, __) => [
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 2, 18, 4),
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: Transform.translate(
-                                      offset: const Offset(0, -8),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          GestureDetector(
-                                            onTap: _isOwn ? _openAccountSwitcherSheet : null,
-                                            behavior: HitTestBehavior.opaque,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    liveProfile.name,
-                                                    style: TextStyle(
-                                                      fontSize: 21.5,
-                                                      fontWeight: FontWeight.w800,
-                                                      color: fg,
-                                                      letterSpacing: -0.2,
+                                  // Tight Top Identity: Large Bold Name + @username + Count-Above-Label Stats (Left) + Crisp Avatar (Right)
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            GestureDetector(
+                                              onTap: _isOwn ? _openAccountSwitcherSheet : null,
+                                              behavior: HitTestBehavior.opaque,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      liveProfile.name,
+                                                      style: TextStyle(
+                                                        fontSize: 23.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: fg,
+                                                        letterSpacing: -0.35,
+                                                        height: 1.15,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
                                                     ),
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
                                                   ),
-                                                ),
-                                                if (liveProfile.isVerified || liveProfile.isCeo || liveProfile.isCreator) ...[
-                                                  const SizedBox(width: 6),
-                                                  EnnvoUserBadges(
-                                                    isVerified: liveProfile.isVerified,
-                                                    isCeo: liveProfile.isCeo,
-                                                    isCreator: liveProfile.isCreator,
-                                                    size: 19,
-                                                  ),
+                                                  if (liveProfile.isVerified ||
+                                                      liveProfile.isCeo ||
+                                                      liveProfile.isCreator) ...[
+                                                    const SizedBox(width: 6),
+                                                    EnnvoUserBadges(
+                                                      isVerified: liveProfile.isVerified,
+                                                      isCeo: liveProfile.isCeo,
+                                                      isCreator: liveProfile.isCreator,
+                                                      size: 19,
+                                                    ),
+                                                  ],
+                                                  if (_isOwn) ...[
+                                                    const SizedBox(width: 3),
+                                                    Icon(
+                                                      Icons.keyboard_arrow_down_rounded,
+                                                      size: 20,
+                                                      color: muted,
+                                                    ),
+                                                  ],
                                                 ],
-                                                if (_isOwn) ...[
-                                                  const SizedBox(width: 3),
-                                                  Icon(
-                                                    Icons.keyboard_arrow_down_rounded,
-                                                    size: 20,
-                                                    color: muted,
-                                                  ),
-                                                ],
-                                              ],
+                                              ),
                                             ),
-                                          ),
-                                          Text(
-                                            '@${liveProfile.username}',
-                                            style: TextStyle(fontSize: 13.5, color: muted),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            alignment: Alignment.centerLeft,
-                                            child: Row(
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              '@${liveProfile.username}',
+                                              style: TextStyle(fontSize: 13, color: muted),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                GestureDetector(
-                                                  onTap: () => _openFollowList(followers: true),
-                                                  behavior: HitTestBehavior.opaque,
-                                                  child: _CompactProfileStat(
-                                                    value: formatCompactCount(liveProfile.followersCount),
-                                                    label: 'Followers',
-                                                    fg: fg,
-                                                    muted: muted,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 14),
                                                 GestureDetector(
                                                   onTap: () => _openFollowList(followers: false),
                                                   behavior: HitTestBehavior.opaque,
@@ -973,323 +1180,393 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                                     muted: muted,
                                                   ),
                                                 ),
-                                                const SizedBox(width: 14),
+                                                const SizedBox(width: 20),
+                                                GestureDetector(
+                                                  onTap: () => _openFollowList(followers: true),
+                                                  behavior: HitTestBehavior.opaque,
+                                                  child: _CompactProfileStat(
+                                                    value: formatCompactCount(liveProfile.followersCount),
+                                                    label: 'Follower',
+                                                    fg: fg,
+                                                    muted: muted,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 20),
                                                 _CompactProfileStat(
                                                   value: formatCompactCount(totalLikes),
-                                                  label: 'Likes',
+                                                  label: 'Like',
                                                   fg: fg,
                                                   muted: muted,
                                                 ),
                                               ],
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Transform.translate(
-                                    offset: const Offset(0, -34),
-                                    child: GestureDetector(
-                                      onTap: _openAvatarLightbox,
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: bg.withValues(alpha: 0.94),
-                                              blurRadius: 20,
-                                              spreadRadius: 4,
-                                            ),
                                           ],
                                         ),
-                                        child: EnnvoAvatar(
-                                          imageUrl: liveProfile.avatar,
-                                          fallbackName: liveProfile.name,
-                                          radius: 58,
-                                          ringColor: bg,
-                                          ringWidth: 4.5,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      GestureDetector(
+                                        onTap: _openAvatarLightbox,
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
+                                                blurRadius: 14,
+                                                spreadRadius: 1,
+                                              ),
+                                            ],
+                                          ),
+                                          child: EnnvoAvatar(
+                                            imageUrl: liveProfile.avatar,
+                                            fallbackName: liveProfile.name,
+                                            radius: 52,
+                                            ringColor: bg,
+                                            ringWidth: 3.5,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                  const SizedBox(height: 10),
 
-                              if (liveProfile.bio.trim().isNotEmpty) ...[
-                                Text(liveProfile.bio, style: TextStyle(fontSize: 13.8, color: fg, height: 1.35)),
-                                const SizedBox(height: 5),
-                              ],
-
-                              if (liveProfile.location.trim().isNotEmpty || liveProfile.link.trim().isNotEmpty) ...[
-                                Wrap(
-                                  spacing: 12,
-                                  runSpacing: 4,
-                                  children: [
-                                    if (liveProfile.location.trim().isNotEmpty)
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.location_on_outlined, size: 15, color: EnnvoColors.primaryBlue),
-                                          const SizedBox(width: 4),
-                                          Text(liveProfile.location, style: TextStyle(fontSize: 12.5, color: muted)),
-                                        ],
-                                      ),
-                                    if (liveProfile.link.trim().isNotEmpty)
-                                      GestureDetector(
-                                        onTap: () {
-                                          Clipboard.setData(ClipboardData(text: liveProfile.link));
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(
-                                              content: Text('Profile link copied'),
-                                              behavior: SnackBarBehavior.floating,
-                                              duration: Duration(milliseconds: 1100),
+                                  // Action Buttons placed ABOVE Bio, Location, Link & Highlights
+                                  Row(
+                                    children: [
+                                      if (_isOwn) ...[
+                                        Expanded(
+                                          child: ElevatedButton(
+                                            onPressed: _openEditProfile,
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: isDark
+                                                  ? Colors.white.withValues(alpha: 0.09)
+                                                  : const Color(0xFFF1F5F9),
+                                              foregroundColor: fg,
+                                              elevation: 0,
+                                              shape: const StadiumBorder(),
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
                                             ),
-                                          );
-                                        },
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.link_rounded, size: 15, color: EnnvoColors.primaryBlue),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              liveProfile.link.replaceFirst(RegExp(r'^https?://'), ''),
-                                              style: const TextStyle(
-                                                fontSize: 12.5,
+                                            child: const Text(
+                                              'Edit Profile',
+                                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: OutlinedButton(
+                                            onPressed: () {
+                                              SharePlus.instance.share(
+                                                ShareParams(
+                                                  text: 'Check out @${liveProfile.username} on Ennvo: https://ennvo.vercel.app/@${liveProfile.username}',
+                                                ),
+                                              );
+                                            },
+                                            style: OutlinedButton.styleFrom(
+                                              side: BorderSide(color: divider),
+                                              shape: const StadiumBorder(),
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                            ),
+                                            child: Text(
+                                              'Share',
+                                              style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        Expanded(
+                                          child: ElevatedButton(
+                                            onPressed: _toggleFollow,
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: _following
+                                                  ? (isDark ? Colors.white10 : const Color(0xFFF1F5F9))
+                                                  : EnnvoColors.primaryBlue,
+                                              foregroundColor: _following ? fg : Colors.white,
+                                              elevation: 0,
+                                              shape: const StadiumBorder(),
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                            ),
+                                            child: Text(
+                                              followBtnLabel,
+                                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: OutlinedButton(
+                                            onPressed: _openMessage,
+                                            style: OutlinedButton.styleFrom(
+                                              side: BorderSide(color: divider),
+                                              shape: const StadiumBorder(),
+                                              padding: const EdgeInsets.symmetric(vertical: 10),
+                                            ),
+                                            child: Text(
+                                              'Message',
+                                              style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        GestureDetector(
+                                          onTap: () {
+                                            SharePlus.instance.share(
+                                              ShareParams(
+                                                text: 'Check out @${liveProfile.username} on Ennvo: https://ennvo.vercel.app/@${liveProfile.username}',
+                                              ),
+                                            );
+                                          },
+                                          child: Container(
+                                            width: 40,
+                                            height: 40,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: divider),
+                                            ),
+                                            child: Icon(Icons.ios_share_rounded, size: 17, color: fg),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+
+                                  if (liveProfile.bio.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      liveProfile.bio,
+                                      style: TextStyle(fontSize: 13.5, color: fg, height: 1.32),
+                                    ),
+                                  ],
+
+                                  if (liveProfile.location.trim().isNotEmpty ||
+                                      liveProfile.link.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 5),
+                                    Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (liveProfile.location.trim().isNotEmpty)
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.location_on_outlined,
+                                                size: 14,
                                                 color: EnnvoColors.primaryBlue,
-                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                liveProfile.location,
+                                                style: TextStyle(fontSize: 12.2, color: muted),
+                                              ),
+                                            ],
+                                          ),
+                                        if (liveProfile.link.trim().isNotEmpty)
+                                          GestureDetector(
+                                            onTap: () {
+                                              Clipboard.setData(ClipboardData(text: liveProfile.link));
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text('Profile link copied'),
+                                                  behavior: SnackBarBehavior.floating,
+                                                  duration: Duration(milliseconds: 1100),
+                                                ),
+                                              );
+                                            },
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  Icons.link_rounded,
+                                                  size: 14,
+                                                  color: EnnvoColors.primaryBlue,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  liveProfile.link.replaceFirst(RegExp(r'^https?://'), ''),
+                                                  style: const TextStyle(
+                                                    fontSize: 12.2,
+                                                    color: EnnvoColors.primaryBlue,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+
+                                  if (liveProfile.highlights.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      height: 62,
+                                      child: ListView.separated(
+                                        scrollDirection: Axis.horizontal,
+                                        itemCount: liveProfile.highlights.length,
+                                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                                        itemBuilder: (_, idx) => GestureDetector(
+                                          onTap: () => _openHighlightViewer(idx),
+                                          child: Container(
+                                            width: 60,
+                                            height: 60,
+                                            padding: const EdgeInsets.all(2.2),
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topLeft,
+                                                end: Alignment.bottomRight,
+                                                colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
                                               ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                              ],
-
-                              if (liveProfile.highlights.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                SizedBox(
-                                  height: 68,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: liveProfile.highlights.length,
-                                    separatorBuilder: (_, __) => const SizedBox(width: 11),
-                                    itemBuilder: (_, idx) => GestureDetector(
-                                      onTap: () => _openHighlightViewer(idx),
-                                      child: Container(
-                                        width: 64,
-                                        height: 64,
-                                        padding: const EdgeInsets.all(2.4),
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
-                                          ),
-                                        ),
-                                        child: Container(
-                                          padding: const EdgeInsets.all(2),
-                                          decoration: BoxDecoration(
-                                            color: bg,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: ClipOval(
-                                            child: EnnvoMediaImage(
-                                              source: liveProfile.highlights[idx],
-                                              fit: BoxFit.cover,
-                                              memCacheWidth: 320,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(2),
+                                              decoration: BoxDecoration(
+                                                color: bg,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: ClipOval(
+                                                child: EnnvoMediaImage(
+                                                  source: liveProfile.highlights[idx],
+                                                  fit: BoxFit.cover,
+                                                  memCacheWidth: 320,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 10),
-
-                              // Clean Action Buttons (no icons on Edit Profile / Share; Friends & Follow Back supported)
-                              Row(
-                                children: [
-                                  if (_isOwn) ...[
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        onPressed: _openEditProfile,
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: isDark ? Colors.white.withValues(alpha: 0.09) : const Color(0xFFF1F5F9),
-                                          foregroundColor: fg,
-                                          elevation: 0,
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(vertical: 11),
-                                        ),
-                                        child: const Text('Edit Profile', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: OutlinedButton(
-                                        onPressed: () {
-                                          SharePlus.instance.share(
-                                            ShareParams(text: 'Check out @${liveProfile.username} on Ennvo: https://ennvo.vercel.app/@${liveProfile.username}'),
-                                          );
-                                        },
-                                        style: OutlinedButton.styleFrom(
-                                          side: BorderSide(color: divider),
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(vertical: 11),
-                                        ),
-                                        child: Text('Share', style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600)),
-                                      ),
-                                    ),
-                                  ] else ...[
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        onPressed: _toggleFollow,
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: _following
-                                              ? (isDark ? Colors.white10 : const Color(0xFFF1F5F9))
-                                              : EnnvoColors.primaryBlue,
-                                          foregroundColor: _following ? fg : Colors.white,
-                                          elevation: 0,
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(vertical: 11),
-                                        ),
-                                        child: Text(
-                                          followBtnLabel,
-                                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: OutlinedButton(
-                                        onPressed: _openMessage,
-                                        style: OutlinedButton.styleFrom(
-                                          side: BorderSide(color: divider),
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(vertical: 11),
-                                        ),
-                                        child: Text('Message', style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w600)),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    GestureDetector(
-                                      onTap: () {
-                                        SharePlus.instance.share(
-                                          ShareParams(text: 'Check out @${liveProfile.username} on Ennvo: https://ennvo.vercel.app/@${liveProfile.username}'),
-                                        );
-                                      },
-                                      child: Container(
-                                        width: 42,
-                                        height: 42,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: divider),
-                                        ),
-                                        child: Icon(Icons.ios_share_rounded, size: 17, color: fg),
-                                      ),
-                                    ),
                                   ],
-                                ],
-                              ),
-                              const SizedBox(height: 12),
 
-                              // Clean Rounded Profile Tabs: Feed | Reels | Reposts | Saved | Private
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _ProfileTabButton(
-                                      icon: Icons.dynamic_feed_rounded,
-                                      label: 'Feed',
-                                      active: activeTab == 0,
-                                      fg: fg,
-                                      muted: muted,
-                                      onTap: () => setState(() => _tab = 0),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: _ProfileTabButton(
-                                      icon: Icons.play_circle_outline_rounded,
-                                      label: 'Reels',
-                                      active: activeTab == 1,
-                                      fg: fg,
-                                      muted: muted,
-                                      onTap: () => setState(() => _tab = 1),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: _ProfileTabButton(
-                                      icon: Icons.repeat_rounded,
-                                      label: 'Reposts',
-                                      active: activeTab == 2,
-                                      fg: fg,
-                                      muted: muted,
-                                      onTap: () => setState(() => _tab = 2),
-                                    ),
-                                  ),
-                                  if (_isOwn)
-                                    Expanded(
-                                      child: _ProfileTabButton(
-                                        icon: Icons.bookmark_border_rounded,
-                                        label: 'Saved',
-                                        active: activeTab == 3,
-                                        fg: fg,
-                                        muted: muted,
-                                        onTap: () => setState(() => _tab = 3),
+                                  const SizedBox(height: 10),
+
+                                  // Frosted Glass Navigation Pill: Feed | Reels | Reposts | Saved | Private? | Drafts?
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(18),
+                                    child: BackdropFilter(
+                                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? Colors.white.withValues(alpha: 0.06)
+                                              : const Color(0xFFF1F5F9).withValues(alpha: 0.88),
+                                          borderRadius: BorderRadius.circular(18),
+                                          border: Border.all(
+                                            color: isDark
+                                                ? Colors.white.withValues(alpha: 0.10)
+                                                : Colors.white.withValues(alpha: 0.85),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.dynamic_feed_rounded,
+                                                label: 'Feed',
+                                                active: activeTab == 0,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 0),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.play_circle_outline_rounded,
+                                                label: 'Reels',
+                                                active: activeTab == 1,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 1),
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.repeat_rounded,
+                                                label: 'Reposts',
+                                                active: activeTab == 2,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 2),
+                                              ),
+                                            ),
+                                            if (_isOwn)
+                                              Expanded(
+                                                child: _ProfileTabButton(
+                                                  icon: Icons.bookmark_border_rounded,
+                                                  label: 'Saved',
+                                                  active: activeTab == 3,
+                                                  isDark: isDark,
+                                                  fg: fg,
+                                                  muted: muted,
+                                                  onTap: () => setState(() => _tab = 3),
+                                                ),
+                                              ),
+                                            if (showPrivateTab)
+                                              Expanded(
+                                                child: _ProfileTabButton(
+                                                  icon: Icons.lock_outline_rounded,
+                                                  label: 'Private',
+                                                  active: activeTab == 4,
+                                                  isDark: isDark,
+                                                  fg: fg,
+                                                  muted: muted,
+                                                  onTap: () => setState(() => _tab = 4),
+                                                ),
+                                              ),
+                                            if (showDraftsTab)
+                                              Expanded(
+                                                child: _ProfileTabButton(
+                                                  icon: Icons.edit_note_rounded,
+                                                  label: 'Drafts',
+                                                  active: activeTab == 5,
+                                                  isDark: isDark,
+                                                  fg: fg,
+                                                  muted: muted,
+                                                  onTap: () => setState(() => _tab = 5),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  if (showPrivateTab)
-                                    Expanded(
-                                      child: _ProfileTabButton(
-                                        icon: Icons.lock_outline_rounded,
-                                        label: 'Private',
-                                        active: activeTab == 4,
-                                        fg: fg,
-                                        muted: muted,
-                                        onTap: () => setState(() => _tab = 4),
-                                      ),
-                                    ),
+                                  ),
                                 ],
                               ),
-                              const SizedBox(height: 6),
-                              Divider(height: 1, color: divider),
-                            ],
+                            ),
                           ),
+                        ],
+                        body: CustomScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                          slivers: [
+                            if (_loading)
+                              const SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.only(top: 12),
+                                  child: EnnvoFeedSkeletonList(count: 2),
+                                ),
+                              )
+                            else ..._buildActiveTabSlivers(
+                              activeTab: activeTab,
+                              isDark: isDark,
+                              fg: fg,
+                              muted: muted,
+                              divider: divider,
+                              publicFeedPosts: publicFeedPosts,
+                              publicReelPosts: publicReelPosts,
+                              privatePosts: privatePosts,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ],
-                body: RefreshIndicator(
-                  color: EnnvoColors.primaryBlue,
-                  onRefresh: _load,
-                  child: CustomScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                    slivers: [
-                      if (_loading)
-                        const SliverToBoxAdapter(
-                          child: Padding(
-                            padding: EdgeInsets.only(top: 12),
-                            child: EnnvoFeedSkeletonList(count: 2),
-                          ),
-                        )
-                      else ..._buildActiveTabSlivers(
-                        activeTab: activeTab,
-                        isDark: isDark,
-                        fg: fg,
-                        muted: muted,
-                        divider: divider,
-                        publicFeedPosts: publicFeedPosts,
-                        publicReelPosts: publicReelPosts,
-                        privatePosts: privatePosts,
-                      ),
-                    ],
-                  ),
                 ),
-              ),
+              ],
             ),
           ),
         );
@@ -1451,7 +1728,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ];
     }
 
-    // Tab 3: Saved (Reels, Posts, Songs, Stickers, Drafts)
+    // Tab 3: Saved (Reels, Posts, Songs, Stickers)
     if (activeTab == 3) {
       final savedReels = _savedPosts.where((p) => p.type == 'reel').toList();
       final savedFeed = _savedPosts.where((p) => p.type != 'reel').toList();
@@ -1470,7 +1747,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ('posts', 'Posts (${savedFeed.length})'),
                   ('songs', 'Songs (${_savedSongs.length})'),
                   ('stickers', 'Stickers (${_savedStickers.length})'),
-                  ('drafts', 'Drafts (${_drafts.length})'),
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -1508,6 +1784,77 @@ class _ProfileScreenState extends State<ProfileScreen> {
           divider: divider,
           savedReels: savedReels,
           savedFeed: savedFeed,
+        ),
+      ];
+    }
+
+    // Tab 5: Conditional Drafts Tab (only shown when drafts exist)
+    if (activeTab == 5) {
+      if (_drafts.isEmpty) {
+        return [
+          _EmptySliver(
+            icon: Icons.edit_note_rounded,
+            message: 'No saved drafts yet',
+            muted: muted,
+          ),
+        ];
+      }
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
+          sliver: SliverList.separated(
+            itemCount: _drafts.length,
+            separatorBuilder: (_, __) => Divider(height: 1, color: divider),
+            itemBuilder: (_, idx) {
+              final draft = _drafts[idx];
+              final thumb = draft.coverDataUri.isNotEmpty
+                  ? draft.coverDataUri
+                  : (draft.photoDataUris.isNotEmpty ? draft.photoDataUris.first : '');
+              return ListTile(
+                contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox(
+                    width: 48,
+                    height: 58,
+                    child: thumb.isNotEmpty
+                        ? EnnvoMediaImage(source: thumb, fit: BoxFit.cover, memCacheWidth: 240)
+                        : Container(
+                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                            child: const Icon(Icons.auto_stories_rounded, color: EnnvoColors.primaryBlue),
+                          ),
+                  ),
+                ),
+                title: Text(
+                  draft.title.isNotEmpty ? draft.title : 'Untitled ${draft.kind}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: fg),
+                ),
+                subtitle: Text(
+                  '${draft.kind.toUpperCase()} · ${formatRelativeTime(draft.updatedAt)}',
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+                trailing: IconButton(
+                  onPressed: () async {
+                    await DraftsService.instance.deleteDraft(draft.id);
+                    _refreshLocalSaved();
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger, size: 20),
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ReelStoryStudioScreen(
+                        currentUser: widget.currentUser,
+                        initialDraft: draft,
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
         ),
       ];
     }
@@ -1859,12 +2206,16 @@ class _CompactProfileStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(value, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: fg)),
-        const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 12.5, color: muted)),
+        Text(
+          value,
+          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: fg, height: 1.1),
+        ),
+        const SizedBox(height: 1),
+        Text(label, style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w500)),
       ],
     );
   }
@@ -1874,6 +2225,7 @@ class _ProfileTabButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool active;
+  final bool isDark;
   final Color fg;
   final Color muted;
   final VoidCallback onTap;
@@ -1882,6 +2234,7 @@ class _ProfileTabButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.active,
+    required this.isDark,
     required this.fg,
     required this.muted,
     required this.onTap,
@@ -1892,24 +2245,37 @@ class _ProfileTabButton extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
         margin: const EdgeInsets.symmetric(horizontal: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
         decoration: BoxDecoration(
-          color: active ? EnnvoColors.primaryBlue.withValues(alpha: 0.12) : Colors.transparent,
+          color: active
+              ? (isDark ? EnnvoColors.primaryBlue.withValues(alpha: 0.24) : Colors.white)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 17, color: active ? EnnvoColors.primaryBlue : muted),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2.5),
             Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 11,
                 color: active ? EnnvoColors.primaryBlue : muted,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w500,
               ),

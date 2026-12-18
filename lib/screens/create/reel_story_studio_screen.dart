@@ -14,6 +14,7 @@ import '../../services/device_media_saver.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
+import '../../services/upload_progress_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
@@ -992,7 +993,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
-  Future<String> _uploadDataUriIfNeeded(String src, String prefix, String name) async {
+  static Future<String> _uploadSourceStatic(String src, String prefix, String name) async {
     final trimmed = src.trim();
     if (trimmed.isEmpty) return '';
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
@@ -1026,116 +1027,205 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         );
         return;
       }
-      setState(() {
-        _publishing = true;
-        _uploadProgress = 0.5;
-      });
-      try {
-        await FeedService.instance.createStory(
-          user: widget.currentUser,
-          text: cleanText,
-          bgColor: _textStoryBgHex,
-          songTitle: _songTitle.isNotEmpty ? _songTitle : null,
-          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
-          location: _location,
-          mentions: _allMentionHandles(),
-        );
-        if (widget.initialDraft != null) {
-          await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
-        }
-        await EnnvoAudioPlaybackService.instance.stop();
-        if (mounted) {
-          Navigator.of(context).pop(true);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Text Story shared!'), behavior: SnackBarBehavior.floating),
+
+      setState(() => _publishing = true);
+      final uploadId = 'story_${DateTime.now().millisecondsSinceEpoch}';
+      UploadProgressService.instance.enqueue(
+        id: uploadId,
+        kind: 'story',
+        label: 'Sharing Text Story...',
+        initialProgress: 0.35,
+      );
+      final snapUser = widget.currentUser;
+      final snapBgHex = _textStoryBgHex;
+      final snapSongTitle = _songTitle;
+      final snapSongUrl = _songUrl;
+      final snapLocation = _location;
+      final snapMentions = _allMentionHandles();
+      final snapDraftId = widget.initialDraft?.id;
+
+      unawaited(EnnvoAudioPlaybackService.instance.stop());
+      Navigator.of(context).pop(true);
+
+      unawaited(() async {
+        try {
+          await FeedService.instance.createStory(
+            user: snapUser,
+            text: cleanText,
+            bgColor: snapBgHex,
+            songTitle: snapSongTitle.isNotEmpty ? snapSongTitle : null,
+            songUrl: snapSongUrl.isNotEmpty ? snapSongUrl : null,
+            location: snapLocation,
+            mentions: snapMentions,
+          );
+          if (snapDraftId != null) {
+            await DraftsService.instance.deleteDraft(snapDraftId);
+          }
+          UploadProgressService.instance.complete(uploadId, label: 'Story shared!');
+        } catch (e) {
+          UploadProgressService.instance.fail(
+            uploadId,
+            e.toString().replaceFirst('Exception: ', ''),
           );
         }
-      } catch (e) {
-        if (mounted) {
-          setState(() {
-            _publishing = false;
-            _uploadProgress = 0;
-            _error = e.toString().replaceFirst('Exception: ', '');
-          });
-        }
-      }
+      }());
       return;
     }
 
     setState(() {
       _publishing = true;
-      _uploadProgress = 0.14;
       _error = null;
     });
 
-    try {
-      final cleanTitle = _titleCtrl.text.trim();
-      final mentionList = _allMentionHandles();
+    final snapUser = widget.currentUser;
+    final snapTargetKind = _targetKind;
+    final snapTitle = _titleCtrl.text.trim();
+    final snapOverlayText = _overlayText;
+    final snapPhotos = List<String>.from(_photoDataUris);
+    final snapVideoPath = _videoPath;
+    final snapCoverDataUri = _coverDataUri;
+    final snapBgHex = _textStoryBgHex;
+    final snapSongTitle = _songTitle;
+    final snapSongArtist = _songArtist;
+    final snapSongUrl = _songUrl;
+    final snapLocation = _location;
+    final snapMentions = _allMentionHandles();
+    final snapCategory = _category;
+    final snapPrivacy = _privacy;
+    final snapAllowComments = _allowComments;
+    final snapAllowReposts = _allowReposts;
+    final snapHideLikeCount = _hideLikeCount;
+    final snapDraftId = widget.initialDraft?.id;
 
-      if (_targetKind == 'Story') {
+    final uploadId = '${snapTargetKind.toLowerCase()}_${DateTime.now().millisecondsSinceEpoch}';
+    UploadProgressService.instance.enqueue(
+      id: uploadId,
+      kind: snapTargetKind == 'Story' ? 'story' : 'reel',
+      label: snapTargetKind == 'Story' ? 'Sharing Story...' : 'Uploading Reel...',
+      initialProgress: 0.15,
+    );
+
+    unawaited(EnnvoAudioPlaybackService.instance.stop());
+    Navigator.of(context).pop(true);
+
+    unawaited(
+      _executeBackgroundStudioUpload(
+        uploadId: uploadId,
+        user: snapUser,
+        targetKind: snapTargetKind,
+        cleanTitle: snapTitle,
+        overlayText: snapOverlayText,
+        photoDataUris: snapPhotos,
+        videoPath: snapVideoPath,
+        coverDataUri: snapCoverDataUri,
+        bgHex: snapBgHex,
+        songTitle: snapSongTitle,
+        songArtist: snapSongArtist,
+        songUrl: snapSongUrl,
+        location: snapLocation,
+        mentions: snapMentions,
+        category: snapCategory,
+        privacy: snapPrivacy,
+        allowComments: snapAllowComments,
+        allowReposts: snapAllowReposts,
+        hideLikeCount: snapHideLikeCount,
+        draftId: snapDraftId,
+      ),
+    );
+  }
+
+  static Future<void> _executeBackgroundStudioUpload({
+    required String uploadId,
+    required EnnvoUser user,
+    required String targetKind,
+    required String cleanTitle,
+    required String overlayText,
+    required List<String> photoDataUris,
+    required String? videoPath,
+    required String coverDataUri,
+    required String bgHex,
+    required String songTitle,
+    required String songArtist,
+    required String songUrl,
+    required String? location,
+    required List<String> mentions,
+    required String category,
+    required String privacy,
+    required bool allowComments,
+    required bool allowReposts,
+    required bool hideLikeCount,
+    required String? draftId,
+  }) async {
+    try {
+      if (targetKind == 'Story') {
         String uploadedMedia = '';
         String mediaType = 'text';
-        if (_photoDataUris.isNotEmpty) {
-          uploadedMedia = await _uploadDataUriIfNeeded(
-            _photoDataUris.first,
+        if (photoDataUris.isNotEmpty) {
+          uploadedMedia = await _uploadSourceStatic(
+            photoDataUris.first,
             'stories/photos',
             'story_${DateTime.now().millisecondsSinceEpoch}.jpg',
           );
           mediaType = 'image';
-        } else if (_videoPath != null && _videoPath!.isNotEmpty) {
+        } else if (videoPath != null && videoPath.isNotEmpty) {
           uploadedMedia = await EnnvoMediaUploadService.instance.uploadFilePath(
-            filePath: _videoPath!,
+            filePath: videoPath,
             filename: 'story_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
             pathPrefix: 'stories/videos',
           );
           mediaType = 'video';
-        } else if (_coverDataUri.isNotEmpty) {
-          uploadedMedia = await _uploadDataUriIfNeeded(
-            _coverDataUri,
+        } else if (coverDataUri.isNotEmpty) {
+          uploadedMedia = await _uploadSourceStatic(
+            coverDataUri,
             'stories/covers',
             'story_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
           );
           mediaType = 'image';
         }
-        if (mounted) setState(() => _uploadProgress = 0.85);
+        UploadProgressService.instance.updateProgress(uploadId, 0.85, label: 'Finishing Story...');
 
         await FeedService.instance.createStory(
-          user: widget.currentUser,
-          text: cleanTitle.isNotEmpty ? cleanTitle : _overlayText,
+          user: user,
+          text: cleanTitle.isNotEmpty ? cleanTitle : overlayText,
           mediaUrl: uploadedMedia,
           mediaType: mediaType,
-          bgColor: _textStoryBgHex,
-          songTitle: _songTitle.isNotEmpty ? _songTitle : null,
-          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
-          location: _location,
-          mentions: mentionList,
+          bgColor: bgHex,
+          songTitle: songTitle.isNotEmpty ? songTitle : null,
+          songUrl: songUrl.isNotEmpty ? songUrl : null,
+          location: location,
+          mentions: mentions,
         );
       } else {
         final uploadedMedia = <String>[];
-        if (_videoPath != null && _videoPath!.isNotEmpty) {
+        if (videoPath != null && videoPath.isNotEmpty) {
+          UploadProgressService.instance.updateProgress(uploadId, 0.35, label: 'Uploading reel video...');
           final vUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
-            filePath: _videoPath!,
+            filePath: videoPath,
             filename: 'reel_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
             pathPrefix: 'reels/videos',
           );
           uploadedMedia.add(vUrl);
         }
-        if (mounted) setState(() => _uploadProgress = 0.45);
+        UploadProgressService.instance.updateProgress(uploadId, 0.55);
 
-        for (int i = 0; i < _photoDataUris.length; i++) {
-          final pUrl = await _uploadDataUriIfNeeded(
-            _photoDataUris[i],
+        for (int i = 0; i < photoDataUris.length; i++) {
+          final pUrl = await _uploadSourceStatic(
+            photoDataUris[i],
             'reels/photos',
             'reel_photo_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
           );
           if (pUrl.isNotEmpty) uploadedMedia.add(pUrl);
-          if (mounted) setState(() => _uploadProgress = 0.5 + (0.3 * ((i + 1) / _photoDataUris.length)));
+          UploadProgressService.instance.updateProgress(
+            uploadId,
+            0.55 + (0.28 * ((i + 1) / photoDataUris.length)),
+            label: 'Uploading photo ${i + 1}...',
+          );
         }
 
         String? uploadedThumb;
-        if (_coverDataUri.isNotEmpty) {
-          uploadedThumb = await _uploadDataUriIfNeeded(
-            _coverDataUri,
+        if (coverDataUri.isNotEmpty) {
+          uploadedThumb = await _uploadSourceStatic(
+            coverDataUri,
             'reels/covers',
             'reel_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
           );
@@ -1143,53 +1233,43 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           uploadedThumb = uploadedMedia.first;
         }
 
-        if (mounted) setState(() => _uploadProgress = 0.9);
+        UploadProgressService.instance.updateProgress(uploadId, 0.9, label: 'Publishing Reel...');
         final fallbackText = cleanTitle.isNotEmpty
             ? cleanTitle
-            : (_overlayText.isNotEmpty ? _overlayText : '#ennvo #reels');
+            : (overlayText.isNotEmpty ? overlayText : '#ennvo #reels');
 
         await FeedService.instance.createPost(
-          user: widget.currentUser,
+          user: user,
           text: fallbackText,
           type: 'reel',
           mediaUrls: uploadedMedia,
           thumbnailUrl: uploadedThumb,
-          category: _category,
-          privacy: _privacy,
-          songTitle: _songTitle.isNotEmpty ? _songTitle : null,
-          songArtist: _songArtist.isNotEmpty ? _songArtist : widget.currentUser.name,
-          songUrl: _songUrl.isNotEmpty ? _songUrl : null,
-          location: _location,
-          mentions: mentionList,
-          allowComments: _allowComments,
-          allowReposts: _allowReposts,
-          hideLikeCount: _hideLikeCount,
+          category: category,
+          privacy: privacy,
+          songTitle: songTitle.isNotEmpty ? songTitle : null,
+          songArtist: songArtist.isNotEmpty ? songArtist : user.name,
+          songUrl: songUrl.isNotEmpty ? songUrl : null,
+          location: location,
+          mentions: mentions,
+          allowComments: allowComments,
+          allowReposts: allowReposts,
+          hideLikeCount: hideLikeCount,
         );
       }
 
-      if (widget.initialDraft != null) {
-        await DraftsService.instance.deleteDraft(widget.initialDraft!.id);
+      if (draftId != null) {
+        await DraftsService.instance.deleteDraft(draftId);
       }
-      await EnnvoAudioPlaybackService.instance.stop();
 
-      if (mounted) {
-        setState(() => _uploadProgress = 1.0);
-        Navigator.of(context).pop(true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_targetKind == 'Story' ? 'Story shared!' : 'Reel published to Ennvo!'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      UploadProgressService.instance.complete(
+        uploadId,
+        label: targetKind == 'Story' ? 'Story shared!' : 'Reel published!',
+      );
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _publishing = false;
-          _uploadProgress = 0.0;
-          _error = e.toString().replaceFirst('Exception: ', '');
-        });
-      }
+      UploadProgressService.instance.fail(
+        uploadId,
+        e.toString().replaceFirst('Exception: ', ''),
+      );
     }
   }
 

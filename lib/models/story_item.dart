@@ -96,4 +96,23 @@ class StoryItem {
     }
     return false;
   }
+
+  Map<String, dynamic> toCacheMap() => {
+        'id': id,
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorAvatar': authorAvatar,
+        'authorVerified': authorVerified,
+        'authorCeo': authorCeo,
+        'authorCreator': authorCreator,
+        'mediaUrl': mediaUrl,
+        'mediaType': mediaType,
+        'text': text,
+        'bgColor': bgColor,
+        if (songTitle != null) 'songTitle': songTitle,
+        if (songArtist != null) 'songArtist': songArtist,
+        if (songUrl != null) 'songUrl': songUrl,
+        'createdAt': createdAt?.millisecondsSinceEpoch,
+        'expiresAt': expiresAt?.millisecondsSinceEpoch,
+      };
 }

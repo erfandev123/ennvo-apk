@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import 'user_service.dart';
@@ -6,6 +8,9 @@ import 'user_service.dart';
 class SearchService {
   SearchService._();
   static final SearchService instance = SearchService._();
+
+  static const String _cachedUsersKey = 'ennvo_cached_search_users_v1';
+  static const String _cachedDiscoverKey = 'ennvo_cached_search_posts_v1';
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   List<EnnvoUser> _cachedUsers = const [];
@@ -74,6 +79,72 @@ class SearchService {
     ),
   ];
 
+  Future<List<EnnvoUser>> loadCachedUsersDirectory() async {
+    if (_cachedUsers.isNotEmpty) return _cachedUsers;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedUsersKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List && decoded.isNotEmpty) {
+          final parsed = decoded
+              .whereType<Map>()
+              .map((m) => EnnvoUser.fromMap(Map<String, dynamic>.from(m)))
+              .toList();
+          if (parsed.isNotEmpty) {
+            _cachedUsers = parsed;
+            UserService.instance.seedUsers(parsed);
+            return parsed;
+          }
+        }
+      }
+    } catch (_) {}
+    UserService.instance.seedUsers(fallbackCreators);
+    return fallbackCreators;
+  }
+
+  Future<void> _saveCachedUsersDirectory(List<EnnvoUser> users) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cachedUsersKey,
+        jsonEncode(users.take(80).map((u) => u.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<List<ReelPost>> loadCachedDiscoverPosts() async {
+    if (_cachedDiscoverPosts.isNotEmpty) return _cachedDiscoverPosts;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedDiscoverKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List && decoded.isNotEmpty) {
+          final parsed = decoded
+              .whereType<Map>()
+              .map((m) => ReelPost.fromMap(Map<String, dynamic>.from(m)))
+              .toList();
+          if (parsed.isNotEmpty) {
+            _cachedDiscoverPosts = parsed;
+            return parsed;
+          }
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _saveCachedDiscoverPosts(List<ReelPost> posts) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cachedDiscoverKey,
+        jsonEncode(posts.take(60).map((p) => p.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
   Future<List<EnnvoUser>> fetchUsersDirectory({int limitCount = 80}) async {
     try {
       final snap = await _db
@@ -85,6 +156,9 @@ class SearchService {
       final resolved = list.isEmpty ? fallbackCreators : list;
       _cachedUsers = resolved;
       UserService.instance.seedUsers(resolved);
+      if (list.isNotEmpty) {
+        _saveCachedUsersDirectory(list);
+      }
       return resolved;
     } catch (_) {
       final fallback = _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
@@ -107,6 +181,7 @@ class SearchService {
           .toList();
       if (list.isNotEmpty) {
         _cachedDiscoverPosts = list;
+        _saveCachedDiscoverPosts(list);
         return list;
       }
     } catch (_) {}

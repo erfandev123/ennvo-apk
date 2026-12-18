@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../main.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
+import '../../services/upload_progress_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -41,7 +43,7 @@ class FeedScreen extends StatefulWidget {
   State<FeedScreen> createState() => _FeedScreenState();
 }
 
-class _FeedScreenState extends State<FeedScreen> {
+class _FeedScreenState extends State<FeedScreen> with RouteAware {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   StreamSubscription<List<ReelPost>>? _postsSub;
@@ -55,6 +57,7 @@ class _FeedScreenState extends State<FeedScreen> {
   int _visibleCount = 8;
   bool _loading = true;
   bool _refreshing = false;
+  bool _routeVisible = true;
   String? _focusedPostId;
   Timer? _focusDebounce;
 
@@ -66,11 +69,37 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) {
+      ennvoRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    _routeVisible = false;
+    _focusDebounce?.cancel();
+    EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('feed_');
+    if (mounted && _focusedPostId != null) {
+      setState(() => _focusedPostId = null);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    _routeVisible = true;
+    _scheduleFocusEvaluation();
+  }
+
+  @override
   void didUpdateWidget(covariant FeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isScreenVisible != widget.isScreenVisible) {
       if (!widget.isScreenVisible) {
-        EnnvoAudioPlaybackService.instance.stop();
+        _focusDebounce?.cancel();
+        EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('feed_');
         if (mounted) setState(() => _focusedPostId = null);
       } else {
         _scheduleFocusEvaluation();
@@ -101,7 +130,7 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   void _evaluateFrontPost() {
-    if (!mounted || !widget.isScreenVisible) return;
+    if (!mounted || !widget.isScreenVisible || !_routeVisible) return;
     final screenH = MediaQuery.of(context).size.height;
     final targetY = screenH * 0.42;
     String? bestId;
@@ -130,15 +159,19 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _init() async {
-    final cachedFuture = FeedService.instance.loadCachedFeedPosts();
-    final hiddenFuture = ReelsService.instance.getNotInterestedIds();
-    final cached = await cachedFuture;
-    final hidden = await hiddenFuture;
+    final results = await Future.wait([
+      FeedService.instance.loadCachedFeedPosts(),
+      FeedService.instance.loadCachedStories(),
+      ReelsService.instance.getNotInterestedIds(),
+    ]);
+    final cached = results[0] as List<ReelPost>;
+    final cachedStories = results[1] as List<StoryItem>;
+    final hidden = results[2] as Set<String>;
     if (mounted) {
       setState(() {
         _posts = cached.where((p) => p.type != 'reel').toList();
         _hiddenIds = hidden;
-        _stories = FeedService.fallbackStories;
+        _stories = cachedStories.isNotEmpty ? cachedStories : FeedService.fallbackStories;
         _loading = false;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFrontPost());
@@ -182,7 +215,9 @@ class _FeedScreenState extends State<FeedScreen> {
 
   @override
   void dispose() {
+    ennvoRouteObserver.unsubscribe(this);
     _focusDebounce?.cancel();
+    EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('feed_');
     _scrollCtrl.dispose();
     _postsSub?.cancel();
     _storiesSub?.cancel();
@@ -318,6 +353,98 @@ class _FeedScreenState extends State<FeedScreen> {
                     ],
                   ),
 
+                  SliverToBoxAdapter(
+                    child: ValueListenableBuilder<List<EnnvoPendingUpload>>(
+                      valueListenable: UploadProgressService.instance.uploads,
+                      builder: (context, items, _) {
+                        if (items.isEmpty) return const SizedBox.shrink();
+                        final active = items.first;
+                        final done = active.status == EnnvoUploadStatus.success;
+                        final failed = active.status == EnnvoUploadStatus.failed;
+                        final cardBg = isDark ? const Color(0xFF141B29) : Colors.white;
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: failed
+                                    ? EnnvoColors.danger.withValues(alpha: 0.45)
+                                    : (done
+                                        ? EnnvoColors.success.withValues(alpha: 0.45)
+                                        : EnnvoColors.primaryBlue.withValues(alpha: 0.3)),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      failed
+                                          ? Icons.error_outline_rounded
+                                          : (done ? Icons.check_circle_rounded : Icons.cloud_upload_outlined),
+                                      size: 17,
+                                      color: failed
+                                          ? EnnvoColors.danger
+                                          : (done ? EnnvoColors.success : EnnvoColors.primaryBlue),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        active.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: fg,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      failed
+                                          ? 'Retry'
+                                          : (done ? '100%' : '${(active.progress * 100).round()}%'),
+                                      style: TextStyle(
+                                        color: failed
+                                            ? EnnvoColors.danger
+                                            : (done ? EnnvoColors.success : EnnvoColors.primaryBlue),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (!done && !failed) ...[
+                                  const SizedBox(height: 6),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      value: active.progress,
+                                      minHeight: 3.5,
+                                      backgroundColor: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                                      valueColor: const AlwaysStoppedAnimation<Color>(EnnvoColors.primaryBlue),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
                   // Ultra-clean rounded Stories strip
                   SliverToBoxAdapter(
                     child: Padding(
@@ -380,7 +507,7 @@ class _FeedScreenState extends State<FeedScreen> {
                               post: post,
                               currentUser: widget.currentUser,
                               isFollowingAuthor: _followingIds.contains(post.authorId),
-                              isFocusedPost: widget.isScreenVisible && _focusedPostId == post.id,
+                              isFocusedPost: widget.isScreenVisible && _routeVisible && _focusedPostId == post.id,
                               followingIds: _followingIds,
                               onOpenProfile: widget.onOpenProfile,
                               onOpenSettings: widget.onOpenSettings,

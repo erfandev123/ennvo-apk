@@ -4,6 +4,7 @@ import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
 import 'chat_service.dart';
+import 'local_push_notification_service.dart';
 
 class EnnvoInAppBanner {
   final String id;
@@ -108,17 +109,27 @@ class InAppNotificationService {
           ? (c.groupName?.isNotEmpty == true ? c.groupName! : 'Group Chat')
           : c.displayTitle(myUid);
 
+      final msgBody = c.lastMessage.isNotEmpty ? c.lastMessage : 'Sent a new message';
       showBanner(
         EnnvoInAppBanner(
           id: 'msg-${c.id}-${DateTime.now().millisecondsSinceEpoch}',
           kind: 'message',
           title: senderName,
-          body: c.lastMessage.isNotEmpty ? c.lastMessage : 'Sent a new message',
+          body: msgBody,
           avatarUrl: c.displayAvatar(myUid),
           conversationId: c.id,
           conversation: c,
           peerUid: c.isGroup ? null : c.otherParticipantId(myUid),
           createdAt: DateTime.now(),
+        ),
+      );
+      unawaited(
+        LocalPushNotificationService.instance.showNotification(
+          id: c.id.hashCode,
+          title: senderName,
+          body: msgBody,
+          kind: 'message',
+          payload: c.id,
         ),
       );
       break;
@@ -156,6 +167,15 @@ class InAppNotificationService {
           avatarUrl: n.actorAvatar,
           activity: n,
           createdAt: DateTime.now(),
+        ),
+      );
+      unawaited(
+        LocalPushNotificationService.instance.showNotification(
+          id: n.id.hashCode,
+          title: n.actorName,
+          body: desc,
+          kind: 'activity',
+          payload: n.postId ?? n.actorId,
         ),
       );
       break;

@@ -10,6 +10,7 @@ class FeedService {
   static final FeedService instance = FeedService._();
 
   static const String _cachedFeedKey = 'ennvo_cached_feed_posts_v2';
+  static const String _cachedStoriesKey = 'ennvo_cached_stories_v1';
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
   static final List<ReelPost> fallbackFeedPosts = [
@@ -172,6 +173,34 @@ class FeedService {
     return loadCachedFeedPosts();
   }
 
+  Future<List<StoryItem>> loadCachedStories() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedStoriesKey);
+      if (raw == null || raw.isEmpty) return fallbackStories;
+      final decoded = jsonDecode(raw);
+      if (decoded is List && decoded.isNotEmpty) {
+        final list = decoded
+            .whereType<Map>()
+            .map((m) => StoryItem.fromMap(Map<String, dynamic>.from(m)))
+            .where((s) => !s.isExpired)
+            .toList();
+        if (list.isNotEmpty) return list;
+      }
+    } catch (_) {}
+    return fallbackStories;
+  }
+
+  Future<void> _saveCachedStories(List<StoryItem> stories) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cachedStoriesKey,
+        jsonEncode(stories.take(30).map((e) => e.toCacheMap()).toList()),
+      );
+    } catch (_) {}
+  }
+
   Stream<List<StoryItem>> subscribeStories() {
     return _db
         .collection('stories')
@@ -183,7 +212,9 @@ class FeedService {
           .map(StoryItem.fromDoc)
           .where((s) => !s.isExpired)
           .toList();
-      return active.isEmpty ? fallbackStories : active;
+      if (active.isEmpty) return fallbackStories;
+      _saveCachedStories(active);
+      return active;
     });
   }
 

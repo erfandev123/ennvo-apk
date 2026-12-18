@@ -8,8 +8,10 @@ import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/feed_service.dart';
+import '../../services/offline_media_cache_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/search_service.dart';
+import '../../services/upload_progress_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
@@ -168,12 +170,23 @@ class _ReelsScreenState extends State<ReelsScreen> {
 
   void _precacheAdjacentThumbnails(int idx, List<ReelPost> reels) {
     if (!mounted || reels.isEmpty) return;
+    final upcomingVideoUrls = <String>[];
     for (var i = idx - 1; i <= idx + 2; i++) {
       if (i < 0 || i >= reels.length) continue;
-      final url = reels[i].thumbnailUrl?.trim() ?? '';
+      final reel = reels[i];
+      final url = reel.thumbnailUrl?.trim() ?? '';
       if (url.startsWith('http')) {
         precacheImage(CachedNetworkImageProvider(url), context);
       }
+      if (i >= idx && i <= idx + 2) {
+        final vUrl = reel.videoUrl.trim();
+        if (vUrl.startsWith('http')) {
+          upcomingVideoUrls.add(vUrl);
+        }
+      }
+    }
+    if (upcomingVideoUrls.isNotEmpty) {
+      OfflineMediaCacheService.instance.precacheBatch(upcomingVideoUrls, maxCount: 2);
     }
   }
 
@@ -511,6 +524,81 @@ class _ReelsScreenState extends State<ReelsScreen> {
               ),
             ),
           ),
+          if (!hideTopTabs)
+            Positioned(
+              top: topPad + 56,
+              left: 16,
+              right: 16,
+              child: ValueListenableBuilder<List<EnnvoPendingUpload>>(
+                valueListenable: UploadProgressService.instance.uploads,
+                builder: (_, items, __) {
+                  if (items.isEmpty) return const SizedBox.shrink();
+                  final active = items.first;
+                  final done = active.status == EnnvoUploadStatus.success;
+                  final failed = active.status == EnnvoUploadStatus.failed;
+                  return Center(
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: failed
+                              ? EnnvoColors.danger.withValues(alpha: 0.65)
+                              : (done
+                                  ? EnnvoColors.success.withValues(alpha: 0.65)
+                                  : Colors.white.withValues(alpha: 0.16)),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: done
+                                ? const Icon(Icons.check_circle_rounded, color: EnnvoColors.success, size: 15)
+                                : (failed
+                                    ? const Icon(Icons.error_rounded, color: EnnvoColors.danger, size: 15)
+                                    : CircularProgressIndicator(
+                                        value: active.progress,
+                                        strokeWidth: 2,
+                                        color: EnnvoColors.skyAccent,
+                                        backgroundColor: Colors.white24,
+                                      )),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              active.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (!done && !failed) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '${(active.progress * 100).round()}%',
+                              style: const TextStyle(
+                                color: EnnvoColors.skyAccent,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -725,9 +813,19 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     final url = widget.reel.videoUrl.trim();
     if (url.isEmpty || url.startsWith('data:image')) return;
 
-    final ctrl = (url.startsWith('http://') || url.startsWith('https://'))
-        ? VideoPlayerController.networkUrl(Uri.parse(url))
-        : VideoPlayerController.file(File(url.replaceFirst('file://', '')));
+    VideoPlayerController ctrl;
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      final cachedFile = await OfflineMediaCacheService.instance.getCachedFile(url);
+      if (!mounted) return;
+      if (cachedFile != null) {
+        ctrl = VideoPlayerController.file(cachedFile);
+      } else {
+        ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
+        unawaited(OfflineMediaCacheService.instance.precacheVideo(url));
+      }
+    } else {
+      ctrl = VideoPlayerController.file(File(url.replaceFirst('file://', '')));
+    }
     _controller = ctrl;
     try {
       await ctrl.initialize();
@@ -1716,57 +1814,79 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   ),
                                   if (captionBody.isNotEmpty) ...[
                                     const SizedBox(height: 8),
-                                    GestureDetector(
-                                      onTap: () => setState(() => _captionExpanded = !_captionExpanded),
-                                      child: EnnvoRichText(
-                                        text: captionBody,
-                                        accentColor: EnnvoColors.skyAccent,
-                                        maxLines: _captionExpanded ? 6 : 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        onHashtagTap: _openHashtagSearch,
-                                        onMentionTap: _openMentionProfile,
-                                        style: TextStyle(
+                                    Builder(
+                                      builder: (_) {
+                                        final preview = formatReelCaptionPreview(
+                                          captionBody,
+                                          expanded: _captionExpanded,
+                                        );
+                                        final tokens = splitRichTextTokens(preview.text);
+                                        final baseStyle = TextStyle(
                                           color: Colors.white.withValues(alpha: 0.96),
                                           fontSize: 13.5,
                                           fontWeight: FontWeight.w400,
                                           height: 1.36,
                                           shadows: const [Shadow(color: Colors.black54, blurRadius: 6)],
-                                        ),
-                                      ),
+                                        );
+                                        return GestureDetector(
+                                          onTap: preview.truncated
+                                              ? () => setState(() => _captionExpanded = !_captionExpanded)
+                                              : null,
+                                          behavior: HitTestBehavior.opaque,
+                                          child: Text.rich(
+                                            TextSpan(
+                                              style: baseStyle,
+                                              children: [
+                                                for (final tok in tokens)
+                                                  TextSpan(
+                                                    text: tok.text,
+                                                    style: (tok.isHashtag || tok.isMention)
+                                                        ? const TextStyle(
+                                                            color: EnnvoColors.skyAccent,
+                                                            fontWeight: FontWeight.w600,
+                                                          )
+                                                        : null,
+                                                  ),
+                                                if (preview.truncated)
+                                                  TextSpan(
+                                                    text: _captionExpanded ? '  less' : '... more..',
+                                                    style: TextStyle(
+                                                      color: Colors.white.withValues(alpha: 0.78),
+                                                      fontSize: 12.5,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                            maxLines: _captionExpanded ? 8 : 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ],
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 7),
                                   GestureDetector(
                                     onTap: _openAudioSheet,
                                     behavior: HitTestBehavior.opaque,
                                     child: ConstrainedBox(
                                       constraints: BoxConstraints(maxWidth: viewW * 0.58),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.30),
-                                          borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(
-                                            color: Colors.white.withValues(alpha: 0.14),
-                                            width: 0.8,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.music_note_rounded,
+                                            size: 13.5,
+                                            color: Colors.white,
+                                            shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
                                           ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(
-                                              Icons.music_note_rounded,
-                                              size: 13.5,
-                                              color: EnnvoColors.skyAccent,
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: _MarqueeSongLabel(
+                                              text: '${widget.reel.songTitle} · ${widget.reel.songArtist}',
                                             ),
-                                            const SizedBox(width: 5),
-                                            Flexible(
-                                              child: _MarqueeSongLabel(
-                                                text: '${widget.reel.songTitle} · ${widget.reel.songArtist}',
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -1774,23 +1894,25 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                               ),
                             ),
 
-                            // Scrubbable Timeline (HIDDEN while playing; visible ONLY when paused or dragging!)
+                            // Inset Slim Rounded Scrubbable Timeline (visible when paused or dragging)
                             if (ctrl != null && _initialized)
                               Positioned(
-                                left: 0,
-                                right: 0,
+                                left: 18,
+                                right: 18,
                                 bottom: timelineBottom,
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.translucent,
                                   onHorizontalDragStart: (d) {
-                                    final ratio = (d.localPosition.dx / viewW).clamp(0.0, 1.0);
+                                    final trackW = (viewW - 36).clamp(1.0, viewW);
+                                    final ratio = (d.localPosition.dx / trackW).clamp(0.0, 1.0);
                                     setState(() {
                                       _isScrubbing = true;
                                       _scrubRatio = ratio;
                                     });
                                   },
                                   onHorizontalDragUpdate: (d) {
-                                    final ratio = (d.localPosition.dx / viewW).clamp(0.0, 1.0);
+                                    final trackW = (viewW - 36).clamp(1.0, viewW);
+                                    final ratio = (d.localPosition.dx / trackW).clamp(0.0, 1.0);
                                     setState(() => _scrubRatio = ratio);
                                     final dur = ctrl.value.duration;
                                     if (dur.inMilliseconds > 0) {
@@ -1833,14 +1955,22 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                     style: const TextStyle(color: Colors.white, fontSize: 11),
                                                   ),
                                                 ),
-                                              Container(
-                                                height: _isScrubbing ? 5.0 : 3.2,
-                                                width: double.infinity,
-                                                color: Colors.white.withValues(alpha: 0.22),
-                                                child: FractionallySizedBox(
-                                                  alignment: Alignment.centerLeft,
-                                                  widthFactor: progress,
-                                                  child: Container(color: EnnvoColors.primaryBlue),
+                                              ClipRRect(
+                                                borderRadius: BorderRadius.circular(999),
+                                                child: Container(
+                                                  height: _isScrubbing ? 4.5 : 3.0,
+                                                  width: double.infinity,
+                                                  color: Colors.white.withValues(alpha: 0.22),
+                                                  child: FractionallySizedBox(
+                                                    alignment: Alignment.centerLeft,
+                                                    widthFactor: progress,
+                                                    child: Container(
+                                                      decoration: BoxDecoration(
+                                                        color: EnnvoColors.primaryBlue,
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ],

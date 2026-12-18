@@ -12,6 +12,7 @@ import '../services/audio_playback_service.dart';
 import '../services/device_media_saver.dart';
 import '../services/drafts_and_songs_service.dart';
 import '../services/feed_service.dart';
+import '../services/offline_media_cache_service.dart';
 import '../services/reels_service.dart';
 import '../services/user_service.dart';
 import '../theme/ennvo_theme.dart';
@@ -73,6 +74,9 @@ class _FeedPostCardState extends State<FeedPostCard> {
   VideoPlayerController? _feedVideoCtrl;
   bool _feedVideoReady = false;
   bool _feedVideoMuted = false;
+  int _autoPlayToken = 0;
+
+  String get _audioOwnerId => 'feed_${widget.post.id}';
 
   bool get _hasCustomSong =>
       (widget.post.songUrl != null && widget.post.songUrl!.trim().isNotEmpty) ||
@@ -116,17 +120,14 @@ class _FeedPostCardState extends State<FeedPostCard> {
   }
 
   void _pauseFocusedSongIfOwned() {
+    _autoPlayToken++;
     if (!_hasCustomSong) return;
-    final audio = EnnvoAudioPlaybackService.instance;
-    final direct = (widget.post.songUrl ?? '').trim();
-    final targetUrl = direct.isNotEmpty ? direct : (_resolvedSongUrl ?? '');
-    if (targetUrl.isNotEmpty && audio.activeUrl.value == targetUrl && audio.isPlaying.value) {
-      unawaited(audio.pause());
-    }
+    unawaited(EnnvoAudioPlaybackService.instance.stopIfOwned(_audioOwnerId));
   }
 
   Future<void> _autoPlayFocusedSongIfAny() async {
     if (!_hasCustomSong) return;
+    final token = ++_autoPlayToken;
     final audio = EnnvoAudioPlaybackService.instance;
     if (audio.isMuted.value) return;
     final direct = (widget.post.songUrl ?? '').trim();
@@ -143,14 +144,25 @@ class _FeedPostCardState extends State<FeedPostCard> {
         setState(() => _resolvedSongUrl = targetUrl);
       }
     }
-    if (!mounted || !widget.isFocusedPost || targetUrl.isEmpty) return;
+    if (!mounted || token != _autoPlayToken || !widget.isFocusedPost || targetUrl.isEmpty) return;
+    final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+    if (!isCurrentRoute) return;
     if (audio.activeUrl.value != targetUrl || !audio.isPlaying.value) {
-      await audio.playUrl(targetUrl, loop: true, toggleIfSame: false);
+      await audio.playUrl(
+        targetUrl,
+        loop: true,
+        toggleIfSame: false,
+        ownerId: _audioOwnerId,
+      );
     }
   }
 
   @override
   void dispose() {
+    _autoPlayToken++;
+    if (_hasCustomSong) {
+      unawaited(EnnvoAudioPlaybackService.instance.stopIfOwned(_audioOwnerId));
+    }
     _feedVideoCtrl?.dispose();
     super.dispose();
   }
@@ -183,14 +195,21 @@ class _FeedPostCardState extends State<FeedPostCard> {
     final videos = widget.post.media.where((m) => m.isNotEmpty && isVideoUrl(m)).toList();
     if (videos.isEmpty) return;
     final url = videos.first;
-    final ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
+    final cachedFile = await OfflineMediaCacheService.instance.getCachedFile(url);
+    if (!mounted) return;
+    final ctrl = cachedFile != null
+        ? VideoPlayerController.file(cachedFile)
+        : VideoPlayerController.networkUrl(Uri.parse(url));
+    if (cachedFile == null) {
+      unawaited(OfflineMediaCacheService.instance.precacheVideo(url));
+    }
     _feedVideoCtrl = ctrl;
     try {
       await ctrl.initialize();
       await ctrl.setLooping(true);
       await ctrl.setVolume(0);
       _feedVideoMuted = true;
-      if (widget.isFocusedPost) {
+      if (widget.isFocusedPost && mounted) {
         await ctrl.play();
       }
       if (mounted) setState(() => _feedVideoReady = true);
@@ -1086,7 +1105,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
       }
     }
     if (targetUrl.isNotEmpty) {
-      await audio.playUrl(targetUrl, loop: true);
+      await audio.playUrl(targetUrl, loop: true, ownerId: _audioOwnerId);
     } else if (mounted) {
       showEnnvoSongActionSheet(
         context,

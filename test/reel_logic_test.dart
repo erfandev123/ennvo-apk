@@ -854,4 +854,106 @@ void main() {
     final afterRemove = removeSavedAccount(decoded, 'u1');
     expect(afterRemove.map((e) => e.user.uid).toList(), ['u2']);
   });
+
+  test('formatActivityBody handles post targets cleanly', () {
+    expect(formatActivityBody(type: 'like', targetType: 'post'), 'liked your post');
+    expect(formatActivityBody(type: 'comment', targetType: 'post'), 'commented on your post');
+    expect(formatActivityBody(type: 'repost', targetType: 'post'), 'reposted your post');
+    expect(formatActivityBody(type: 'save', targetType: 'post'), 'saved your post');
+    expect(formatActivityBody(type: 'mention', targetType: 'post'), 'mentioned you in a post');
+  });
+
+  test('formatChatReceiptStatus distinguishes Sending, Failed, Sent, Delivered, and Seen', () {
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(id: 'local_1', senderId: 'u1', content: 'Hi', status: 'sending'),
+        peerId: 'u2',
+      ),
+      'Sending',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(id: 'm1', senderId: 'u1', content: 'Hi', status: 'failed'),
+        peerId: 'u2',
+      ),
+      'Failed',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(id: 'm2', senderId: 'u1', content: 'Hi', status: 'sent'),
+        peerId: 'u2',
+      ),
+      'Sent',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(
+          id: 'm3',
+          senderId: 'u1',
+          content: 'Hi',
+          status: 'sent',
+          deliveredTo: ['u2'],
+        ),
+        peerId: 'u2',
+      ),
+      'Delivered',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(
+          id: 'm4',
+          senderId: 'u1',
+          content: 'Hi',
+          status: 'sent',
+          deliveredTo: ['u2'],
+          seenBy: ['u2'],
+        ),
+        peerId: 'u2',
+      ),
+      'Seen',
+    );
+  });
+
+  test('formatReelCaptionPreview truncates cleanly on word boundary and expands fully', () {
+    final shortCap = formatReelCaptionPreview('Morning walk in Dhaka');
+    expect(shortCap.text, 'Morning walk in Dhaka');
+    expect(shortCap.truncated, false);
+
+    const longRaw =
+        'Golden hour skyline view across the bridge in Dhaka with ambient synth waves #dhaka #ennvo';
+    final collapsed = formatReelCaptionPreview(longRaw, expanded: false, maxChars: 48);
+    expect(collapsed.truncated, true);
+    expect(collapsed.text.length <= 48, true);
+    expect(collapsed.text.endsWith(' '), false);
+
+    final expanded = formatReelCaptionPreview(longRaw, expanded: true, maxChars: 48);
+    expect(expanded.truncated, true);
+    expect(expanded.text, longRaw);
+  });
+
+  test('ChatConversation.isPeerTyping and ChatMessage.fromMap handle typingBy, deliveredTo, and seenBy', () {
+    final conv = ChatConversation.fromMap({
+      'id': 'c-typing',
+      'participantIds': ['me', 'peer'],
+      'typingBy': {
+        'me': 50000,
+        'peer': 48500,
+      },
+    });
+    expect(conv.isPeerTyping('me', nowMs: 50000, maxAgeMs: 6000), true);
+    expect(conv.isPeerTyping('me', nowMs: 60000, maxAgeMs: 6000), false);
+    expect(conv.isPeerTyping('peer', nowMs: 50000, maxAgeMs: 6000), true);
+
+    final parsedMsg = ChatMessage.fromMap({
+      'id': 'msg-9',
+      'senderId': 'me',
+      'content': 'Check this out',
+      'deliveredTo': ['peer'],
+      'seenBy': ['peer'],
+      'status': 'sent',
+    });
+    expect(parsedMsg.deliveredTo, ['peer']);
+    expect(parsedMsg.seenBy, ['peer']);
+    expect(formatChatReceiptStatus(parsedMsg, peerId: 'peer'), 'Seen');
+  });
 }
