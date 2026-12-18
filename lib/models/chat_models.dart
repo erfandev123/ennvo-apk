@@ -396,3 +396,49 @@ class ChatMessage {
         if (seenBy.isNotEmpty) 'seenBy': seenBy,
       };
 }
+
+class CallSession {
+  final String id;
+  final String callerId;
+  final String callerName;
+  final String callerAvatar;
+  final String recipientId;
+  final String status; // 'ringing' | 'connected' | 'ended' | 'declined'
+  final bool isVideo;
+  final DateTime? createdAt;
+
+  const CallSession({
+    required this.id,
+    required this.callerId,
+    required this.callerName,
+    required this.callerAvatar,
+    required this.recipientId,
+    this.status = 'ringing',
+    this.isVideo = false,
+    this.createdAt,
+  });
+
+  factory CallSession.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
+    return CallSession(
+      id: (map['id'] ?? fallbackId ?? '').toString(),
+      callerId: (map['callerId'] ?? '').toString(),
+      callerName: (map['callerName'] ?? 'Caller').toString(),
+      callerAvatar: (map['callerAvatar'] ?? '').toString(),
+      recipientId: (map['recipientId'] ?? '').toString(),
+      status: (map['status'] ?? 'ringing').toString(),
+      isVideo: map['isVideo'] == true,
+      createdAt: ChatConversation._parseTs(map['createdAt']),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'callerId': callerId,
+        'callerName': callerName,
+        'callerAvatar': callerAvatar,
+        'recipientId': recipientId,
+        'status': status,
+        'isVideo': isVideo,
+        'createdAt': createdAt?.millisecondsSinceEpoch ?? FieldValue.serverTimestamp(),
+      };
+}
