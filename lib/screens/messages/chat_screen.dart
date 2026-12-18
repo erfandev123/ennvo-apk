@@ -26,7 +26,6 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
-import '../../widgets/ennvo_pickers.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_full_screen.dart';
 import '../reels/reels_screen.dart';
@@ -35,12 +34,14 @@ class ChatScreen extends StatefulWidget {
   final EnnvoUser currentUser;
   final ChatConversation conversation;
   final ValueChanged<EnnvoUser>? onOpenProfile;
+  final CallSession? initialIncomingCall;
 
   const ChatScreen({
     super.key,
     required this.currentUser,
     required this.conversation,
     this.onOpenProfile,
+    this.initialIncomingCall,
   });
 
   @override
@@ -100,6 +101,13 @@ class _ChatScreenState extends State<ChatScreen> {
     _msgCtrl.addListener(_onTextChanged);
     _loadPeer();
     _loadStickers();
+    final incoming = widget.initialIncomingCall;
+    if (incoming != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _presentIncomingCallOverlay(incoming);
+      });
+    }
   }
 
   Future<void> _hydrateCachedMessages() async {
@@ -726,7 +734,22 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _startCall({required bool isVideo}) {
+  void _presentIncomingCallOverlay(CallSession incoming) {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black,
+      builder: (_) => _CallingOverlay(
+        peerName: incoming.callerName,
+        peerAvatar: incoming.callerAvatar,
+        isVideo: incoming.isVideo,
+        callId: incoming.id,
+        calleeId: incoming.calleeId,
+        initiallyConnected: true,
+      ),
+    );
+  }
+
+  Future<void> _startCall({required bool isVideo}) async {
     final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
     final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
     ChatService.instance.logCallAttempt(
@@ -735,6 +758,26 @@ class _ChatScreenState extends State<ChatScreen> {
       conversationId: _conv.id,
       isVideo: isVideo,
     );
+    String callId = '';
+    if (_peerId.isNotEmpty) {
+      try {
+        final recipient = _peerUser ??
+            EnnvoUser(
+              uid: _peerId,
+              name: peerName,
+              username: _peerId,
+              email: '',
+              avatar: peerAvatar,
+            );
+        callId = await ChatService.instance.startCallSession(
+          caller: widget.currentUser,
+          recipient: recipient,
+          isVideo: isVideo,
+          conversationId: _conv.id,
+        );
+      } catch (_) {}
+    }
+    if (!mounted) return;
     showDialog(
       context: context,
       barrierColor: Colors.black,
@@ -742,6 +785,8 @@ class _ChatScreenState extends State<ChatScreen> {
         peerName: peerName,
         peerAvatar: peerAvatar,
         isVideo: isVideo,
+        callId: callId,
+        calleeId: _peerId,
       ),
     );
   }
@@ -2549,11 +2594,17 @@ class _CallingOverlay extends StatefulWidget {
   final String peerName;
   final String peerAvatar;
   final bool isVideo;
+  final String callId;
+  final String calleeId;
+  final bool initiallyConnected;
 
   const _CallingOverlay({
     required this.peerName,
     required this.peerAvatar,
     required this.isVideo,
+    this.callId = '',
+    this.calleeId = '',
+    this.initiallyConnected = false,
   });
 
   @override
@@ -2563,6 +2614,30 @@ class _CallingOverlay extends StatefulWidget {
 class _CallingOverlayState extends State<_CallingOverlay> {
   bool _muted = false;
   bool _speaker = false;
+  late String _statusText;
+  StreamSubscription<CallSession?>? _callSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusText = widget.initiallyConnected ? 'Connected' : (widget.isVideo ? 'Video calling...' : 'Calling...');
+    if (widget.callId.isNotEmpty) {
+      _callSub = ChatService.instance.subscribeCallSession(widget.callId).listen((session) {
+        if (!mounted || session == null) return;
+        if (session.status == 'connected') {
+          setState(() => _statusText = 'Connected');
+        } else if (session.status == 'declined' || session.status == 'ended') {
+          Navigator.of(context).maybePop();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _callSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2588,7 +2663,7 @@ class _CallingOverlayState extends State<_CallingOverlay> {
               ),
               const SizedBox(height: 6),
               Text(
-                widget.isVideo ? 'Video calling...' : 'Calling...',
+                _statusText,
                 style: const TextStyle(color: Colors.white70, fontSize: 14.5),
               ),
               const Spacer(),
@@ -2605,7 +2680,18 @@ class _CallingOverlayState extends State<_CallingOverlay> {
                     icon: Icons.call_end_rounded,
                     label: 'End',
                     isDanger: true,
-                    onTap: () => Navigator.of(context).pop(),
+                    onTap: () {
+                      if (widget.callId.isNotEmpty) {
+                        unawaited(
+                          ChatService.instance.updateCallStatus(
+                            callId: widget.callId,
+                            calleeId: widget.calleeId,
+                            status: 'ended',
+                          ),
+                        );
+                      }
+                      Navigator.of(context).pop();
+                    },
                   ),
                   _CallBtn(
                     icon: _speaker ? Icons.volume_up_rounded : Icons.volume_down_rounded,

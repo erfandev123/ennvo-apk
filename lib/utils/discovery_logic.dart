@@ -4,6 +4,7 @@ import 'dart:ui';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../services/drafts_and_songs_service.dart';
 import '../services/reels_service.dart';
 import '../services/sticker_service.dart';
 import 'ennvo_formatters.dart';
@@ -840,3 +841,50 @@ List<EnnvoUser> deduplicateFriendsByUid(
   }
   return byKey.values.toList();
 }
+
+/// Builds a sanitized storage key for Cloudflare R2 (`prefix/sanitized_name`).
+String buildSanitizedR2Key(String pathPrefix, String filename) {
+  final cleanPrefix = pathPrefix
+      .trim()
+      .replaceAll(RegExp(r'^/+|/+$'), '')
+      .replaceAll(RegExp(r'[^a-zA-Z0-9/_-]'), '_');
+  final rawName = filename.trim().isEmpty ? 'upload.bin' : filename.trim();
+  final cleanName = rawName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+  final stamped = '${DateTime.now().millisecondsSinceEpoch}_$cleanName';
+  return cleanPrefix.isEmpty ? stamped : '$cleanPrefix/$stamped';
+}
+
+/// Extracts real songs from public reels and posts, deduplicated by normalized title + artist.
+List<EnnvoSongItem> extractSongsFromPosts(List<ReelPost> posts) {
+  final byKey = <String, EnnvoSongItem>{};
+  final order = <String>[];
+  for (final p in posts) {
+    final title = (p.songTitle ?? '').trim();
+    final url = (p.songUrl ?? '').trim();
+    if (title.isEmpty && url.isEmpty) continue;
+    final resolvedTitle = title.isNotEmpty ? title : 'Original Audio';
+    final resolvedArtist = (p.songArtist ?? '').trim().isNotEmpty
+        ? p.songArtist!.trim()
+        : (p.authorName.trim().isNotEmpty ? p.authorName.trim() : 'Ennvo Creator');
+    final item = EnnvoSongItem(
+      id: 'post_${p.id}',
+      title: resolvedTitle,
+      artist: resolvedArtist,
+      coverUrl: (p.thumbnailUrl ?? '').trim().isNotEmpty
+          ? p.thumbnailUrl!.trim()
+          : p.authorAvatar,
+      previewUrl: url,
+      durationLabel: '0:30',
+    );
+    final key = item.normalizedKey;
+    final prev = byKey[key];
+    if (prev == null) {
+      byKey[key] = item;
+      order.add(key);
+    } else if (prev.previewUrl.isEmpty && item.previewUrl.isNotEmpty) {
+      byKey[key] = item;
+    }
+  }
+  return order.map((k) => byKey[k]!).toList();
+}
+

@@ -1022,4 +1022,38 @@ void main() {
     expect(areMessagesInSameGroup(m2, m4), false);
     expect(areMessagesInSameGroup(null, m1), false);
   });
+
+  test('buildSanitizedR2Key and extractSongsFromPosts produce valid keys and real deduplicated songs', () {
+    final key = buildSanitizedR2Key('reels/videos/', 'My Clip (4K)!.mp4');
+    expect(key.startsWith('reels/videos/'), true);
+    expect(key.endsWith('My_Clip__4K__.mp4'), true);
+
+    const posts = [
+      ReelPost(
+        id: 'r1',
+        authorId: 'u1',
+        authorName: 'Erfan',
+        authorAvatar: 'https://cdn/av1.jpg',
+        text: 'Night Ride',
+        media: ['https://cdn/r1.mp4'],
+        songTitle: 'Dhaka Nights',
+        songArtist: 'Erfan',
+        songUrl: '',
+      ),
+      ReelPost(
+        id: 'r2',
+        authorId: 'u2',
+        authorName: 'Maya',
+        authorAvatar: 'https://cdn/av2.jpg',
+        text: 'Night Ride Cover',
+        media: ['https://cdn/r2.mp4'],
+        songTitle: 'dhaka nights',
+        songArtist: 'erfan',
+        songUrl: 'https://cdn/dhaka.m4a',
+      ),
+    ];
+    final songs = extractSongsFromPosts(posts);
+    expect(songs.length, 1);
+    expect(songs.first.previewUrl, 'https://cdn/dhaka.m4a');
+  });
 }
