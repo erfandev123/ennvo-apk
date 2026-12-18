@@ -473,19 +473,22 @@ class SavedSongsService {
 
     final seen = <String>{};
     final combined = <EnnvoSongItem>[];
-    for (final s in [...matchingAppSongs, ...itunesSongs]) {
+    // Always prioritize real songs pulled directly from Ennvo reels/posts & songs collection
+    for (final s in matchingAppSongs) {
       if (seen.add(s.normalizedKey)) {
         combined.add(s);
       }
     }
+    // Supplement with real searchable online previews only when searching or when reels have fewer songs
+    if (clean.isNotEmpty || combined.length < 6) {
+      for (final s in itunesSongs) {
+        if (seen.add(s.normalizedKey)) {
+          combined.add(s);
+        }
+      }
+    }
 
-    if (combined.isNotEmpty) return combined;
-    if (clean.isEmpty) return curatedSongs;
-    return curatedSongs
-        .where((s) =>
-            s.title.toLowerCase().contains(lower) ||
-            s.artist.toLowerCase().contains(lower))
-        .toList();
+    return combined;
   }
 
   final Map<String, String> _resolvedPreviewCache = <String, String>{};

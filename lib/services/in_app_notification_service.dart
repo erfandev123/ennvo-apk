@@ -91,6 +91,28 @@ class InAppNotificationService {
       (items) => _handleActivities(items),
       onError: (_) {},
     );
+
+    _callSub = ChatService.instance.subscribeIncomingCalls(user.uid).listen(
+      (call) {
+        if (call == null || call.status != 'ringing') {
+          if (activeIncomingCall.value != null) {
+            activeIncomingCall.value = null;
+          }
+          return;
+        }
+        activeIncomingCall.value = call;
+        unawaited(
+          LocalPushNotificationService.instance.showNotification(
+            id: call.id.hashCode,
+            title: call.callerName,
+            body: call.isVideo ? 'Incoming video call...' : 'Incoming voice call...',
+            kind: 'message',
+            payload: call.conversationId,
+          ),
+        );
+      },
+      onError: (_) {},
+    );
   }
 
   void _handleConversations(List<ChatConversation> convs, String myUid) {
@@ -107,7 +129,7 @@ class InAppNotificationService {
       final prev = _lastSeenConvSig[c.id];
       _lastSeenConvSig[c.id] = sig;
 
-      if (prev == null || prev == sig) continue;
+      if (prev == sig) continue;
       if (c.lastSenderId.isEmpty || c.lastSenderId == myUid) continue;
       if (c.isMutedFor(myUid)) continue;
       if (_activeConversationId == c.id) continue;
@@ -160,6 +182,8 @@ class InAppNotificationService {
       if (_seenNotifIds.contains(n.id)) continue;
       _seenNotifIds.add(n.id);
       if (n.isRead) continue;
+      // Avoid double banner when conversation listener already announces message notifications
+      if (n.type == 'message') continue;
 
       final desc = formatActivityBody(
         type: n.type,
@@ -211,8 +235,11 @@ class InAppNotificationService {
     _convSub = null;
     _notifSub?.cancel();
     _notifSub = null;
+    _callSub?.cancel();
+    _callSub = null;
     _dismissTimer?.cancel();
     _dismissTimer = null;
     activeBanner.value = null;
+    activeIncomingCall.value = null;
   }
 }

@@ -139,6 +139,56 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         0, 0, 0, 1, 0,
       ],
     ),
+    _StudioFilterPreset(
+      name: 'Cinema',
+      previewColor: Color(0xFF0E7490),
+      matrix: [
+        1.08, 0.02, -0.06, 0, 2,
+        -0.02, 1.04, 0.04, 0, 4,
+        -0.06, 0.08, 1.12, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _StudioFilterPreset(
+      name: 'Rose',
+      previewColor: Color(0xFFF472B6),
+      matrix: [
+        1.14, 0.06, 0.02, 0, 12,
+        0.02, 0.96, 0.02, 0, 0,
+        0.06, 0.02, 1.06, 0, 8,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _StudioFilterPreset(
+      name: 'Emerald',
+      previewColor: Color(0xFF10B981),
+      matrix: [
+        0.9, 0.02, 0, 0, 0,
+        0, 1.14, 0.04, 0, 8,
+        0, 0.06, 1.04, 0, 4,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _StudioFilterPreset(
+      name: 'Moody',
+      previewColor: Color(0xFF475569),
+      matrix: [
+        0.92, 0.04, 0.04, 0, -14,
+        0.02, 0.92, 0.04, 0, -12,
+        0.04, 0.06, 0.98, 0, -6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _StudioFilterPreset(
+      name: 'Vivid',
+      previewColor: Color(0xFF6366F1),
+      matrix: [
+        1.22, -0.05, -0.05, 0, 4,
+        -0.05, 1.22, -0.05, 0, 4,
+        -0.05, -0.05, 1.26, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
   ];
 
   final ImagePicker _picker = ImagePicker();
@@ -169,6 +219,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   bool _mirrorFront = true;
   bool _highResolution = true;
   bool _showFiltersStrip = false;
+  bool _hideCameraRail = false;
   int _filterIdx = 0;
 
   bool _isRecording = false;
@@ -1066,6 +1117,27 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           UploadProgressService.instance.fail(
             uploadId,
             e.toString().replaceFirst('Exception: ', ''),
+            onRetry: () {
+              unawaited(() async {
+                try {
+                  await FeedService.instance.createStory(
+                    user: snapUser,
+                    text: cleanText,
+                    bgColor: snapBgHex,
+                    songTitle: snapSongTitle.isNotEmpty ? snapSongTitle : null,
+                    songUrl: snapSongUrl.isNotEmpty ? snapSongUrl : null,
+                    location: snapLocation,
+                    mentions: snapMentions,
+                  );
+                  UploadProgressService.instance.complete(uploadId, label: 'Story shared!');
+                } catch (err) {
+                  UploadProgressService.instance.fail(
+                    uploadId,
+                    err.toString().replaceFirst('Exception: ', ''),
+                  );
+                }
+              }());
+            },
           );
         }
       }());
@@ -1269,6 +1341,32 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       UploadProgressService.instance.fail(
         uploadId,
         e.toString().replaceFirst('Exception: ', ''),
+        onRetry: () {
+          unawaited(
+            _executeBackgroundStudioUpload(
+              uploadId: uploadId,
+              user: user,
+              targetKind: targetKind,
+              cleanTitle: cleanTitle,
+              overlayText: overlayText,
+              photoDataUris: photoDataUris,
+              videoPath: videoPath,
+              coverDataUri: coverDataUri,
+              bgHex: bgHex,
+              songTitle: songTitle,
+              songArtist: songArtist,
+              songUrl: songUrl,
+              location: location,
+              mentions: mentions,
+              category: category,
+              privacy: privacy,
+              allowComments: allowComments,
+              allowReposts: allowReposts,
+              hideLikeCount: hideLikeCount,
+              draftId: draftId,
+            ),
+          );
+        },
       );
     }
   }
@@ -1314,13 +1412,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         child: Column(
           children: [
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(30),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: AspectRatio(
+                    aspectRatio: 9 / 14.2,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
                       if (isTextStory)
                         Container(
                           decoration: BoxDecoration(
@@ -1514,49 +1615,66 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                         ),
                       ),
 
-                      // Right Camera Controls (hidden in Text Story)
+                      // Right Camera Controls (frameless clean icons + hide/unhide toggle)
                       if (!isTextStory)
                         Positioned(
-                          right: 10,
-                          top: 76,
+                          right: 12,
+                          top: 72,
                           child: Column(
                             children: [
-                              _StudioRailBtn(
-                                icon: Icons.flip_camera_ios_rounded,
-                                label: 'Flip',
-                                onTap: _flipCamera,
+                              GestureDetector(
+                                onTap: () => setState(() => _hideCameraRail = !_hideCameraRail),
+                                behavior: HitTestBehavior.opaque,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Icon(
+                                    _hideCameraRail
+                                        ? Icons.keyboard_arrow_down_rounded
+                                        : Icons.keyboard_arrow_up_rounded,
+                                    color: Colors.white,
+                                    size: 24,
+                                    shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
+                                  ),
+                                ),
                               ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: _flashMode == FlashMode.off
-                                    ? Icons.flash_off_rounded
-                                    : (_flashMode == FlashMode.torch
-                                        ? Icons.flash_on_rounded
-                                        : Icons.flash_auto_rounded),
-                                label: 'Flash',
-                                active: _flashMode != FlashMode.off,
-                                onTap: _cycleFlash,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.speed_rounded,
-                                label: '${_speed}x',
-                                active: _speed != 1.0,
-                                onTap: _cycleSpeed,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.timer_outlined,
-                                label: _timerSec == 0 ? 'Timer' : '${_timerSec}s',
-                                active: _timerSec > 0,
-                                onTap: _cycleTimer,
-                              ),
-                              const SizedBox(height: 12),
-                              _StudioRailBtn(
-                                icon: Icons.settings_outlined,
-                                label: 'Settings',
-                                onTap: _openStudioSettingsSheet,
-                              ),
+                              if (!_hideCameraRail) ...[
+                                _StudioRailBtn(
+                                  icon: Icons.flip_camera_ios_rounded,
+                                  label: 'Flip',
+                                  onTap: _flipCamera,
+                                ),
+                                const SizedBox(height: 14),
+                                _StudioRailBtn(
+                                  icon: _flashMode == FlashMode.off
+                                      ? Icons.flash_off_rounded
+                                      : (_flashMode == FlashMode.torch
+                                          ? Icons.flash_on_rounded
+                                          : Icons.flash_auto_rounded),
+                                  label: 'Flash',
+                                  active: _flashMode != FlashMode.off,
+                                  onTap: _cycleFlash,
+                                ),
+                                const SizedBox(height: 14),
+                                _StudioRailBtn(
+                                  icon: Icons.speed_rounded,
+                                  label: '${_speed}x',
+                                  active: _speed != 1.0,
+                                  onTap: _cycleSpeed,
+                                ),
+                                const SizedBox(height: 14),
+                                _StudioRailBtn(
+                                  icon: Icons.timer_outlined,
+                                  label: _timerSec == 0 ? 'Timer' : '${_timerSec}s',
+                                  active: _timerSec > 0,
+                                  onTap: _cycleTimer,
+                                ),
+                                const SizedBox(height: 14),
+                                _StudioRailBtn(
+                                  icon: Icons.tune_rounded,
+                                  label: 'More',
+                                  onTap: _openStudioSettingsSheet,
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1650,7 +1768,9 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                             onChanged: (idx) => setState(() => _filterIdx = idx),
                           ),
                         ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2775,31 +2895,26 @@ class _StudioRailBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tint = active ? EnnvoColors.skyAccent : Colors.white;
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: active
-                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.72)
-                  : Colors.black.withValues(alpha: 0.48),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-            ),
-            child: Icon(icon, color: Colors.white, size: 19),
+          Icon(
+            icon,
+            color: tint,
+            size: 24,
+            shadows: const [Shadow(color: Colors.black87, blurRadius: 10)],
           ),
           const SizedBox(height: 3),
           Text(
             label,
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: tint,
               fontSize: 10,
-              fontWeight: FontWeight.w500,
-              shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
+              fontWeight: FontWeight.w600,
+              shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
             ),
           ),
         ],
@@ -3202,6 +3317,9 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
   late String _overlayText;
   late Color _overlayTextColor;
   late String _overlaySticker;
+  Offset _textOffset = const Offset(0, -40);
+  Offset _stickerOffset = const Offset(0, 40);
+  double _stickerScale = 1.0;
   late List<String> _photos;
   late int _photoIdx;
   late String _songTitle;
@@ -3368,33 +3486,43 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
                         color: Colors.black,
                         child: _buildPreviewContent(matrix),
                       ),
-                      if (_overlayText.trim().isNotEmpty || _overlaySticker.isNotEmpty)
-                        IgnorePointer(
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_overlaySticker.isNotEmpty)
-                                  Text(_overlaySticker, style: const TextStyle(fontSize: 44)),
-                                if (_overlayText.trim().isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.48),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: Text(
-                                      _overlayText,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: _overlayTextColor,
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
+                      if (_overlaySticker.isNotEmpty)
+                        Center(
+                          child: Transform.translate(
+                            offset: _stickerOffset,
+                            child: GestureDetector(
+                              onPanUpdate: (d) => setState(() => _stickerOffset += d.delta),
+                              onDoubleTap: () => setState(() => _stickerScale = _stickerScale > 1.4 ? 1.0 : _stickerScale + 0.25),
+                              child: Transform.scale(
+                                scale: _stickerScale,
+                                child: Text(_overlaySticker, style: const TextStyle(fontSize: 48)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_overlayText.trim().isNotEmpty)
+                        Center(
+                          child: Transform.translate(
+                            offset: _textOffset,
+                            child: GestureDetector(
+                              onPanUpdate: (d) => setState(() => _textOffset += d.delta),
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(horizontal: 24),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.48),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  _overlayText,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: _overlayTextColor,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w600,
                                   ),
-                              ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -3517,10 +3645,15 @@ class _StudioFullEditorPageState extends State<_StudioFullEditorPage> {
       content = const SizedBox.shrink();
     }
 
-    if (matrix != null) {
-      return ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: content);
-    }
-    return content;
+    final filtered = matrix != null
+        ? ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: content)
+        : content;
+    return InteractiveViewer(
+      minScale: 1.0,
+      maxScale: 3.5,
+      clipBehavior: Clip.hardEdge,
+      child: filtered,
+    );
   }
 
   Widget _buildToolPanel() {

@@ -14,6 +14,7 @@ class EnnvoPendingUpload {
   final double progress;
   final EnnvoUploadStatus status;
   final String? error;
+  final VoidCallback? onRetry;
 
   const EnnvoPendingUpload({
     required this.id,
@@ -22,6 +23,7 @@ class EnnvoPendingUpload {
     this.progress = 0.08,
     this.status = EnnvoUploadStatus.uploading,
     this.error,
+    this.onRetry,
   });
 
   EnnvoPendingUpload copyWith({
@@ -29,6 +31,8 @@ class EnnvoPendingUpload {
     double? progress,
     EnnvoUploadStatus? status,
     String? error,
+    VoidCallback? onRetry,
+    bool clearRetry = false,
   }) {
     return EnnvoPendingUpload(
       id: id,
@@ -37,6 +41,7 @@ class EnnvoPendingUpload {
       progress: progress ?? this.progress,
       status: status ?? this.status,
       error: error ?? this.error,
+      onRetry: clearRetry ? null : (onRetry ?? this.onRetry),
     );
   }
 }
@@ -48,13 +53,16 @@ class UploadProgressService {
   static final UploadProgressService instance = UploadProgressService._();
 
   final ValueNotifier<List<EnnvoPendingUpload>> uploads = ValueNotifier<List<EnnvoPendingUpload>>(const []);
+  final Map<String, Timer> _dismissTimers = {};
 
   void enqueue({
     required String id,
     required String kind,
     required String label,
     double initialProgress = 0.12,
+    VoidCallback? onRetry,
   }) {
+    _dismissTimers.remove(id)?.cancel();
     final next = List<EnnvoPendingUpload>.from(uploads.value)
       ..removeWhere((u) => u.id == id)
       ..insert(
@@ -65,6 +73,7 @@ class UploadProgressService {
           label: label,
           progress: initialProgress.clamp(0.02, 0.99),
           status: EnnvoUploadStatus.uploading,
+          onRetry: onRetry,
         ),
       );
     uploads.value = next;
@@ -83,32 +92,50 @@ class UploadProgressService {
   }
 
   void complete(String id, {String? label}) {
+    _dismissTimers.remove(id)?.cancel();
     final next = uploads.value.map((u) {
       if (u.id != id) return u;
       return u.copyWith(
         progress: 1.0,
         label: label ?? 'Posted!',
         status: EnnvoUploadStatus.success,
+        clearRetry: true,
       );
     }).toList();
     uploads.value = next;
-    Timer(const Duration(milliseconds: 2600), () => remove(id));
+    _dismissTimers[id] = Timer(const Duration(milliseconds: 2600), () => remove(id));
   }
 
-  void fail(String id, String error) {
+  void fail(String id, String error, {VoidCallback? onRetry}) {
+    _dismissTimers.remove(id)?.cancel();
     final next = uploads.value.map((u) {
       if (u.id != id) return u;
       return u.copyWith(
         label: 'Upload failed',
         status: EnnvoUploadStatus.failed,
         error: error,
+        onRetry: onRetry ?? u.onRetry,
       );
     }).toList();
     uploads.value = next;
-    Timer(const Duration(seconds: 5), () => remove(id));
+    _dismissTimers[id] = Timer(const Duration(seconds: 30), () => remove(id));
+  }
+
+  void retry(String id) {
+    final idx = uploads.value.indexWhere((u) => u.id == id);
+    if (idx < 0) return;
+    final cb = uploads.value[idx].onRetry;
+    if (cb == null) {
+      remove(id);
+      return;
+    }
+    _dismissTimers.remove(id)?.cancel();
+    updateProgress(id, 0.08, label: 'Retrying...');
+    cb();
   }
 
   void remove(String id) {
+    _dismissTimers.remove(id)?.cancel();
     final filtered = uploads.value.where((u) => u.id != id).toList();
     if (filtered.length != uploads.value.length) {
       uploads.value = filtered;

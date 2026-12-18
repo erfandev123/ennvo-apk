@@ -47,6 +47,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   static const String _prefHighQualityUploads = 'ennvo_hq_uploads_v1';
   static const String _prefWhoMessage = 'ennvo_who_message_v1';
   static const String _prefWhoComment = 'ennvo_who_comment_v1';
+  static const String _prefNotifMessages = 'ennvo_notif_messages_v1';
+  static const String _prefNotifCalls = 'ennvo_notif_calls_v1';
+  static const String _prefNotifSocial = 'ennvo_notif_social_v1';
+  static const String _prefNotifInApp = 'ennvo_notif_inapp_v1';
+  static const String _prefNotifSound = 'ennvo_notif_sound_v1';
+  static const String _prefLanguage = 'ennvo_language_v1';
+  static const String _prefReduceMotion = 'ennvo_reduce_motion_v1';
+  static const String _prefSensitiveFilter = 'ennvo_sensitive_filter_v1';
 
   final TextEditingController _searchCtrl = TextEditingController();
   late EnnvoUser _user;
@@ -56,6 +64,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _typingIndicators = true;
   bool _autoplayMedia = true;
   bool _highQualityUploads = true;
+  bool _notifMessages = true;
+  bool _notifCalls = true;
+  bool _notifSocial = true;
+  bool _notifInApp = true;
+  bool _notifSound = true;
+  bool _reduceMotion = false;
+  bool _sensitiveFilter = true;
+  String _language = 'English';
   String _whoCanMessage = 'Everyone';
   String _whoCanComment = 'Everyone';
   String _query = '';
@@ -79,6 +95,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _highQualityUploads = prefs.getBool(_prefHighQualityUploads) ?? true;
       _whoCanMessage = prefs.getString(_prefWhoMessage) ?? 'Everyone';
       _whoCanComment = prefs.getString(_prefWhoComment) ?? 'Everyone';
+      _notifMessages = prefs.getBool(_prefNotifMessages) ?? true;
+      _notifCalls = prefs.getBool(_prefNotifCalls) ?? true;
+      _notifSocial = prefs.getBool(_prefNotifSocial) ?? true;
+      _notifInApp = prefs.getBool(_prefNotifInApp) ?? true;
+      _notifSound = prefs.getBool(_prefNotifSound) ?? true;
+      _language = prefs.getString(_prefLanguage) ?? 'English';
+      _reduceMotion = prefs.getBool(_prefReduceMotion) ?? false;
+      _sensitiveFilter = prefs.getBool(_prefSensitiveFilter) ?? true;
     });
   }
 
@@ -680,6 +704,137 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 18),
             ],
 
+            if (_matches('notifications push alerts messages calls likes comments followers sound vibration in-app banner')) ...[
+              _SectionHeading(title: 'NOTIFICATIONS', muted: muted),
+              _SettingsCard(
+                color: cardBg,
+                children: [
+                  SwitchListTile(
+                    secondary: const Icon(Icons.mark_chat_unread_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Direct Messages', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Get notified for new chats and voice notes', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _notifMessages,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _notifMessages = v);
+                      _saveBoolPref(_prefNotifMessages, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.ring_volume_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Audio & Video Calls', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Incoming call alerts and missed call reminders', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _notifCalls,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _notifCalls = v);
+                      _saveBoolPref(_prefNotifCalls, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.favorite_border_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Likes, Comments & Followers', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Activity on your posts, reels, stories, and reposts', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _notifSocial,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _notifSocial = v);
+                      _saveBoolPref(_prefNotifSocial, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.notifications_active_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('In-App Notification Banners', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Show live floating alerts while using Ennvo', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _notifInApp,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _notifInApp = v);
+                      _saveBoolPref(_prefNotifInApp, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.volume_up_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Notification Sound & Vibration', style: TextStyle(fontSize: 14.5, color: fg)),
+                    value: _notifSound,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _notifSound = v);
+                      _saveBoolPref(_prefNotifSound, v);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
+
+            if (_matches('language accessibility content sensitive motion security sessions 2fa')) ...[
+              _SectionHeading(title: 'CONTENT, LANGUAGE & ACCESSIBILITY', muted: muted),
+              _SettingsCard(
+                color: cardBg,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.language_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('App Language', style: TextStyle(fontSize: 14.5, color: fg)),
+                    trailing: Text(_language, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: muted)),
+                    onTap: () => _pickAudienceOption(
+                      title: 'App Language',
+                      current: _language,
+                      options: const ['English', 'বাংলা (Bangla)', 'हिन्दी (Hindi)', 'العربية (Arabic)'],
+                      onSelected: (v) {
+                        setState(() => _language = v);
+                        _saveStringPref(_prefLanguage, v);
+                      },
+                    ),
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.shield_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Sensitive Content Filter', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Limit potentially sensitive media in Feed & Reels', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _sensitiveFilter,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _sensitiveFilter = v);
+                      _saveBoolPref(_prefSensitiveFilter, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.accessibility_new_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Reduce Motion', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Minimize decorative animations for faster performance', style: TextStyle(fontSize: 12.5, color: muted)),
+                    value: _reduceMotion,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _reduceMotion = v);
+                      _saveBoolPref(_prefReduceMotion, v);
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  ListTile(
+                    leading: const Icon(Icons.devices_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Active Sessions & Security', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('This Android device · Signed in securely', style: TextStyle(fontSize: 12.5, color: muted)),
+                    trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                    onTap: () => _openTextDocumentPage(
+                      title: 'Active Sessions & Security',
+                      body: 'Security Overview\n\n'
+                          '• Active Device: Android App (Current session)\n'
+                          '• Account Email: ${_user.email.isNotEmpty ? _user.email : "Managed securely"}\n'
+                          '• Protection: All media, messages, and sessions use encrypted HTTPS & Firebase Security Rules.\n\n'
+                          'If you suspect unauthorized access, use Password & Login Reset in Settings to secure your account immediately.',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+            ],
+
             if (_matches('appearance dark light system mode theme navigation bar classic glass')) ...[
               _SectionHeading(title: 'APPEARANCE & NAVIGATION', muted: muted),
               _SettingsCard(
@@ -840,7 +995,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.9.0 (Build 11)',
+                      'v2.9.1 (Build 12)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),
@@ -852,6 +1007,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SettingsCard(
               color: cardBg,
               children: [
+                if (!_user.isDemo) ...[
+                  ListTile(
+                    leading: const Icon(Icons.pause_circle_outline_rounded, color: Color(0xFFF59E0B), size: 21),
+                    title: Text('Deactivate Account', style: TextStyle(color: fg, fontSize: 14.5, fontWeight: FontWeight.w600)),
+                    subtitle: Text('Temporarily hide your profile until you log back in', style: TextStyle(fontSize: 12.5, color: muted)),
+                    onTap: () {
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Deactivate Account?'),
+                          content: const Text('Your profile will be temporarily hidden. You can reactivate anytime by logging back in.'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+                            TextButton(
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                unawaitedSaveRemote({'isOnline': false, 'isPrivate': true, 'deactivated': true});
+                                Navigator.of(context).pop();
+                                widget.onSignOut();
+                              },
+                              child: const Text('Deactivate', style: TextStyle(color: Color(0xFFF59E0B))),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                ],
                 ListTile(
                   leading: const Icon(Icons.logout_rounded, color: EnnvoColors.danger, size: 21),
                   title: const Text('Log Out', style: TextStyle(color: EnnvoColors.danger, fontSize: 15, fontWeight: FontWeight.w600)),

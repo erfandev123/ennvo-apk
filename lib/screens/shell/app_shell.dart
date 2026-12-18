@@ -428,7 +428,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
         value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
         child: Scaffold(
           resizeToAvoidBottomInset: !isReels,
-          extendBody: isGlass && !hideBottomNav,
+          extendBody: isGlass && !hideBottomNav && isReels,
           backgroundColor: isReels
               ? Colors.black
               : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
@@ -895,11 +895,15 @@ class _FloatingGlassNavBar extends StatefulWidget {
 }
 
 class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
-  static const double _pillWidth = 334;
-  static const double _pillPad = 5;
+  static const double _pillPad = 5.5;
   int? _dragHoverSlot;
   double? _dragFraction;
   bool _isDragging = false;
+
+  double _resolvedPillWidth(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
+    return (screenW - 28.0).clamp(296.0, 368.0);
+  }
 
   // Map 5 horizontal visual slots -> tab index (0, 1, null/create, 2, 3)
   int? _slotToTabIndex(int slot) => switch (slot) {
@@ -918,8 +922,8 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
         _ => 0,
       };
 
-  void _handleDragDx(double localDx) {
-    final innerW = _pillWidth - (_pillPad * 2);
+  void _handleDragDx(double localDx, double pillWidth) {
+    final innerW = pillWidth - (_pillPad * 2);
     final slotW = innerW / 5.0;
     final exactFraction = ((localDx - _pillPad - slotW * 0.5) / slotW).clamp(0.0, 4.0);
     final slot = ((localDx - _pillPad) / slotW).floor().clamp(0, 4);
@@ -946,44 +950,46 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
 
   @override
   Widget build(BuildContext context) {
+    final pillWidth = _resolvedPillWidth(context);
+    final bottomInset = MediaQuery.of(context).viewPadding.bottom;
     final pillBg = widget.isDarkNav
-        ? Colors.black.withValues(alpha: 0.44)
-        : Colors.white.withValues(alpha: 0.78);
+        ? Colors.black.withValues(alpha: 0.56)
+        : Colors.white.withValues(alpha: 0.86);
     final pillBorder = widget.isDarkNav
         ? Colors.white.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.94);
+        : const Color(0xFF0F172A).withValues(alpha: 0.08);
     final activePill = widget.isDarkNav
         ? Colors.white.withValues(alpha: _isDragging ? 0.28 : 0.20)
-        : EnnvoColors.primaryBlue.withValues(alpha: _isDragging ? 0.19 : 0.13);
+        : EnnvoColors.primaryBlue.withValues(alpha: _isDragging ? 0.20 : 0.14);
 
     Color iconColor(bool active) {
-      if (widget.isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.65);
+      if (widget.isDarkNav) return active ? Colors.white : Colors.white.withValues(alpha: 0.68);
       return active ? EnnvoColors.royalBlue : const Color(0xFF64748B);
     }
 
     final activeSlot = _dragHoverSlot ?? _tabIndexToSlot(widget.tabIndex);
-    final slotWidth = (_pillWidth - (_pillPad * 2)) / 5.0;
+    final slotWidth = (pillWidth - (_pillPad * 2)) / 5.0;
     final indicatorLeft = ((_dragFraction ?? activeSlot.toDouble()) * slotWidth)
         .clamp(0.0, slotWidth * 4.0);
 
-    return SafeArea(
-      top: false,
+    return ColoredBox(
+      color: Colors.transparent,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
+        padding: EdgeInsets.only(bottom: bottomInset + 10.0),
         child: Center(
           heightFactor: 1,
           child: GestureDetector(
-            onHorizontalDragStart: (d) => _handleDragDx(d.localPosition.dx),
-            onHorizontalDragUpdate: (d) => _handleDragDx(d.localPosition.dx),
+            onHorizontalDragStart: (d) => _handleDragDx(d.localPosition.dx, pillWidth),
+            onHorizontalDragUpdate: (d) => _handleDragDx(d.localPosition.dx, pillWidth),
             onHorizontalDragEnd: (_) => _endDrag(),
             onHorizontalDragCancel: _endDrag,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                 child: Container(
-                  width: _pillWidth,
-                  height: 58,
+                  width: pillWidth,
+                  height: 66,
                   padding: const EdgeInsets.all(_pillPad),
                   decoration: BoxDecoration(
                     color: pillBg,

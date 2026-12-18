@@ -278,23 +278,72 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => _optimistic.add(temp));
     _scrollToBottom();
 
-    await ChatService.instance.sendMessage(
-      conversationId: _conv.id,
-      sender: widget.currentUser,
-      recipientId: _conv.isGroup ? '' : _peerId,
-      type: type,
-      content: content,
-      mediaUrl: mediaUrl,
-      albumUrls: albumUrls,
-      fileName: fileName,
-      fileSizeBytes: fileSizeBytes,
-      audioDurationSec: audioDurationSec,
-      stickerType: stickerType,
-      replyToId: replySnapshot?.id,
-      replyToText: temp.replyToText,
-      replyToSender: temp.replyToSender,
-      replyToType: replySnapshot?.type,
-    );
+    try {
+      await ChatService.instance.sendMessage(
+        conversationId: _conv.id,
+        sender: widget.currentUser,
+        recipientId: _conv.isGroup ? '' : _peerId,
+        type: type,
+        content: content,
+        mediaUrl: mediaUrl,
+        albumUrls: albumUrls,
+        fileName: fileName,
+        fileSizeBytes: fileSizeBytes,
+        audioDurationSec: audioDurationSec,
+        stickerType: stickerType,
+        replyToId: replySnapshot?.id,
+        replyToText: temp.replyToText,
+        replyToSender: temp.replyToSender,
+        replyToType: replySnapshot?.type,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        final idx = _optimistic.indexWhere((o) => o.id == temp.id);
+        if (idx >= 0) {
+          _optimistic[idx] = ChatMessage(
+            id: temp.id,
+            senderId: temp.senderId,
+            type: temp.type,
+            content: temp.content,
+            mediaUrl: temp.mediaUrl,
+            albumUrls: temp.albumUrls,
+            fileName: temp.fileName,
+            fileSizeBytes: temp.fileSizeBytes,
+            audioDurationSec: temp.audioDurationSec,
+            stickerType: temp.stickerType,
+            replyToId: temp.replyToId,
+            replyToText: temp.replyToText,
+            replyToSender: temp.replyToSender,
+            replyToType: temp.replyToType,
+            createdAt: temp.createdAt,
+            status: 'failed',
+          );
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Failed to send message. Check connection and try again.'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () {
+              setState(() => _optimistic.removeWhere((o) => o.id == temp.id));
+              _sendMessage(
+                type: type,
+                overrideContent: content,
+                mediaUrl: mediaUrl,
+                albumUrls: albumUrls,
+                fileName: fileName,
+                fileSizeBytes: fileSizeBytes,
+                audioDurationSec: audioDurationSec,
+                stickerType: stickerType,
+              );
+            },
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _captureCameraPhoto() async {
@@ -700,36 +749,34 @@ class _ChatScreenState extends State<ChatScreen> {
   void _openChatDetailsMenu() {
     final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
     final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _ChatDetailsSheet(
-        currentUser: widget.currentUser,
-        conversation: _conv,
-        peerId: _peerId,
-        peerName: peerName,
-        peerAvatar: peerAvatar,
-        messages: _latestMessages,
-        onConversationDeleted: () {
-          Navigator.of(ctx).pop();
-          Navigator.of(context).pop();
-        },
-        onOpenPeerProfile: () {
-          Navigator.of(ctx).pop();
-          if (widget.onOpenProfile != null && _peerId.isNotEmpty) {
-            widget.onOpenProfile!(
-              _peerUser ??
-                  EnnvoUser(
-                    uid: _peerId,
-                    name: peerName,
-                    username: sanitizeUsername(peerName),
-                    email: '',
-                    avatar: peerAvatar,
-                  ),
-            );
-          }
-        },
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (pageCtx) => _ChatDetailsPage(
+          currentUser: widget.currentUser,
+          conversation: _conv,
+          peerId: _peerId,
+          peerName: peerName,
+          peerAvatar: peerAvatar,
+          messages: _latestMessages,
+          onConversationDeleted: () {
+            Navigator.of(pageCtx).pop();
+            if (mounted) Navigator.of(context).pop();
+          },
+          onOpenPeerProfile: () {
+            if (widget.onOpenProfile != null && _peerId.isNotEmpty) {
+              widget.onOpenProfile!(
+                _peerUser ??
+                    EnnvoUser(
+                      uid: _peerId,
+                      name: peerName,
+                      username: sanitizeUsername(peerName),
+                      email: '',
+                      avatar: peerAvatar,
+                    ),
+              );
+            }
+          },
+        ),
       ),
     );
   }
@@ -867,60 +914,32 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: GestureDetector(
-                onTap: () => _startCall(isVideo: false),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.14)
-                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
-                        ),
-                      ),
-                      child: const Icon(Icons.call_rounded, color: EnnvoColors.primaryBlue, size: 19),
-                    ),
-                  ),
-                ),
+            IconButton(
+              onPressed: () => _startCall(isVideo: false),
+              tooltip: 'Voice call',
+              style: IconButton.styleFrom(
+                backgroundColor: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.16 : 0.08),
+                minimumSize: const Size(36, 36),
+                maximumSize: const Size(36, 36),
+                padding: EdgeInsets.zero,
               ),
+              icon: const Icon(Icons.call_outlined, color: EnnvoColors.primaryBlue, size: 19),
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: GestureDetector(
-                onTap: () => _startCall(isVideo: true),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.22 : 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isDark
-                              ? Colors.white.withValues(alpha: 0.14)
-                              : EnnvoColors.primaryBlue.withValues(alpha: 0.20),
-                        ),
-                      ),
-                      child: const Icon(Icons.videocam_rounded, color: EnnvoColors.primaryBlue, size: 20),
-                    ),
-                  ),
-                ),
+            const SizedBox(width: 4),
+            IconButton(
+              onPressed: () => _startCall(isVideo: true),
+              tooltip: 'Video call',
+              style: IconButton.styleFrom(
+                backgroundColor: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.16 : 0.08),
+                minimumSize: const Size(36, 36),
+                maximumSize: const Size(36, 36),
+                padding: EdgeInsets.zero,
               ),
+              icon: const Icon(Icons.videocam_outlined, color: EnnvoColors.primaryBlue, size: 21),
             ),
             IconButton(
               onPressed: _openChatDetailsMenu,
+              tooltip: 'Chat details',
               icon: Icon(Icons.more_vert_rounded, color: fg, size: 22),
             ),
           ],
@@ -1020,7 +1039,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                       return ListView.builder(
                         controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                         itemCount: messages.length + (peerTyping ? 1 : 0),
                         itemBuilder: (_, idx) {
                           if (peerTyping && idx == messages.length) {
@@ -1030,9 +1049,20 @@ class _ChatScreenState extends State<ChatScreen> {
                             );
                           }
                           final m = messages[idx];
+                          final prev = idx > 0 ? messages[idx - 1] : null;
+                          final next = idx + 1 < messages.length ? messages[idx + 1] : null;
+                          final groupedWithPrev = areMessagesInSameGroup(prev, m);
+                          final groupedWithNext = areMessagesInSameGroup(m, next);
+                          final isFirstInGroup = !groupedWithPrev;
+                          final isLastInGroup = !groupedWithNext;
+
                           final isMe = m.senderId == widget.currentUser.uid;
-                          final isSticker = m.type == 'sticker' || m.type == 'gif';
-                          final bubbleColor = isSticker
+                          final isFramelessMedia = m.type == 'sticker' ||
+                              m.type == 'gif' ||
+                              m.type == 'image' ||
+                              m.type == 'album' ||
+                              (m.postId != null && m.postId!.isNotEmpty);
+                          final bubbleColor = isFramelessMedia
                               ? Colors.transparent
                               : (isMe
                                   ? EnnvoColors.primaryBlue
@@ -1045,20 +1075,17 @@ class _ChatScreenState extends State<ChatScreen> {
                               : '';
                           final metaText = m.status == 'sending'
                               ? 'Sending'
-                              : '${formatRelativeTime(m.createdAt)}${m.editedAt != null ? ' · edited' : ''}${receiptLabel.isNotEmpty ? ' · $receiptLabel' : ''}';
+                              : (m.status == 'failed'
+                                  ? 'Failed'
+                                  : '${formatRelativeTime(m.createdAt)}${m.editedAt != null ? ' · edited' : ''}${receiptLabel.isNotEmpty ? ' · $receiptLabel' : ''}');
 
-                          return TweenAnimationBuilder<double>(
+                          final topOuter = 20.0;
+                          final topInner = isFirstInGroup ? 20.0 : 7.0;
+                          final bottomInner = isLastInGroup ? 6.0 : 7.0;
+                          final bottomOuter = 20.0;
+
+                          return RepaintBoundary(
                             key: ValueKey('msg_${m.id}'),
-                            tween: Tween<double>(begin: 0.0, end: 1.0),
-                            duration: const Duration(milliseconds: 210),
-                            curve: Curves.easeOutCubic,
-                            builder: (_, anim, child) => Opacity(
-                              opacity: anim,
-                              child: Transform.translate(
-                                offset: Offset(0, (1.0 - anim) * 8.0),
-                                child: child,
-                              ),
-                            ),
                             child: _SwipeToReplyBubble(
                               isMe: isMe,
                               onReplyTriggered: () {
@@ -1072,32 +1099,32 @@ class _ChatScreenState extends State<ChatScreen> {
                                   child: ConstrainedBox(
                                     constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
                                     child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 9),
+                                      padding: EdgeInsets.only(bottom: isLastInGroup ? 10 : 2.5),
                                       child: Column(
                                         crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                                         children: [
                                           if (m.replyToText != null && m.replyToText!.isNotEmpty)
                                             Container(
-                                              margin: const EdgeInsets.only(bottom: 4),
-                                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                              margin: const EdgeInsets.only(bottom: 3),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                               decoration: BoxDecoration(
                                                 color: isDark
                                                     ? Colors.white.withValues(alpha: 0.08)
                                                     : const Color(0xFFEAF1FF),
-                                                borderRadius: BorderRadius.circular(14),
+                                                borderRadius: BorderRadius.circular(12),
                                               ),
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
                                                   Container(
                                                     width: 2.5,
-                                                    height: 22,
+                                                    height: 20,
                                                     decoration: BoxDecoration(
                                                       color: EnnvoColors.primaryBlue,
                                                       borderRadius: BorderRadius.circular(4),
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 8),
+                                                  const SizedBox(width: 7),
                                                   Flexible(
                                                     child: Column(
                                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1129,26 +1156,19 @@ class _ChatScreenState extends State<ChatScreen> {
                                               ),
                                             ),
                                           Container(
-                                            padding: isSticker
-                                                ? const EdgeInsets.all(2)
-                                                : const EdgeInsets.symmetric(horizontal: 14, vertical: 9.5),
-                                            decoration: isSticker
+                                            padding: isFramelessMedia
+                                                ? EdgeInsets.zero
+                                                : const EdgeInsets.symmetric(horizontal: 13.5, vertical: 9),
+                                            decoration: isFramelessMedia
                                                 ? null
                                                 : BoxDecoration(
                                                     color: bubbleColor,
                                                     borderRadius: BorderRadius.only(
-                                                      topLeft: const Radius.circular(22),
-                                                      topRight: const Radius.circular(22),
-                                                      bottomLeft: Radius.circular(isMe ? 22 : 8),
-                                                      bottomRight: Radius.circular(isMe ? 8 : 22),
+                                                      topLeft: Radius.circular(isMe ? topOuter : topInner),
+                                                      topRight: Radius.circular(isMe ? topInner : topOuter),
+                                                      bottomLeft: Radius.circular(isMe ? bottomOuter : bottomInner),
+                                                      bottomRight: Radius.circular(isMe ? bottomInner : bottomOuter),
                                                     ),
-                                                    boxShadow: [
-                                                      BoxShadow(
-                                                        color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.04),
-                                                        blurRadius: 10,
-                                                        offset: const Offset(0, 2),
-                                                      ),
-                                                    ],
                                                   ),
                                             child: _ChatMediaBubbleBody(
                                               message: m,
@@ -1156,7 +1176,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                               isDark: isDark,
                                               textColor: textColor,
                                               muted: muted,
-                                              senderName: _conv.isGroup && !isMe ? _senderLabel(m.senderId) : null,
+                                              senderName: (_conv.isGroup && !isMe && isFirstInGroup)
+                                                  ? _senderLabel(m.senderId)
+                                                  : null,
                                               onTapSharedPost: () => _openSharedPostOrReel(m),
                                               onSaveSticker: () async {
                                                 if ((m.mediaUrl ?? '').isEmpty) return;
@@ -1183,71 +1205,58 @@ class _ChatScreenState extends State<ChatScreen> {
                                               },
                                             ),
                                           ),
-                                          const SizedBox(height: 3),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (!isMe && m.reactions.isNotEmpty) ...[
-                                                  Container(
-                                                    margin: const EdgeInsets.only(right: 6),
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: isDark
-                                                          ? Colors.white.withValues(alpha: 0.12)
-                                                          : Colors.white,
-                                                      borderRadius: BorderRadius.circular(999),
-                                                      boxShadow: [
-                                                        BoxShadow(
-                                                          color: Colors.black.withValues(alpha: 0.06),
-                                                          blurRadius: 4,
-                                                        ),
-                                                      ],
+                                          if (isLastInGroup || m.reactions.isNotEmpty || m.status == 'failed') ...[
+                                            const SizedBox(height: 2.5),
+                                            Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (!isMe && m.reactions.isNotEmpty) ...[
+                                                    Container(
+                                                      margin: const EdgeInsets.only(right: 6),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                      decoration: BoxDecoration(
+                                                        color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white,
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                      child: Text(
+                                                        m.reactions.values.take(4).join(' '),
+                                                        style: const TextStyle(fontSize: 11),
+                                                      ),
                                                     ),
-                                                    child: Text(
-                                                      m.reactions.values.take(4).join(' '),
-                                                      style: const TextStyle(fontSize: 11.5),
+                                                  ],
+                                                  if (isLastInGroup || m.status == 'failed')
+                                                    Text(
+                                                      metaText,
+                                                      style: TextStyle(
+                                                        fontSize: 10.2,
+                                                        color: m.status == 'failed'
+                                                            ? EnnvoColors.danger
+                                                            : (receiptLabel == 'Seen' ? EnnvoColors.primaryBlue : muted),
+                                                        fontWeight: (receiptLabel == 'Seen' || m.status == 'failed')
+                                                            ? FontWeight.w600
+                                                            : FontWeight.w400,
+                                                      ),
                                                     ),
-                                                  ),
+                                                  if (isMe && m.reactions.isNotEmpty) ...[
+                                                    const SizedBox(width: 6),
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                      decoration: BoxDecoration(
+                                                        color: isDark ? Colors.white.withValues(alpha: 0.12) : Colors.white,
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                      child: Text(
+                                                        m.reactions.values.take(4).join(' '),
+                                                        style: const TextStyle(fontSize: 11),
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ],
-                                                Text(
-                                                  metaText,
-                                                  style: TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: receiptLabel == 'Seen'
-                                                        ? EnnvoColors.primaryBlue
-                                                        : muted,
-                                                    fontWeight: receiptLabel == 'Seen'
-                                                        ? FontWeight.w600
-                                                        : FontWeight.w400,
-                                                  ),
-                                                ),
-                                                if (isMe && m.reactions.isNotEmpty) ...[
-                                                  const SizedBox(width: 6),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: isDark
-                                                          ? Colors.white.withValues(alpha: 0.12)
-                                                          : Colors.white,
-                                                      borderRadius: BorderRadius.circular(999),
-                                                      boxShadow: [
-                                                        BoxShadow(
-                                                          color: Colors.black.withValues(alpha: 0.06),
-                                                          blurRadius: 4,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    child: Text(
-                                                      m.reactions.values.take(4).join(' '),
-                                                      style: const TextStyle(fontSize: 11.5),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
+                                              ),
                                             ),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -1353,27 +1362,27 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
 
-                // CLEAN BORDERLESS COMPOSER (Camera left circle; File, Sticker, Voice/Send inside rounded pill)
+                // SUPER LIGHTWEIGHT CLEAN COMPOSER (Camera left; File, Sticker & Voice/Send ALL inside pill)
                 SafeArea(
                   top: false,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                         child: _isRecordingVoice
                             ? Row(
                                 children: [
                                   GestureDetector(
                                     onTap: _cancelVoice,
                                     child: Container(
-                                      width: 42,
-                                      height: 42,
+                                      width: 40,
+                                      height: 40,
                                       decoration: BoxDecoration(
-                                        color: EnnvoColors.danger.withValues(alpha: 0.16),
+                                        color: EnnvoColors.danger.withValues(alpha: 0.14),
                                         shape: BoxShape.circle,
                                       ),
-                                      child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                                      child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger, size: 20),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -1383,9 +1392,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                       padding: const EdgeInsets.symmetric(horizontal: 14),
                                       decoration: BoxDecoration(
                                         color: isDark
-                                            ? Colors.white.withValues(alpha: 0.10)
-                                            : Colors.white.withValues(alpha: 0.94),
+                                            ? const Color(0xFF1A2232)
+                                            : Colors.white,
                                         borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                                        ),
                                       ),
                                       child: Row(
                                         children: [
@@ -1397,13 +1409,13 @@ class _ChatScreenState extends State<ChatScreen> {
                                               shape: BoxShape.circle,
                                             ),
                                           ),
-                                          const SizedBox(width: 8),
+                                          const SizedBox(width: 7),
                                           Text(
                                             '0:${_recordSec.toString().padLeft(2, '0')}',
                                             style: TextStyle(
                                               color: fg,
                                               fontWeight: FontWeight.w700,
-                                              fontSize: 13,
+                                              fontSize: 12.5,
                                             ),
                                           ),
                                           const SizedBox(width: 10),
@@ -1412,10 +1424,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                               children: [
                                                 for (final lvl in _voiceLevels)
-                                                  AnimatedContainer(
-                                                    duration: const Duration(milliseconds: 80),
-                                                    width: 2.6,
-                                                    height: 6 + (lvl * 20),
+                                                  Container(
+                                                    width: 2.5,
+                                                    height: (5.0 + lvl * 19.0).clamp(5.0, 24.0),
                                                     decoration: BoxDecoration(
                                                       color: EnnvoColors.primaryBlue,
                                                       borderRadius: BorderRadius.circular(4),
@@ -1432,185 +1443,140 @@ class _ChatScreenState extends State<ChatScreen> {
                                   GestureDetector(
                                     onTap: _stopAndSendVoice,
                                     child: Container(
-                                      width: 44,
-                                      height: 44,
+                                      width: 42,
+                                      height: 42,
                                       decoration: const BoxDecoration(
                                         color: EnnvoColors.primaryBlue,
                                         shape: BoxShape.circle,
                                       ),
                                       alignment: Alignment.center,
-                                      child: const EnnvoSendIcon(size: 19, color: Colors.white),
+                                      child: const EnnvoSendIcon(size: 18, color: Colors.white),
                                     ),
                                   ),
                                 ],
                               )
-                            : Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  // Soft Rounded Circular Camera Button on Left (40x40)
-                                  GestureDetector(
-                                    onTap: _captureCameraPhoto,
-                                    child: Container(
-                                      width: 40,
-                                      height: 40,
-                                      decoration: BoxDecoration(
-                                        color: EnnvoColors.primaryBlue,
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
-                                            blurRadius: 10,
-                                            offset: const Offset(0, 3),
-                                          ),
-                                        ],
-                                      ),
-                                      child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 19),
-                                    ),
+                            : Container(
+                                constraints: const BoxConstraints(minHeight: 46),
+                                padding: const EdgeInsets.fromLTRB(5, 3, 5, 3),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF1A2232) : Colors.white,
+                                  borderRadius: BorderRadius.circular(28),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.black.withValues(alpha: 0.06),
                                   ),
-                                  const SizedBox(width: 8),
-
-                                  // Slim Borderless Pill Input with File & Sticker Inside
-                                  Expanded(
-                                    child: Container(
-                                      constraints: const BoxConstraints(minHeight: 40),
-                                      padding: const EdgeInsets.fromLTRB(14, 2, 6, 2),
-                                      decoration: BoxDecoration(
-                                        color: isDark
-                                            ? Colors.white.withValues(alpha: 0.11)
-                                            : Colors.white.withValues(alpha: 0.96),
-                                        borderRadius: BorderRadius.circular(24),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(alpha: isDark ? 0.14 : 0.05),
-                                            blurRadius: 10,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ],
-                                      ),
-                                      child: Row(
-                                        crossAxisAlignment: CrossAxisAlignment.center,
-                                        children: [
-                                          Expanded(
-                                            child: TextField(
-                                              controller: _msgCtrl,
-                                              focusNode: _focusNode,
-                                              style: TextStyle(fontSize: 14.5, color: fg),
-                                              maxLines: 4,
-                                              minLines: 1,
-                                              textInputAction: TextInputAction.send,
-                                              onSubmitted: (_) => _sendMessage(),
-                                              onTap: () {
-                                                if (_showAttachMenu || _showStickerDrawer) {
-                                                  setState(() {
-                                                    _showAttachMenu = false;
-                                                    _showStickerDrawer = false;
-                                                  });
-                                                }
-                                              },
-                                              decoration: InputDecoration(
-                                                hintText: 'Message...',
-                                                hintStyle: TextStyle(color: muted, fontSize: 14),
-                                                filled: false,
-                                                border: InputBorder.none,
-                                                enabledBorder: InputBorder.none,
-                                                focusedBorder: InputBorder.none,
-                                                disabledBorder: InputBorder.none,
-                                                errorBorder: InputBorder.none,
-                                                focusedErrorBorder: InputBorder.none,
-                                                isDense: true,
-                                                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          GestureDetector(
-                                            onTap: () {
-                                              FocusScope.of(context).unfocus();
-                                              setState(() {
-                                                _showAttachMenu = !_showAttachMenu;
-                                                _showStickerDrawer = false;
-                                              });
-                                            },
-                                            child: Container(
-                                              width: 30,
-                                              height: 30,
-                                              decoration: BoxDecoration(
-                                                color: _showAttachMenu
-                                                    ? EnnvoColors.primaryBlue.withValues(alpha: 0.18)
-                                                    : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: Icon(
-                                                _showAttachMenu ? Icons.close_rounded : Icons.attach_file_rounded,
-                                                color: _showAttachMenu ? EnnvoColors.primaryBlue : muted,
-                                                size: 16,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          GestureDetector(
-                                            onTap: () {
-                                              FocusScope.of(context).unfocus();
-                                              setState(() {
-                                                _showStickerDrawer = !_showStickerDrawer;
-                                                _showAttachMenu = false;
-                                              });
-                                            },
-                                            child: Container(
-                                              width: 30,
-                                              height: 30,
-                                              decoration: BoxDecoration(
-                                                color: _showStickerDrawer
-                                                    ? EnnvoColors.primaryBlue.withValues(alpha: 0.18)
-                                                    : (isDark ? Colors.white10 : const Color(0xFFF1F5F9)),
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: Icon(
-                                                Icons.emoji_emotions_outlined,
-                                                color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
-                                                size: 17,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-
-                                  // Matching 40x40 Voice / Send Circle Button on Right
-                                  ValueListenableBuilder<TextEditingValue>(
-                                    valueListenable: _msgCtrl,
-                                    builder: (_, val, __) {
-                                      final hasText = val.text.trim().isNotEmpty;
-                                      return GestureDetector(
-                                        onTap: hasText ? _sendMessage : _startOrSendVoice,
-                                        onLongPressStart: hasText ? null : (_) => _startVoiceHold(),
-                                        onLongPressEnd: hasText ? null : (_) => _finishVoiceHold(),
-                                        child: AnimatedContainer(
-                                          duration: const Duration(milliseconds: 160),
-                                          width: 40,
-                                          height: 40,
-                                          decoration: BoxDecoration(
-                                            color: EnnvoColors.primaryBlue,
-                                            shape: BoxShape.circle,
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
-                                                blurRadius: 10,
-                                                offset: const Offset(0, 3),
-                                              ),
-                                            ],
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: hasText
-                                              ? const EnnvoSendIcon(size: 17, color: Colors.white)
-                                              : const Icon(Icons.mic_rounded, color: Colors.white, size: 19),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    // Compact Camera icon inside left edge
+                                    GestureDetector(
+                                      onTap: _captureCameraPhoto,
+                                      child: Container(
+                                        width: 36,
+                                        height: 36,
+                                        decoration: const BoxDecoration(
+                                          color: EnnvoColors.primaryBlue,
+                                          shape: BoxShape.circle,
                                         ),
-                                      );
-                                    },
-                                  ),
-                                ],
+                                        child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 18),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 9),
+                                    // Ultra-lightweight text input
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _msgCtrl,
+                                        focusNode: _focusNode,
+                                        style: TextStyle(fontSize: 14.5, color: fg),
+                                        maxLines: 4,
+                                        minLines: 1,
+                                        textInputAction: TextInputAction.send,
+                                        onSubmitted: (_) => _sendMessage(),
+                                        onTap: () {
+                                          if (_showAttachMenu || _showStickerDrawer) {
+                                            setState(() {
+                                              _showAttachMenu = false;
+                                              _showStickerDrawer = false;
+                                            });
+                                          }
+                                        },
+                                        decoration: InputDecoration(
+                                          hintText: 'Message...',
+                                          hintStyle: TextStyle(color: muted, fontSize: 14.5),
+                                          filled: false,
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                        ),
+                                      ),
+                                    ),
+                                    // File attachment icon inside composer
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      onPressed: () {
+                                        FocusScope.of(context).unfocus();
+                                        setState(() {
+                                          _showAttachMenu = !_showAttachMenu;
+                                          _showStickerDrawer = false;
+                                        });
+                                      },
+                                      icon: Icon(
+                                        _showAttachMenu ? Icons.close_rounded : Icons.attach_file_rounded,
+                                        color: _showAttachMenu ? EnnvoColors.primaryBlue : muted,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    // Sticker icon inside composer
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      onPressed: () {
+                                        FocusScope.of(context).unfocus();
+                                        setState(() {
+                                          _showStickerDrawer = !_showStickerDrawer;
+                                          _showAttachMenu = false;
+                                        });
+                                      },
+                                      icon: Icon(
+                                        Icons.emoji_emotions_outlined,
+                                        color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
+                                        size: 21,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    // Voice / Send button INSIDE composer pill
+                                    ValueListenableBuilder<TextEditingValue>(
+                                      valueListenable: _msgCtrl,
+                                      builder: (_, val, __) {
+                                        final hasText = val.text.trim().isNotEmpty;
+                                        return GestureDetector(
+                                          onTap: hasText ? _sendMessage : _startOrSendVoice,
+                                          onLongPressStart: hasText ? null : (_) => _startVoiceHold(),
+                                          onLongPressEnd: hasText ? null : (_) => _finishVoiceHold(),
+                                          child: Container(
+                                            width: 36,
+                                            height: 36,
+                                            decoration: const BoxDecoration(
+                                              color: EnnvoColors.primaryBlue,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: hasText
+                                                ? const EnnvoSendIcon(size: 16, color: Colors.white)
+                                                : const Icon(Icons.mic_none_rounded, color: Colors.white, size: 20),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
                               ),
                       ),
 
@@ -2064,122 +2030,176 @@ class _ChatMediaBubbleBody extends StatelessWidget {
           ),
         ],
 
-        // Shared Reel / Post interactive card
+        // Shared Reel / Post clean frameless card
         if (m.postId != null && m.postId!.isNotEmpty) ...[
           GestureDetector(
             onTap: onTapSharedPost,
-            child: Container(
-              width: 220,
-              margin: const EdgeInsets.only(bottom: 6),
-              decoration: BoxDecoration(
-                color: isMe ? Colors.black.withValues(alpha: 0.22) : (isDark ? Colors.black26 : const Color(0xFFF1F5F9)),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if ((m.mediaUrl ?? '').isNotEmpty)
-                    Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        SizedBox(
-                          width: 220,
-                          height: 156,
-                          child: EnnvoMediaImage(
-                            source: m.mediaUrl!,
-                            fit: BoxFit.cover,
-                            memCacheWidth: 500,
-                          ),
-                        ),
-                        if (m.type == 'reel')
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
-                          ),
-                      ],
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          m.postAuthorName ?? (m.type == 'reel' ? 'Ennvo Reel' : 'Ennvo Post'),
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: textColor),
-                        ),
-                        if ((m.postPreviewText ?? '').isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            m.postPreviewText!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.85)),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ] else if (m.type == 'album' && m.albumUrls.isNotEmpty) ...[
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: m.albumUrls.map((url) {
-              return GestureDetector(
-                onTap: () => _openImageLightbox(context, url),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: SizedBox(
+                width: 196,
+                height: m.type == 'reel' ? 276 : 210,
                 child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: SizedBox(
-                        width: 108,
-                        height: 108,
-                        child: EnnvoMediaImage(source: url, fit: BoxFit.cover, memCacheWidth: 420),
+                    if ((m.mediaUrl ?? '').isNotEmpty)
+                      EnnvoMediaImage(
+                        source: m.mediaUrl!,
+                        fit: BoxFit.cover,
+                        memCacheWidth: 480,
+                      )
+                    else
+                      Container(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [EnnvoColors.deepRoyalBlue, Color(0xFF0F172A)],
+                          ),
+                        ),
+                      ),
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.55, 1.0],
+                            colors: [
+                              Colors.black.withValues(alpha: 0.28),
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.78),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     Positioned(
-                      right: 5,
-                      bottom: 5,
-                      child: GestureDetector(
-                        onTap: () => _downloadMedia(context, url, isVideo: false, prefix: 'ennvo_chat_photo'),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.56),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.download_rounded, color: Colors.white, size: 13),
+                      top: 9,
+                      left: 9,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(999),
                         ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              m.type == 'reel' ? Icons.play_arrow_rounded : Icons.article_outlined,
+                              color: Colors.white,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              m.type == 'reel' ? 'Reel' : 'Post',
+                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (m.type == 'reel')
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.55)),
+                          ),
+                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                        ),
+                      ),
+                    Positioned(
+                      left: 10,
+                      right: 10,
+                      bottom: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            m.postAuthorName ?? (m.type == 'reel' ? 'Ennvo Reel' : 'Ennvo Post'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                          if ((m.postPreviewText ?? '').isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              m.postPreviewText!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.white.withValues(alpha: 0.86), fontSize: 11.2, height: 1.25),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],
                 ),
-              );
-            }).toList(),
+              ),
+            ),
           ),
-          const SizedBox(height: 6),
+        ] else if (m.type == 'album' && m.albumUrls.isNotEmpty) ...[
+          // Borderless grouped photo collage grid (NO background bubble box)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 238),
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: EdgeInsets.zero,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: m.albumUrls.length == 2 ? 2 : 2,
+                  crossAxisSpacing: 2,
+                  mainAxisSpacing: 2,
+                  childAspectRatio: m.albumUrls.length == 2 ? 0.82 : 1.0,
+                ),
+                itemCount: m.albumUrls.length > 4 ? 4 : m.albumUrls.length,
+                itemBuilder: (_, idx) {
+                  final url = m.albumUrls[idx];
+                  final extra = idx == 3 && m.albumUrls.length > 4 ? m.albumUrls.length - 4 : 0;
+                  return GestureDetector(
+                    onTap: () => _openImageLightbox(context, url),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        EnnvoMediaImage(source: url, fit: BoxFit.cover, memCacheWidth: 420),
+                        if (extra > 0)
+                          ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.52),
+                            child: Center(
+                              child: Text(
+                                '+$extra',
+                                style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
         ] else if (m.type == 'image' && (m.mediaUrl ?? '').isNotEmpty) ...[
+          // Frameless clean single photo (NO background bubble box)
           GestureDetector(
             onTap: () => _openImageLightbox(context, m.mediaUrl!),
             child: Stack(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 230, maxHeight: 280),
+                    constraints: const BoxConstraints(maxWidth: 236, maxHeight: 290),
                     child: EnnvoMediaImage(
                       source: m.mediaUrl!,
-                      fit: BoxFit.contain,
+                      fit: BoxFit.cover,
                     ),
                   ),
                 ),
@@ -2192,7 +2212,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                       width: 28,
                       height: 28,
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.58),
+                        color: Colors.black.withValues(alpha: 0.52),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.download_rounded, color: Colors.white, size: 15),
@@ -2202,7 +2222,6 @@ class _ChatMediaBubbleBody extends StatelessWidget {
               ],
             ),
           ),
-          if (m.content != 'Photo' && m.content.isNotEmpty) const SizedBox(height: 6),
         ] else if (m.type == 'video' && (m.mediaUrl ?? '').isNotEmpty) ...[
           GestureDetector(
             onTap: () => _openVideoModal(context, m.mediaUrl!),
@@ -2252,29 +2271,47 @@ class _ChatMediaBubbleBody extends StatelessWidget {
             builder: (_, activeUrl, __) => ValueListenableBuilder<bool>(
               valueListenable: EnnvoAudioPlaybackService.instance.isPlaying,
               builder: (_, playing, __) {
-                final active = playing && activeUrl == m.mediaUrl;
-                return GestureDetector(
-                  onTap: () => EnnvoAudioPlaybackService.instance.playUrl(m.mediaUrl!),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        active ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
-                        color: isMe ? Colors.white : EnnvoColors.primaryBlue,
-                        size: 32,
+                final isThis = activeUrl == m.mediaUrl;
+                final active = playing && isThis;
+                return ValueListenableBuilder<Duration>(
+                  valueListenable: EnnvoAudioPlaybackService.instance.position,
+                  builder: (_, pos, __) {
+                    final totalMs = math.max(
+                      1,
+                      isThis && EnnvoAudioPlaybackService.instance.duration.value.inMilliseconds > 0
+                          ? EnnvoAudioPlaybackService.instance.duration.value.inMilliseconds
+                          : (m.audioDurationSec ?? 1) * 1000,
+                    );
+                    final progress = isThis ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
+                    final displaySec = isThis && active
+                        ? (pos.inSeconds).clamp(0, m.audioDurationSec ?? 999)
+                        : (m.audioDurationSec ?? 1);
+                    return GestureDetector(
+                      onTap: () => EnnvoAudioPlaybackService.instance.playUrl(m.mediaUrl!),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            active ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded,
+                            color: isMe ? Colors.white : EnnvoColors.primaryBlue,
+                            size: 32,
+                          ),
+                          const SizedBox(width: 8),
+                          _VoiceEqualizerBars(
+                            active: active,
+                            progress: progress,
+                            seed: m.id.hashCode,
+                            color: isMe ? Colors.white : EnnvoColors.primaryBlue,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '0:${displaySec.toString().padLeft(2, '0')}',
+                            style: TextStyle(color: textColor, fontWeight: FontWeight.w600, fontSize: 12),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      _VoiceEqualizerBars(
-                        active: active,
-                        color: isMe ? Colors.white : EnnvoColors.primaryBlue,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '0:${(m.audioDurationSec ?? 1).toString().padLeft(2, '0')}',
-                        style: TextStyle(color: textColor, fontWeight: FontWeight.w600, fontSize: 12.5),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 );
               },
             ),
@@ -2337,8 +2374,15 @@ class _ChatMediaBubbleBody extends StatelessWidget {
 
 class _VoiceEqualizerBars extends StatefulWidget {
   final bool active;
+  final double progress;
+  final int seed;
   final Color color;
-  const _VoiceEqualizerBars({required this.active, required this.color});
+  const _VoiceEqualizerBars({
+    required this.active,
+    this.progress = 0.0,
+    this.seed = 0,
+    required this.color,
+  });
 
   @override
   State<_VoiceEqualizerBars> createState() => _VoiceEqualizerBarsState();
@@ -2346,11 +2390,17 @@ class _VoiceEqualizerBars extends StatefulWidget {
 
 class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+  late final List<double> _heights;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
+    final rng = math.Random(widget.seed);
+    _heights = List<double>.generate(18, (i) {
+      final envelope = math.sin((i / 17.0) * math.pi).clamp(0.35, 1.0);
+      return (6.0 + rng.nextDouble() * 14.0 * envelope).clamp(5.0, 20.0);
+    });
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
     if (widget.active) _ctrl.repeat();
   }
 
@@ -2372,22 +2422,24 @@ class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTic
 
   @override
   Widget build(BuildContext context) {
-    const baseHeights = [7.0, 14.0, 10.0, 18.0, 12.0, 16.0, 9.0, 15.0, 11.0, 17.0, 8.0, 13.0];
+    final playedCount = (widget.progress * _heights.length).floor();
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (_, __) => Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          for (var i = 0; i < baseHeights.length; i++)
+          for (var i = 0; i < _heights.length; i++)
             Container(
-              width: 2.5,
+              width: 2.3,
               height: widget.active
-                  ? (5.0 + ((math.sin((_ctrl.value * math.pi * 2) + i * 0.7) + 1) * 0.5) * 14.0)
-                  : baseHeights[i],
-              margin: const EdgeInsets.symmetric(horizontal: 1.4),
+                  ? (_heights[i] * (0.65 + 0.55 * ((math.sin((_ctrl.value * math.pi * 2) + i * 0.65) + 1) * 0.5))).clamp(4.5, 22.0)
+                  : _heights[i],
+              margin: const EdgeInsets.symmetric(horizontal: 1.25),
               decoration: BoxDecoration(
-                color: widget.color.withValues(alpha: widget.active ? 0.95 : 0.72),
+                color: widget.color.withValues(
+                  alpha: (widget.active && i <= playedCount) || i < playedCount ? 1.0 : 0.44,
+                ),
                 borderRadius: BorderRadius.circular(3),
               ),
             ),
@@ -2612,7 +2664,7 @@ class _CallBtn extends StatelessWidget {
   }
 }
 
-class _ChatDetailsSheet extends StatefulWidget {
+class _ChatDetailsPage extends StatefulWidget {
   final EnnvoUser currentUser;
   final ChatConversation conversation;
   final String peerId;
@@ -2622,7 +2674,7 @@ class _ChatDetailsSheet extends StatefulWidget {
   final VoidCallback onConversationDeleted;
   final VoidCallback onOpenPeerProfile;
 
-  const _ChatDetailsSheet({
+  const _ChatDetailsPage({
     required this.currentUser,
     required this.conversation,
     required this.peerId,
@@ -2634,49 +2686,24 @@ class _ChatDetailsSheet extends StatefulWidget {
   });
 
   @override
-  State<_ChatDetailsSheet> createState() => _ChatDetailsSheetState();
+  State<_ChatDetailsPage> createState() => _ChatDetailsPageState();
 }
 
-class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
-  final ImagePicker _picker = ImagePicker();
+class _ChatDetailsPageState extends State<_ChatDetailsPage> {
   late bool _muted;
-  late double _blur;
-  late double _brightness;
 
   @override
   void initState() {
     super.initState();
     _muted = widget.conversation.isMutedFor(widget.currentUser.uid);
-    _blur = widget.conversation.themeBlur;
-    _brightness = widget.conversation.themeBrightness;
   }
 
-  Future<void> _applyTheme(String id, String type, String value) async {
-    await ChatService.instance.updateConversationTheme(
-      conversationId: widget.conversation.id,
-      themeId: id,
-      themeType: type,
-      themeValue: value,
-      blur: _blur,
-      brightness: _brightness,
+  void _openThemePage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _ChatThemePage(conversation: widget.conversation),
+      ),
     );
-  }
-
-  Future<void> _pickWallpaper() async {
-    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 95);
-    if (file == null || !mounted) return;
-    final bytes = await file.readAsBytes();
-    final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
-      bytes: bytes,
-      filename: 'wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      pathPrefix: 'chats/themes',
-    );
-    await _applyTheme('custom', 'image', url);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Chat wallpaper updated'), behavior: SnackBarBehavior.floating),
-      );
-    }
   }
 
   void _openAllMediaSheet() {
@@ -2695,7 +2722,7 @@ class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Shared Media (${media.length})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
+              Text('Shared Media (${media.length})', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
               const SizedBox(height: 12),
               if (media.isEmpty)
                 const Padding(
@@ -2708,17 +2735,14 @@ class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
                   child: GridView.builder(
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
-                      crossAxisSpacing: 6,
-                      mainAxisSpacing: 6,
+                      crossAxisSpacing: 2,
+                      mainAxisSpacing: 2,
                     ),
                     itemCount: media.length,
-                    itemBuilder: (_, idx) => ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: EnnvoMediaImage(
-                        source: media[idx].mediaUrl!,
-                        fit: BoxFit.cover,
-                        memCacheWidth: 320,
-                      ),
+                    itemBuilder: (_, idx) => EnnvoMediaImage(
+                      source: media[idx].mediaUrl!,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 320,
                     ),
                   ),
                 ),
@@ -2732,215 +2756,498 @@ class _ChatDetailsSheetState extends State<_ChatDetailsSheet> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F8FC);
+    final card = isDark ? EnnvoColors.darkCard : Colors.white;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final divider = isDark ? EnnvoColors.darkDivider : EnnvoColors.lightDivider;
+
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, color: fg),
+        ),
+        title: Text('Chat Settings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          Center(
+            child: EnnvoAvatar(
+              imageUrl: widget.peerAvatar,
+              fallbackName: widget.peerName,
+              radius: 44,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: Text(
+              widget.peerName,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: fg),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (!widget.conversation.isGroup)
+                _QuickDetailAction(
+                  icon: Icons.person_outline_rounded,
+                  label: 'Profile',
+                  isDark: isDark,
+                  fg: fg,
+                  onTap: widget.onOpenPeerProfile,
+                ),
+              _QuickDetailAction(
+                icon: Icons.palette_outlined,
+                label: 'Theme',
+                isDark: isDark,
+                fg: fg,
+                onTap: _openThemePage,
+              ),
+              _QuickDetailAction(
+                icon: _muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                label: _muted ? 'Unmute' : 'Mute',
+                isDark: isDark,
+                fg: fg,
+                onTap: () {
+                  final next = !_muted;
+                  setState(() => _muted = next);
+                  ChatService.instance.toggleMuteConversation(
+                    conversationId: widget.conversation.id,
+                    myUid: widget.currentUser.uid,
+                    mute: next,
+                  );
+                },
+              ),
+              _QuickDetailAction(
+                icon: Icons.ios_share_rounded,
+                label: 'Share',
+                isDark: isDark,
+                fg: fg,
+                onTap: () => SharePlus.instance.share(ShareParams(text: 'Connect with ${widget.peerName} on Ennvo!')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Container(
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined, color: EnnvoColors.primaryBlue),
+                  title: Text('Chat Theme & Wallpaper', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                  subtitle: Text('Colors, gradients & custom photo', style: TextStyle(fontSize: 12, color: muted)),
+                  trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                  onTap: _openThemePage,
+                ),
+                Divider(height: 1, color: divider),
+                ListTile(
+                  leading: const Icon(Icons.perm_media_outlined, color: EnnvoColors.primaryBlue),
+                  title: Text('Shared Media & Files', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                  subtitle: Text('${widget.messages.where((m) => m.type == 'image' || m.type == 'album' || m.type == 'video').length} items', style: TextStyle(fontSize: 12, color: muted)),
+                  trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                  onTap: _openAllMediaSheet,
+                ),
+                Divider(height: 1, color: divider),
+                SwitchListTile(
+                  secondary: const Icon(Icons.notifications_off_outlined, color: EnnvoColors.primaryBlue),
+                  title: Text('Mute Notifications', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                  value: _muted,
+                  activeColor: EnnvoColors.primaryBlue,
+                  onChanged: (v) {
+                    setState(() => _muted = v);
+                    ChatService.instance.toggleMuteConversation(
+                      conversationId: widget.conversation.id,
+                      myUid: widget.currentUser.uid,
+                      mute: v,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(20)),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                if (!widget.conversation.isGroup && widget.peerId.isNotEmpty) ...[
+                  ListTile(
+                    leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
+                    title: const Text('Block User', style: TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600)),
+                    onTap: () async {
+                      await UserService.instance.blockUser(
+                        myUid: widget.currentUser.uid,
+                        targetUid: widget.peerId,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Blocked ${widget.peerName}'), behavior: SnackBarBehavior.floating),
+                        );
+                        Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  ListTile(
+                    leading: const Icon(Icons.flag_outlined, color: EnnvoColors.danger),
+                    title: const Text('Report User', style: TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600)),
+                    onTap: () async {
+                      await ChatService.instance.reportUser(
+                        reporterUid: widget.currentUser.uid,
+                        reportedUid: widget.peerId,
+                        conversationId: widget.conversation.id,
+                        reason: 'Chat report',
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Report submitted'), behavior: SnackBarBehavior.floating),
+                        );
+                      }
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                ],
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined, color: EnnvoColors.danger),
+                  title: const Text('Delete Chat', style: TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600)),
+                  onTap: () async {
+                    await ChatService.instance.deleteConversation(widget.conversation.id);
+                    widget.onConversationDeleted();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickDetailAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isDark;
+  final Color fg;
+  final VoidCallback onTap;
+
+  const _QuickDetailAction({
+    required this.icon,
+    required this.label,
+    required this.isDark,
+    required this.fg,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Column(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: isDark ? EnnvoColors.darkCard : Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: EnnvoColors.primaryBlue, size: 21),
+            ),
+            const SizedBox(height: 5),
+            Text(label, style: TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w500)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatThemePage extends StatefulWidget {
+  final ChatConversation conversation;
+  const _ChatThemePage({required this.conversation});
+
+  @override
+  State<_ChatThemePage> createState() => _ChatThemePageState();
+}
+
+class _ChatThemePageState extends State<_ChatThemePage> {
+  final ImagePicker _picker = ImagePicker();
+  late String _selectedId;
+  late String _selectedType;
+  late String _selectedValue;
+  late double _blur;
+  late double _brightness;
+  bool _saving = false;
+
+  static const _presets = [
+    ('default', 'Classic', '', ''),
+    ('midnight', 'Midnight', 'solid', '#0B1F4D'),
+    ('ocean', 'Ocean', 'solid', '#0C4A6E'),
+    ('emerald', 'Emerald', 'solid', '#064E3B'),
+    ('aurora', 'Aurora', 'solid', '#4C1D95'),
+    ('rose', 'Velvet', 'solid', '#881337'),
+    ('slate', 'Obsidian', 'solid', '#0F172A'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedId = widget.conversation.themeId ?? 'default';
+    _selectedType = widget.conversation.themeType ?? '';
+    _selectedValue = widget.conversation.themeValue ?? '';
+    _blur = widget.conversation.themeBlur;
+    _brightness = widget.conversation.themeBrightness;
+  }
+
+  Future<void> _saveTheme(String id, String type, String value) async {
+    setState(() {
+      _selectedId = id;
+      _selectedType = type;
+      _selectedValue = value;
+      _saving = true;
+    });
+    try {
+      await ChatService.instance.updateConversationTheme(
+        conversationId: widget.conversation.id,
+        themeId: id,
+        themeType: type,
+        themeValue: value,
+        blur: _blur,
+        brightness: _brightness,
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pickWallpaper() async {
+    final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 92);
+    if (file == null || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final bytes = await file.readAsBytes();
+      final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
+        bytes: bytes,
+        filename: 'wallpaper_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        pathPrefix: 'chats/themes',
+      );
+      await _saveTheme('custom', 'image', url);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Wallpaper applied'), behavior: SnackBarBehavior.floating),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to upload wallpaper'), behavior: SnackBarBehavior.floating),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? EnnvoColors.darkCanvas : const Color(0xFFF6F8FC);
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.78,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (ctx, scrollCtrl) => Container(
-        decoration: BoxDecoration(
-          gradient: ennvoSheetGradient(isDark),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: ListView(
-            controller: scrollCtrl,
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: muted.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: EnnvoAvatar(
-                  imageUrl: widget.peerAvatar,
-                  fallbackName: widget.peerName,
-                  radius: 38,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Center(
-                child: Text(widget.peerName, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg)),
-              ),
-              const SizedBox(height: 16),
+    Color? previewBgColor;
+    if (_selectedType == 'solid' && _selectedValue.isNotEmpty) {
+      final parsed = int.tryParse(_selectedValue.replaceFirst('#', ''), radix: 16);
+      if (parsed != null) previewBgColor = Color(0xFF000000 | parsed);
+    }
 
-              // Chat Theme Presets + Custom 4K Wallpaper
-              Text('Chat Theme & Wallpaper', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg)),
-              const SizedBox(height: 10),
-              Row(
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).pop(),
+          icon: Icon(Icons.arrow_back_rounded, color: fg),
+        ),
+        title: Text('Chat Theme', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg)),
+        actions: [
+          if (_saving)
+            const Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: Center(
+                child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: EnnvoColors.primaryBlue)),
+              ),
+            ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
+        children: [
+          // Live Preview Box
+          ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: Container(
+              height: 180,
+              color: previewBgColor ?? (isDark ? EnnvoColors.darkCard : Colors.white),
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  for (final preset in [
-                    ('default', 'Default', ''),
-                    ('midnight', 'Midnight', '#0B1F4D'),
-                    ('emerald', 'Emerald', '#064E3B'),
-                    ('violet', 'Aurora', '#4C1D95'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 10),
-                      child: GestureDetector(
-                        onTap: () => _applyTheme(preset.$1, preset.$3.isEmpty ? '' : 'solid', preset.$3),
-                        child: Column(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: preset.$3.isEmpty
-                                    ? (isDark ? EnnvoColors.darkCard : const Color(0xFFE2E8F0))
-                                    : Color(0xFF000000 | int.parse(preset.$3.substring(1), radix: 16)),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: EnnvoColors.primaryBlue.withValues(alpha: 0.45)),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(preset.$2, style: TextStyle(fontSize: 11, color: muted)),
-                          ],
-                        ),
+                  if (_selectedType == 'image' && _selectedValue.isNotEmpty)
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: _blur, sigmaY: _blur),
+                      child: Opacity(
+                        opacity: _brightness.clamp(0.4, 1.0),
+                        child: EnnvoMediaImage(source: _selectedValue, fit: BoxFit.cover),
                       ),
                     ),
-                  GestureDetector(
-                    onTap: _pickWallpaper,
+                  Padding(
+                    padding: const EdgeInsets.all(16),
                     child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
-                            shape: BoxShape.circle,
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.black.withValues(alpha: 0.55) : Colors.white.withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Text('Hey! Love this theme', style: TextStyle(color: fg, fontSize: 13.5)),
                           ),
-                          child: const Icon(Icons.wallpaper_rounded, color: EnnvoColors.primaryBlue, size: 20),
                         ),
-                        const SizedBox(height: 4),
-                        Text('Photo', style: TextStyle(fontSize: 11, color: muted)),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: EnnvoColors.primaryBlue,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: const Text('So clean and fast!', style: TextStyle(color: Colors.white, fontSize: 13.5)),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
-              if ((widget.conversation.themeValue ?? '').isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text('Wallpaper Blur', style: TextStyle(fontSize: 12, color: muted)),
-                Slider(
-                  value: _blur,
-                  min: 0,
-                  max: 16,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) => setState(() => _blur = v),
-                  onChangeEnd: (_) => _applyTheme(
-                    widget.conversation.themeId ?? 'custom',
-                    widget.conversation.themeType ?? 'image',
-                    widget.conversation.themeValue ?? '',
-                  ),
-                ),
-                Text('Wallpaper Brightness', style: TextStyle(fontSize: 12, color: muted)),
-                Slider(
-                  value: _brightness,
-                  min: 0.4,
-                  max: 1.2,
-                  activeColor: EnnvoColors.primaryBlue,
-                  onChanged: (v) => setState(() => _brightness = v),
-                  onChangeEnd: (_) => _applyTheme(
-                    widget.conversation.themeId ?? 'custom',
-                    widget.conversation.themeType ?? 'image',
-                    widget.conversation.themeValue ?? '',
-                  ),
-                ),
-              ],
-              const Divider(height: 24),
-
-              if (!widget.conversation.isGroup)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.person_outline_rounded, color: EnnvoColors.primaryBlue),
-                  title: Text('View Profile', style: TextStyle(color: fg)),
-                  onTap: widget.onOpenPeerProfile,
-                ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.ios_share_rounded, color: EnnvoColors.primaryBlue),
-                title: Text('Share Profile', style: TextStyle(color: fg)),
-                onTap: () => SharePlus.instance.share(ShareParams(text: 'Connect with ${widget.peerName} on Ennvo!')),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.perm_media_outlined, color: EnnvoColors.primaryBlue),
-                title: Text('All Media & Files', style: TextStyle(color: fg)),
-                trailing: Icon(Icons.chevron_right_rounded, color: muted),
-                onTap: _openAllMediaSheet,
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.notifications_off_outlined, color: EnnvoColors.primaryBlue),
-                title: Text('Mute Notifications', style: TextStyle(color: fg)),
-                value: _muted,
-                activeColor: EnnvoColors.primaryBlue,
-                onChanged: (v) {
-                  setState(() => _muted = v);
-                  ChatService.instance.toggleMuteConversation(
-                    conversationId: widget.conversation.id,
-                    myUid: widget.currentUser.uid,
-                    mute: v,
-                  );
-                },
-              ),
-              const Divider(height: 18),
-              if (!widget.conversation.isGroup && widget.peerId.isNotEmpty) ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
-                  title: const Text('Block User', style: TextStyle(color: EnnvoColors.danger)),
-                  onTap: () async {
-                    await UserService.instance.blockUser(
-                      myUid: widget.currentUser.uid,
-                      targetUid: widget.peerId,
-                    );
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.flag_outlined, color: EnnvoColors.danger),
-                  title: const Text('Report User', style: TextStyle(color: EnnvoColors.danger)),
-                  onTap: () async {
-                    await ChatService.instance.reportUser(
-                      reporterUid: widget.currentUser.uid,
-                      reportedUid: widget.peerId,
-                      conversationId: widget.conversation.id,
-                      reason: 'Chat report',
-                    );
-                    if (ctx.mounted) {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Report submitted'), behavior: SnackBarBehavior.floating),
-                      );
-                    }
-                  },
-                ),
-              ],
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.delete_forever_outlined, color: EnnvoColors.danger),
-                title: const Text('Delete Chat', style: TextStyle(color: EnnvoColors.danger)),
-                onTap: () async {
-                  await ChatService.instance.deleteConversation(widget.conversation.id);
-                  widget.onConversationDeleted();
-                },
-              ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(height: 22),
+          Text('Theme Presets', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg)),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 4,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 14,
+              childAspectRatio: 0.85,
+            ),
+            itemCount: _presets.length + 1,
+            itemBuilder: (_, idx) {
+              if (idx == _presets.length) {
+                return GestureDetector(
+                  onTap: _pickWallpaper,
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _selectedId == 'custom' ? EnnvoColors.primaryBlue : Colors.transparent,
+                            width: 2.2,
+                          ),
+                        ),
+                        child: const Icon(Icons.wallpaper_rounded, color: EnnvoColors.primaryBlue),
+                      ),
+                      const SizedBox(height: 5),
+                      Text('Photo', style: TextStyle(fontSize: 11.5, color: muted, fontWeight: FontWeight.w500)),
+                    ],
+                  ),
+                );
+              }
+              final p = _presets[idx];
+              final selected = _selectedId == p.$1;
+              return GestureDetector(
+                onTap: () => _saveTheme(p.$1, p.$3, p.$4),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: p.$4.isEmpty
+                            ? (isDark ? EnnvoColors.darkCard : const Color(0xFFE2E8F0))
+                            : Color(0xFF000000 | int.parse(p.$4.substring(1), radix: 16)),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: selected ? EnnvoColors.primaryBlue : muted.withValues(alpha: 0.2),
+                          width: selected ? 2.5 : 1,
+                        ),
+                      ),
+                      child: selected
+                          ? const Icon(Icons.check_rounded, color: Colors.white, size: 22)
+                          : null,
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      p.$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: selected ? EnnvoColors.primaryBlue : muted,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          if (_selectedValue.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text('Background Blur (${_blur.round()})', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg)),
+            Slider(
+              value: _blur,
+              min: 0,
+              max: 16,
+              activeColor: EnnvoColors.primaryBlue,
+              onChanged: (v) => setState(() => _blur = v),
+              onChangeEnd: (_) => _saveTheme(_selectedId, _selectedType, _selectedValue),
+            ),
+            const SizedBox(height: 6),
+            Text('Brightness (${(_brightness * 100).round()}%)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg)),
+            Slider(
+              value: _brightness,
+              min: 0.4,
+              max: 1.2,
+              activeColor: EnnvoColors.primaryBlue,
+              onChanged: (v) => setState(() => _brightness = v),
+              onChangeEnd: (_) => _saveTheme(_selectedId, _selectedType, _selectedValue),
+            ),
+          ],
+        ],
       ),
     );
   }

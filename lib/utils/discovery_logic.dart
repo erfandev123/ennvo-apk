@@ -458,8 +458,8 @@ String encodeImageDataUri(Uint8List bytes, {String? filename}) {
 }) {
   if (hasFloatingGlassNav) {
     return (
-      timelineBottom: sysBottom + 72.0,
-      bottomClearance: sysBottom + 80.0,
+      timelineBottom: sysBottom + 84.0,
+      bottomClearance: sysBottom + 96.0,
     );
   }
   if (showExternalCommentBar) {
@@ -807,4 +807,36 @@ String formatChatReceiptStatus(ChatMessage message, {String peerId = ''}) {
   return (text: cut, truncated: true);
 }
 
+/// Returns true when two consecutive chat messages belong to the same visual bubble group.
+bool areMessagesInSameGroup(
+  ChatMessage? a,
+  ChatMessage? b, {
+  int maxGapSeconds = 180,
+}) {
+  if (a == null || b == null) return false;
+  if (a.senderId.isEmpty || a.senderId != b.senderId) return false;
+  final ta = a.createdAt;
+  final tb = b.createdAt;
+  if (ta == null || tb == null) return true;
+  return ta.difference(tb).abs().inSeconds <= maxGapSeconds;
+}
 
+/// Deduplicates a list of users strictly by normalized UID while excluding [excludeUid].
+List<EnnvoUser> deduplicateFriendsByUid(
+  List<EnnvoUser> users, {
+  String excludeUid = '',
+}) {
+  final selfNorm = excludeUid.trim().toLowerCase();
+  final byKey = <String, EnnvoUser>{};
+  for (final u in users) {
+    final key = u.uid.trim().toLowerCase();
+    if (key.isEmpty || key == selfNorm) continue;
+    final prev = byKey[key];
+    if (prev == null ||
+        (prev.avatar.isEmpty && u.avatar.isNotEmpty) ||
+        (!prev.isOnline && u.isOnline)) {
+      byKey[key] = u;
+    }
+  }
+  return byKey.values.toList();
+}

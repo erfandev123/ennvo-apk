@@ -78,9 +78,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _myStatusNote = widget.currentUser.statusNote;
     _convScrollCtrl.addListener(_onConvScroll);
     _loadFriendPrefs();
+    // Immediately populate friends from in-memory caches so list never renders blank on first frame
+    final initialById = <String, EnnvoUser>{};
+    final selfNorm = widget.currentUser.uid.trim().toLowerCase();
+    for (final u in SearchService.instance.cachedUsers) {
+      final k = u.uid.trim().toLowerCase();
+      if (k.isNotEmpty && k != selfNorm) initialById[k] = u;
+    }
+    for (final u in UserService.instance.liveUsers.value.values) {
+      final k = u.uid.trim().toLowerCase();
+      if (k.isNotEmpty && k != selfNorm) initialById[k] = u;
+    }
+    _activePeople = initialById.values.toList();
+
     _preloadCachedConvs();
     _loadPeople();
-    _loadingFallbackTimer = Timer(const Duration(milliseconds: 1100), () {
+    _loadingFallbackTimer = Timer(const Duration(milliseconds: 900), () {
       if (mounted && _convsLoading) {
         setState(() => _convsLoading = false);
       }
@@ -93,8 +106,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
         final peerSeeds = <EnnvoUser>[];
         for (final c in convs) {
           if (c.isGroup) continue;
-          final pid = c.otherParticipantId(widget.currentUser.uid);
-          if (pid.isEmpty || pid == widget.currentUser.uid) continue;
+          final pid = c.otherParticipantId(widget.currentUser.uid).trim();
+          if (pid.isEmpty || pid.toLowerCase() == selfNorm) continue;
           final name = c.displayTitle(widget.currentUser.uid);
           final avatar = c.displayAvatar(widget.currentUser.uid);
           peerSeeds.add(
@@ -177,37 +190,52 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _loadPeople() async {
-    final cached = SearchService.instance.cachedUsers;
-    if (cached.isNotEmpty && mounted) {
+    final selfNorm = widget.currentUser.uid.trim().toLowerCase();
+    final byId = <String, EnnvoUser>{};
+    void addCandidate(EnnvoUser u) {
+      final k = u.uid.trim().toLowerCase();
+      if (k.isEmpty || k == selfNorm) return;
+      final existing = byId[k];
+      if (existing == null || (existing.avatar.isEmpty && u.avatar.isNotEmpty) || (!existing.isOnline && u.isOnline)) {
+        byId[k] = u;
+      }
+    }
+
+    for (final u in SearchService.instance.cachedUsers) {
+      addCandidate(u);
+    }
+    for (final u in UserService.instance.liveUsers.value.values) {
+      addCandidate(u);
+    }
+    if (byId.isNotEmpty && mounted) {
       setState(() {
-        _activePeople = cached.where((u) => u.uid != widget.currentUser.uid).toList();
+        _activePeople = byId.values.toList();
       });
     }
 
     List<List<EnnvoUser>> results = const [];
     try {
       results = await Future.wait([
-        SearchService.instance.fetchUsersDirectory(limitCount: 80),
-        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false),
-        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true),
-      ]).timeout(const Duration(seconds: 4));
+        SearchService.instance.fetchUsersDirectory(limitCount: 80).catchError((_) => <EnnvoUser>[]),
+        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false).catchError((_) => <EnnvoUser>[]),
+        UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true).catchError((_) => <EnnvoUser>[]),
+      ]).timeout(const Duration(seconds: 6));
     } catch (_) {
       results = [SearchService.instance.cachedUsers];
     }
 
-    final byId = <String, EnnvoUser>{};
     for (final list in results) {
       for (final u in list) {
-        if (u.uid.isEmpty || u.uid == widget.currentUser.uid) continue;
-        byId[u.uid] = u;
+        addCandidate(u);
       }
     }
     for (final c in _conversations) {
       if (c.isGroup) continue;
-      final pid = c.otherParticipantId(widget.currentUser.uid);
-      if (pid.isEmpty || pid == widget.currentUser.uid) continue;
+      final pid = c.otherParticipantId(widget.currentUser.uid).trim();
+      final k = pid.toLowerCase();
+      if (k.isEmpty || k == selfNorm) continue;
       byId.putIfAbsent(
-        pid,
+        k,
         () => EnnvoUser(
           uid: pid,
           name: c.displayTitle(widget.currentUser.uid),
@@ -219,7 +247,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
     if (byId.isEmpty) {
       for (final u in SearchService.fallbackCreators) {
-        if (u.uid != widget.currentUser.uid) byId[u.uid] = u;
+        addCandidate(u);
       }
     }
 
@@ -1431,14 +1459,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   List<_StoryStripFriend> _buildStoryStripFriends(Map<String, EnnvoUser> liveMap) {
+    final selfNorm = widget.currentUser.uid.trim().toLowerCase();
     final map = <String, _StoryStripFriend>{};
     for (final s in _stories) {
-      if (s.authorId == widget.currentUser.uid || _hiddenFriendIds.contains(s.authorId)) {
+      final key = s.authorId.trim().toLowerCase();
+      if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(s.authorId)) {
         continue;
       }
       final resolved = liveMap[s.authorId] ??
           EnnvoUser(
-            uid: s.authorId,
+            uid: s.authorId.trim(),
             name: s.authorName,
             username: s.authorName.toLowerCase().replaceAll(' ', ''),
             email: '',
@@ -1446,24 +1476,26 @@ class _MessagesScreenState extends State<MessagesScreen> {
             isVerified: s.authorVerified,
           );
       map.putIfAbsent(
-        s.authorId,
+        key,
         () => _StoryStripFriend(user: resolved, stories: []),
       );
-      map[s.authorId]!.stories.add(s);
+      map[key]!.stories.add(s);
     }
     for (final raw in _activePeople) {
-      if (raw.uid == widget.currentUser.uid || _hiddenFriendIds.contains(raw.uid)) continue;
+      final key = raw.uid.trim().toLowerCase();
+      if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(raw.uid)) continue;
       final u = liveMap[raw.uid] ?? raw;
-      if (map.containsKey(u.uid)) {
-        map[u.uid] = _StoryStripFriend(user: u, stories: map[u.uid]!.stories);
+      if (map.containsKey(key)) {
+        map[key] = _StoryStripFriend(user: u, stories: map[key]!.stories);
       } else {
-        map[u.uid] = _StoryStripFriend(user: u, stories: const []);
+        map[key] = _StoryStripFriend(user: u, stories: const []);
       }
     }
     for (final c in _conversations) {
       if (c.isGroup) continue;
-      final pid = c.otherParticipantId(widget.currentUser.uid);
-      if (pid.isEmpty || pid == widget.currentUser.uid || _hiddenFriendIds.contains(pid)) continue;
+      final pid = c.otherParticipantId(widget.currentUser.uid).trim();
+      final key = pid.toLowerCase();
+      if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(pid)) continue;
       final u = liveMap[pid] ??
           EnnvoUser(
             uid: pid,
@@ -1472,7 +1504,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
             email: '',
             avatar: c.displayAvatar(widget.currentUser.uid),
           );
-      map.putIfAbsent(pid, () => _StoryStripFriend(user: u, stories: const []));
+      map.putIfAbsent(key, () => _StoryStripFriend(user: u, stories: const []));
     }
     final list = map.values.toList();
     list.sort((a, b) {
@@ -1521,7 +1553,30 @@ class _MessagesScreenState extends State<MessagesScreen> {
             : 'Notifications & alerts';
 
         final q = _query.trim().toLowerCase();
-        final filteredConvs = _conversations.where((c) {
+        final selfNorm = me.uid.trim().toLowerCase();
+
+        // Deduplicate 1:1 conversations strictly by peer UID (keep the most recently updated)
+        final rawSortedConvs = List<ChatConversation>.from(_conversations)
+          ..sort((a, b) {
+            final ta = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            return tb.compareTo(ta);
+          });
+        final seenPeerConvKeys = <String>{};
+        final dedupedConvs = <ChatConversation>[];
+        for (final c in rawSortedConvs) {
+          if (c.isGroup) {
+            dedupedConvs.add(c);
+            continue;
+          }
+          final otherKey = c.otherParticipantId(me.uid).trim().toLowerCase();
+          if (otherKey.isEmpty || otherKey == selfNorm) continue;
+          if (seenPeerConvKeys.add(otherKey)) {
+            dedupedConvs.add(c);
+          }
+        }
+
+        final filteredConvs = dedupedConvs.where((c) {
           final otherId = c.isGroup ? '' : c.otherParticipantId(me.uid);
           if (!c.isGroup && _hiddenFriendIds.contains(otherId)) return false;
           if (q.isEmpty) return true;
@@ -1543,26 +1598,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
         final visibleConvs = filteredConvs.take(_visibleConvCount).toList();
 
-        final convPeerIds = _conversations
+        final convPeerKeys = dedupedConvs
             .where((c) => !c.isGroup)
-            .map((c) => c.otherParticipantId(me.uid))
+            .map((c) => c.otherParticipantId(me.uid).trim().toLowerCase())
             .where((id) => id.isNotEmpty)
             .toSet();
         final baseFriends = storyFriends.isNotEmpty
             ? storyFriends.map((e) => e.user).toList()
             : _activePeople;
-        final visibleFriends = baseFriends
-            .where((u) =>
-                u.uid.isNotEmpty &&
-                u.uid != me.uid &&
-                !_hiddenFriendIds.contains(u.uid) &&
-                (q.isEmpty
-                    ? !convPeerIds.contains(u.uid) || visibleConvs.isEmpty
-                    : (u.name.toLowerCase().contains(q) ||
-                        u.username.toLowerCase().contains(q))))
-            .take(24)
-            .toList();
-        final unreadMsgCount = _conversations.fold<int>(
+        final seenFriendKeys = <String>{};
+        final visibleFriends = <EnnvoUser>[];
+        for (final u in baseFriends) {
+          final key = u.uid.trim().toLowerCase();
+          if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(u.uid)) continue;
+          if (!seenFriendKeys.add(key)) continue;
+          final matchesQuery = q.isEmpty
+              ? (!convPeerKeys.contains(key) || visibleConvs.isEmpty)
+              : (u.name.toLowerCase().contains(q) || u.username.toLowerCase().contains(q));
+          if (!matchesQuery) continue;
+          visibleFriends.add(u);
+          if (visibleFriends.length >= 30) break;
+        }
+        final unreadMsgCount = dedupedConvs.fold<int>(
           0,
           (sum, c) => sum + (clearedConvIds.contains(c.id) ? 0 : c.unreadFor(me.uid)),
         );

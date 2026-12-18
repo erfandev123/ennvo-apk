@@ -581,7 +581,27 @@ class _ReelsScreenState extends State<ReelsScreen> {
                               ),
                             ),
                           ),
-                          if (!done && !failed) ...[
+                          if (failed) ...[
+                            if (active.onRetry != null) ...[
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: () => UploadProgressService.instance.retry(active.id),
+                                child: const Text(
+                                  'Retry',
+                                  style: TextStyle(
+                                    color: EnnvoColors.skyAccent,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            GestureDetector(
+                              onTap: () => UploadProgressService.instance.remove(active.id),
+                              child: const Icon(Icons.close_rounded, color: Colors.white70, size: 15),
+                            ),
+                          ] else if (!done) ...[
                             const SizedBox(width: 8),
                             Text(
                               '${(active.progress * 100).round()}%',

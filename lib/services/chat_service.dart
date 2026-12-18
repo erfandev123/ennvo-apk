@@ -413,6 +413,27 @@ class ChatService {
       'updatedAt': FieldValue.serverTimestamp(),
       if (recipientId.isNotEmpty) 'unreadCount.$recipientId': FieldValue.increment(1),
     }, SetOptions(merge: true));
+
+    // Push real-time notification document for recipient so both in-app & push notifications fire
+    if (recipientId.isNotEmpty && recipientId != sender.uid) {
+      try {
+        await _db
+            .collection('notifications')
+            .doc(recipientId)
+            .collection('items')
+            .add({
+          'type': 'message',
+          'targetType': 'chat',
+          'actorId': sender.uid,
+          'actorName': sender.name,
+          'actorAvatar': sender.avatar,
+          'content': preview,
+          'conversationId': conversationId,
+          'isRead': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+    }
   }
 
   Future<void> sendPostToFriend({
@@ -812,6 +833,79 @@ class ChatService {
       await batch.commit();
     } catch (_) {}
   }
+
+  Future<String> startCallSession({
+    required EnnvoUser caller,
+    required EnnvoUser recipient,
+    required bool isVideo,
+    String conversationId = '',
+  }) async {
+    if (caller.isDemo || recipient.uid.startsWith('demo-')) {
+      return 'call_${DateTime.now().millisecondsSinceEpoch}';
+    }
+    final docRef = _db.collection('calls').doc();
+    final call = CallSession(
+      id: docRef.id,
+      callerId: caller.uid,
+      callerName: caller.name,
+      callerAvatar: caller.avatar,
+      recipientId: recipient.uid,
+      status: 'ringing',
+      isVideo: isVideo,
+      conversationId: conversationId,
+      createdAt: DateTime.now(),
+    );
+    await docRef.set(call.toMap());
+    return docRef.id;
+  }
+
+  Future<void> updateCallStatus({
+    required String callId,
+    required String calleeId,
+    required String status,
+  }) async {
+    if (callId.isEmpty || callId.startsWith('call_')) return;
+    try {
+      await _db.collection('calls').doc(callId).set({
+        'status': status,
+        if (status == 'connected') 'connectedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  Stream<CallSession?> subscribeCallSession(String callId) {
+    if (callId.isEmpty || callId.startsWith('call_')) {
+      return Stream.value(null);
+    }
+    return _db.collection('calls').doc(callId).snapshots().map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return CallSession.fromMap(doc.data()!, fallbackId: doc.id);
+    });
+  }
+
+  Stream<CallSession?> subscribeIncomingCalls(String myUid) {
+    if (myUid.isEmpty || myUid.startsWith('demo-')) {
+      return Stream.value(null);
+    }
+    return _db
+        .collection('calls')
+        .where('recipientId', isEqualTo: myUid)
+        .where('status', isEqualTo: 'ringing')
+        .limit(5)
+        .snapshots()
+        .map((snap) {
+      if (snap.docs.isEmpty) return null;
+      final calls = snap.docs
+          .map((d) => CallSession.fromMap(d.data(), fallbackId: d.id))
+          .toList();
+      calls.sort((a, b) {
+        final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        return tb.compareTo(ta);
+      });
+      return calls.first;
+    });
+  }
 }
 
 class EnnvoActivityNotification {
@@ -871,69 +965,3 @@ class EnnvoActivityNotification {
     );
   }
 }
-
-  Future<String> startCallSession({
-    required EnnvoUser caller,
-    required EnnvoUser recipient,
-    required bool isVideo,
-    String conversationId = '',
-  }) async {
-    if (caller.isDemo || recipient.uid.startsWith('demo-')) {
-      return 'call_${DateTime.now().millisecondsSinceEpoch}';
-    }
-    final docRef = _db.collection('calls').doc();
-    final call = CallSession(
-      id: docRef.id,
-      callerId: caller.uid,
-      callerName: caller.name,
-      callerAvatar: caller.avatar,
-      recipientId: recipient.uid,
-      status: 'ringing',
-      isVideo: isVideo,
-      conversationId: conversationId,
-      createdAt: DateTime.now(),
-    );
-    await docRef.set(call.toMap());
-    return docRef.id;
-  }
-
-  Future<void> updateCallStatus({
-    required String callId,
-    required String calleeId,
-    required String status,
-  }) async {
-    if (callId.isEmpty || callId.startsWith('call_')) return;
-    try {
-      await _db.collection('calls').doc(callId).set({
-        'status': status,
-        if (status == 'connected') 'connectedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (_) {}
-  }
-
-  Stream<CallSession?> subscribeCallSession(String callId) {
-    if (callId.isEmpty || callId.startsWith('call_')) {
-      return Stream.value(null);
-    }
-    return _db.collection('calls').doc(callId).snapshots().map((doc) {
-      if (!doc.exists || doc.data() == null) return null;
-      return CallSession.fromMap(doc.data()!, fallbackId: doc.id);
-    });
-  }
-
-  Stream<CallSession?> subscribeIncomingCalls(String myUid) {
-    if (myUid.isEmpty || myUid.startsWith('demo-')) {
-      return Stream.value(null);
-    }
-    return _db
-        .collection('calls')
-        .where('recipientId', isEqualTo: myUid)
-        .where('status', isEqualTo: 'ringing')
-        .orderBy('createdAt', descending: true)
-        .limit(1)
-        .snapshots()
-        .map((snap) {
-      if (snap.docs.isEmpty) return null;
-      return CallSession.fromMap(snap.docs.first.data(), fallbackId: snap.docs.first.id);
-    });
-  }

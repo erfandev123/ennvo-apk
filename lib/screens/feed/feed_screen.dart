@@ -124,15 +124,27 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     _scheduleFocusEvaluation();
   }
 
+  int _lastFocusEvalMs = 0;
+
   void _scheduleFocusEvaluation() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastFocusEvalMs >= 75) {
+      _lastFocusEvalMs = nowMs;
+      _focusDebounce?.cancel();
+      _evaluateFrontPost();
+      return;
+    }
     _focusDebounce?.cancel();
-    _focusDebounce = Timer(const Duration(milliseconds: 180), _evaluateFrontPost);
+    _focusDebounce = Timer(const Duration(milliseconds: 75), () {
+      _lastFocusEvalMs = DateTime.now().millisecondsSinceEpoch;
+      _evaluateFrontPost();
+    });
   }
 
   void _evaluateFrontPost() {
     if (!mounted || !widget.isScreenVisible || !_routeVisible) return;
     final screenH = MediaQuery.of(context).size.height;
-    final targetY = screenH * 0.42;
+    final targetY = screenH * 0.44;
     String? bestId;
     var bestDist = double.infinity;
 
@@ -144,7 +156,10 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       final offset = ro.localToGlobal(Offset.zero);
       final top = offset.dy;
       final bottom = top + ro.size.height;
-      if (bottom < 80 || top > screenH - 70) continue;
+      // Ignore posts that have scrolled past the top header or haven't entered meaningfully from bottom
+      if (bottom < 120 || top > screenH - 110) continue;
+      final visibleH = (bottom < screenH - 80 ? bottom : screenH - 80) - (top > 90 ? top : 90);
+      if (visibleH < 90) continue;
       final centerY = (top + bottom) * 0.5;
       final dist = (centerY - targetY).abs();
       if (dist < bestDist) {
@@ -154,6 +169,9 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     }
 
     if (bestId != _focusedPostId && mounted) {
+      if (bestId == null) {
+        EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('feed_');
+      }
       setState(() => _focusedPostId = bestId);
     }
   }
@@ -265,6 +283,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
     final allVisible = _posts
         .where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private')
         .toList();
@@ -411,18 +430,40 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                                         ),
                                       ),
                                     ),
-                                    Text(
-                                      failed
-                                          ? 'Retry'
-                                          : (done ? '100%' : '${(active.progress * 100).round()}%'),
-                                      style: TextStyle(
-                                        color: failed
-                                            ? EnnvoColors.danger
-                                            : (done ? EnnvoColors.success : EnnvoColors.primaryBlue),
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
+                                    if (failed) ...[
+                                      if (active.onRetry != null)
+                                        GestureDetector(
+                                          onTap: () => UploadProgressService.instance.retry(active.id),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: EnnvoColors.danger.withValues(alpha: 0.14),
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: const Text(
+                                              'Retry',
+                                              style: TextStyle(
+                                                color: EnnvoColors.danger,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      const SizedBox(width: 4),
+                                      GestureDetector(
+                                        onTap: () => UploadProgressService.instance.remove(active.id),
+                                        child: Icon(Icons.close_rounded, size: 17, color: muted),
                                       ),
-                                    ),
+                                    ] else
+                                      Text(
+                                        done ? '100%' : '${(active.progress * 100).round()}%',
+                                        style: TextStyle(
+                                          color: done ? EnnvoColors.success : EnnvoColors.primaryBlue,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                                   ],
                                 ),
                                 if (!done && !failed) ...[

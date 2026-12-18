@@ -767,6 +767,34 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       UploadProgressService.instance.fail(
         uploadId,
         e.toString().replaceFirst('Exception: ', ''),
+        onRetry: () {
+          unawaited(
+            _executeBackgroundPostUpload(
+              uploadId: uploadId,
+              user: user,
+              text: text,
+              photos: photos,
+              videoPath: videoPath,
+              category: category,
+              privacy: privacy,
+              songTitle: songTitle,
+              songArtist: songArtist,
+              songUrl: songUrl,
+              bgColor: bgColor,
+              bigTextMode: bigTextMode,
+              location: location,
+              mentions: mentions,
+              feeling: feeling,
+              allowComments: allowComments,
+              allowReposts: allowReposts,
+              hideLikeCount: hideLikeCount,
+              bigTextBold: bigTextBold,
+              bigTextItalic: bigTextItalic,
+              bigTextAlign: bigTextAlign,
+              bigTextScale: bigTextScale,
+            ),
+          );
+        },
       );
     }
   }

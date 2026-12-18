@@ -8,6 +8,7 @@ import 'package:ennvo_app/models/story_item.dart';
 import 'package:ennvo_app/utils/discovery_logic.dart';
 import 'package:ennvo_app/utils/ennvo_formatters.dart';
 import 'package:ennvo_app/services/drafts_and_songs_service.dart';
+import 'package:ennvo_app/services/media_upload_service.dart';
 import 'package:ennvo_app/services/reels_service.dart';
 import 'package:ennvo_app/services/sticker_service.dart';
 
@@ -619,8 +620,8 @@ void main() {
       showExternalCommentBar: false,
       sysBottom: 24.0,
     );
-    expect(glassInsets.timelineBottom, 96.0);
-    expect(glassInsets.bottomClearance, 104.0);
+    expect(glassInsets.timelineBottom, 108.0);
+    expect(glassInsets.bottomClearance, 120.0);
 
     final externalInsets = computeReelGlassBottomInsets(
       hasFloatingGlassNav: false,
@@ -955,5 +956,70 @@ void main() {
     expect(parsedMsg.deliveredTo, ['peer']);
     expect(parsedMsg.seenBy, ['peer']);
     expect(formatChatReceiptStatus(parsedMsg, peerId: 'peer'), 'Seen');
+  });
+
+  test('hasEmptyBodyChecksumBug detects AWS SDK v3 empty CRC32 presigned R2 URLs', () {
+    expect(
+      EnnvoMediaUploadService.hasEmptyBodyChecksumBug(
+        'https://example.r2.cloudflarestorage.com/reels/1.mp4?x-amz-checksum-crc32=AAAAAA%3D%3D&x-amz-sdk-checksum-algorithm=CRC32',
+      ),
+      true,
+    );
+    expect(
+      EnnvoMediaUploadService.hasEmptyBodyChecksumBug(
+        'https://example.r2.cloudflarestorage.com/reels/1.mp4?X-Amz-Checksum-Crc32=AAAAAA==',
+      ),
+      true,
+    );
+    expect(
+      EnnvoMediaUploadService.hasEmptyBodyChecksumBug(
+        'https://example.r2.cloudflarestorage.com/reels/1.mp4?X-Amz-Signature=abc123',
+      ),
+      false,
+    );
+  });
+
+  test('deduplicateFriendsByUid strips self and merges duplicates preferring avatar and online state', () {
+    final result = deduplicateFriendsByUid(
+      const [
+        EnnvoUser(uid: 'me', name: 'Me', username: 'me', email: '', avatar: ''),
+        EnnvoUser(uid: 'U1', name: 'Maya', username: 'maya', email: '', avatar: ''),
+        EnnvoUser(uid: ' u1 ', name: 'Maya', username: 'maya', email: '', avatar: 'https://cdn/maya.jpg', isOnline: true),
+        EnnvoUser(uid: 'u2', name: 'Rafi', username: 'rafi', email: '', avatar: ''),
+      ],
+      excludeUid: 'ME',
+    );
+    expect(result.length, 2);
+    final maya = result.firstWhere((u) => u.uid.trim().toLowerCase() == 'u1');
+    expect(maya.avatar, 'https://cdn/maya.jpg');
+    expect(maya.isOnline, true);
+  });
+
+  test('areMessagesInSameGroup groups consecutive same-sender messages within 3 minutes', () {
+    final base = DateTime(2026, 12, 18, 10, 0, 0);
+    final m1 = ChatMessage(id: '1', senderId: 'u1', content: 'Hey', createdAt: base);
+    final m2 = ChatMessage(
+      id: '2',
+      senderId: 'u1',
+      content: 'How are you?',
+      createdAt: base.add(const Duration(seconds: 45)),
+    );
+    final m3 = ChatMessage(
+      id: '3',
+      senderId: 'u1',
+      content: 'Later message',
+      createdAt: base.add(const Duration(minutes: 6)),
+    );
+    final m4 = ChatMessage(
+      id: '4',
+      senderId: 'u2',
+      content: 'Hi!',
+      createdAt: base.add(const Duration(seconds: 50)),
+    );
+
+    expect(areMessagesInSameGroup(m1, m2), true);
+    expect(areMessagesInSameGroup(m2, m3), false);
+    expect(areMessagesInSameGroup(m2, m4), false);
+    expect(areMessagesInSameGroup(null, m1), false);
   });
 }
