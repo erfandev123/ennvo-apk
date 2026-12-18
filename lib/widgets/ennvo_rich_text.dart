@@ -13,6 +13,9 @@ class EnnvoRichText extends StatefulWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onHashtagTap;
   final ValueChanged<String>? onMentionTap;
+  final String? suffixText;
+  final TextStyle? suffixStyle;
+  final VoidCallback? onSuffixTap;
 
   const EnnvoRichText({
     super.key,
@@ -24,6 +27,9 @@ class EnnvoRichText extends StatefulWidget {
     this.textAlign = TextAlign.start,
     this.onHashtagTap,
     this.onMentionTap,
+    this.suffixText,
+    this.suffixStyle,
+    this.onSuffixTap,
   });
 
   @override
@@ -52,11 +58,10 @@ class _EnnvoRichTextState extends State<EnnvoRichText> {
     final tokens = splitRichTextTokens(widget.text);
     final highlight = widget.accentColor ?? EnnvoColors.primaryBlue;
 
-    return Text.rich(
-      TextSpan(
-        style: widget.style,
-        children: tokens.map((tok) {
-          if (tok.isHashtag || tok.isMention) {
+    final children = <InlineSpan>[
+      for (final tok in tokens)
+        if (tok.isHashtag || tok.isMention)
+          () {
             TapGestureRecognizer? recognizer;
             if (tok.isHashtag && widget.onHashtagTap != null) {
               recognizer = TapGestureRecognizer()
@@ -75,9 +80,30 @@ class _EnnvoRichTextState extends State<EnnvoRichText> {
                 fontWeight: FontWeight.w600,
               ),
             );
-          }
-          return TextSpan(text: tok.text);
-        }).toList(),
+          }()
+        else
+          TextSpan(text: tok.text),
+    ];
+
+    if (widget.suffixText != null && widget.suffixText!.isNotEmpty) {
+      TapGestureRecognizer? suffixRec;
+      if (widget.onSuffixTap != null) {
+        suffixRec = TapGestureRecognizer()..onTap = widget.onSuffixTap;
+        _recognizers.add(suffixRec);
+      }
+      children.add(
+        TextSpan(
+          text: widget.suffixText,
+          recognizer: suffixRec,
+          style: widget.suffixStyle ?? widget.style,
+        ),
+      );
+    }
+
+    return Text.rich(
+      TextSpan(
+        style: widget.style,
+        children: children,
       ),
       maxLines: widget.maxLines,
       overflow: widget.overflow,

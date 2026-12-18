@@ -116,7 +116,7 @@ class OfflineMediaCacheService {
       if (await target.exists()) {
         await target.delete();
       }
-      await tmp.rename(target);
+      await tmp.rename(target.path);
       unawaited(_pruneCacheIfNeeded(dir));
       return target;
     } catch (_) {

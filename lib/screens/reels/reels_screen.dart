@@ -1820,7 +1820,6 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                           captionBody,
                                           expanded: _captionExpanded,
                                         );
-                                        final tokens = splitRichTextTokens(preview.text);
                                         final baseStyle = TextStyle(
                                           color: Colors.white.withValues(alpha: 0.96),
                                           fontSize: 13.5,
@@ -1833,33 +1832,25 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                               ? () => setState(() => _captionExpanded = !_captionExpanded)
                                               : null,
                                           behavior: HitTestBehavior.opaque,
-                                          child: Text.rich(
-                                            TextSpan(
-                                              style: baseStyle,
-                                              children: [
-                                                for (final tok in tokens)
-                                                  TextSpan(
-                                                    text: tok.text,
-                                                    style: (tok.isHashtag || tok.isMention)
-                                                        ? const TextStyle(
-                                                            color: EnnvoColors.skyAccent,
-                                                            fontWeight: FontWeight.w600,
-                                                          )
-                                                        : null,
-                                                  ),
-                                                if (preview.truncated)
-                                                  TextSpan(
-                                                    text: _captionExpanded ? '  less' : '... more..',
-                                                    style: TextStyle(
-                                                      color: Colors.white.withValues(alpha: 0.78),
-                                                      fontSize: 12.5,
-                                                      fontWeight: FontWeight.w600,
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
+                                          child: EnnvoRichText(
+                                            text: preview.text,
+                                            style: baseStyle,
+                                            accentColor: EnnvoColors.skyAccent,
                                             maxLines: _captionExpanded ? 8 : 2,
                                             overflow: TextOverflow.ellipsis,
+                                            onHashtagTap: _openHashtagSearch,
+                                            onMentionTap: _openMentionProfile,
+                                            suffixText: preview.truncated
+                                                ? (_captionExpanded ? '  less' : '... more..')
+                                                : null,
+                                            suffixStyle: TextStyle(
+                                              color: Colors.white.withValues(alpha: 0.78),
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            onSuffixTap: preview.truncated
+                                                ? () => setState(() => _captionExpanded = !_captionExpanded)
+                                                : null,
                                           ),
                                         );
                                       },
