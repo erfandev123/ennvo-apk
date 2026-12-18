@@ -871,3 +871,69 @@ class EnnvoActivityNotification {
     );
   }
 }
+
+  Future<String> startCallSession({
+    required EnnvoUser caller,
+    required EnnvoUser recipient,
+    required bool isVideo,
+    String conversationId = '',
+  }) async {
+    if (caller.isDemo || recipient.uid.startsWith('demo-')) {
+      return 'call_${DateTime.now().millisecondsSinceEpoch}';
+    }
+    final docRef = _db.collection('calls').doc();
+    final call = CallSession(
+      id: docRef.id,
+      callerId: caller.uid,
+      callerName: caller.name,
+      callerAvatar: caller.avatar,
+      recipientId: recipient.uid,
+      status: 'ringing',
+      isVideo: isVideo,
+      conversationId: conversationId,
+      createdAt: DateTime.now(),
+    );
+    await docRef.set(call.toMap());
+    return docRef.id;
+  }
+
+  Future<void> updateCallStatus({
+    required String callId,
+    required String calleeId,
+    required String status,
+  }) async {
+    if (callId.isEmpty || callId.startsWith('call_')) return;
+    try {
+      await _db.collection('calls').doc(callId).set({
+        'status': status,
+        if (status == 'connected') 'connectedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  Stream<CallSession?> subscribeCallSession(String callId) {
+    if (callId.isEmpty || callId.startsWith('call_')) {
+      return Stream.value(null);
+    }
+    return _db.collection('calls').doc(callId).snapshots().map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return CallSession.fromMap(doc.data()!, fallbackId: doc.id);
+    });
+  }
+
+  Stream<CallSession?> subscribeIncomingCalls(String myUid) {
+    if (myUid.isEmpty || myUid.startsWith('demo-')) {
+      return Stream.value(null);
+    }
+    return _db
+        .collection('calls')
+        .where('recipientId', isEqualTo: myUid)
+        .where('status', isEqualTo: 'ringing')
+        .orderBy('createdAt', descending: true)
+        .limit(1)
+        .snapshots()
+        .map((snap) {
+      if (snap.docs.isEmpty) return null;
+      return CallSession.fromMap(snap.docs.first.data(), fallbackId: snap.docs.first.id);
+    });
+  }

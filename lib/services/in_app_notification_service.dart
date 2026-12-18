@@ -37,11 +37,13 @@ class InAppNotificationService {
   static final InAppNotificationService instance = InAppNotificationService._();
 
   final ValueNotifier<EnnvoInAppBanner?> activeBanner = ValueNotifier<EnnvoInAppBanner?>(null);
+  final ValueNotifier<CallSession?> activeIncomingCall = ValueNotifier<CallSession?>(null);
 
   String? _activeUid;
   String? _activeConversationId;
   StreamSubscription<List<ChatConversation>>? _convSub;
   StreamSubscription<List<EnnvoActivityNotification>>? _notifSub;
+  StreamSubscription<CallSession?>? _callSub;
   Timer? _dismissTimer;
 
   bool _convBaselineReady = false;
@@ -50,6 +52,12 @@ class InAppNotificationService {
   final Set<String> _seenNotifIds = {};
 
   String? get activeConversationId => _activeConversationId;
+
+  void dismissIncomingCall(String callId) {
+    if (activeIncomingCall.value?.id == callId) {
+      activeIncomingCall.value = null;
+    }
+  }
 
   void setActiveConversation(String? conversationId) {
     _activeConversationId = conversationId;

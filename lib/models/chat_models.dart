@@ -406,6 +406,7 @@ class CallSession {
   final String status; // 'ringing' | 'connected' | 'ended' | 'declined'
   final bool isVideo;
   final DateTime? createdAt;
+  final String conversationId;
 
   const CallSession({
     required this.id,
@@ -416,7 +417,10 @@ class CallSession {
     this.status = 'ringing',
     this.isVideo = false,
     this.createdAt,
+    this.conversationId = '',
   });
+
+  String get calleeId => recipientId;
 
   factory CallSession.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
     return CallSession(
@@ -428,6 +432,7 @@ class CallSession {
       status: (map['status'] ?? 'ringing').toString(),
       isVideo: map['isVideo'] == true,
       createdAt: ChatConversation._parseTs(map['createdAt']),
+      conversationId: (map['conversationId'] ?? '').toString(),
     );
   }
 
@@ -440,5 +445,6 @@ class CallSession {
         'status': status,
         'isVideo': isVideo,
         'createdAt': createdAt?.millisecondsSinceEpoch ?? FieldValue.serverTimestamp(),
+        if (conversationId.isNotEmpty) 'conversationId': conversationId,
       };
 }
