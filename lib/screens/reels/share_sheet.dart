@@ -57,9 +57,9 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   void initState() {
     super.initState();
     _friends = orderShareFriends(
-      SearchService.instance.cachedUsers.where(
-        (u) => !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u),
-      ),
+      SearchService.instance.cachedUsers
+          .where((u) => !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u))
+          .toList(),
       ChatService.instance.cachedRecentPeerIds,
       excludeUid: widget.currentUser.uid,
     );
@@ -82,7 +82,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
     final me = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
     setState(() {
       _friends = orderShareFriends(
-        all.where((u) => !u.isDeactivated && !isUserBlockedBetween(me, u)),
+        all.where((u) => !u.isDeactivated && !isUserBlockedBetween(me, u)).toList(),
         ChatService.instance.cachedRecentPeerIds,
         excludeUid: me.uid,
       );

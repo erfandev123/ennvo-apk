@@ -1170,6 +1170,7 @@ void main() {
       authorName: 'Friend',
       authorAvatar: '',
       text: 'Weekend coffee ☕',
+      media: const [],
       category: 'Food',
     );
     const strangerPost = ReelPost(
@@ -1178,6 +1179,7 @@ void main() {
       authorName: 'Stranger',
       authorAvatar: '',
       text: 'Random clip',
+      media: const [],
       likesCount: 40,
     );
     const blockedPost = ReelPost(
@@ -1186,6 +1188,7 @@ void main() {
       authorName: 'Bad',
       authorAvatar: '',
       text: 'Should be hidden',
+      media: const [],
     );
     const sensitivePost = ReelPost(
       id: 'sen1',
@@ -1193,6 +1196,7 @@ void main() {
       authorName: 'Stranger',
       authorAvatar: '',
       text: 'NSFW explicit leak #nsfw',
+      media: const [],
     );
 
     final ranked = rankFeedPosts(

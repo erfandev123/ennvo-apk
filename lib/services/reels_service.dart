@@ -261,6 +261,30 @@ class ReelsService {
         .map((snap) => snap.docs.map((d) => d.id).toSet());
   }
 
+  Future<bool> isFollowing({
+    required String currentUserId,
+    required String targetUserId,
+  }) async {
+    if (currentUserId.isEmpty ||
+        targetUserId.isEmpty ||
+        currentUserId.startsWith('demo-') ||
+        targetUserId.startsWith('demo-')) {
+      return false;
+    }
+    try {
+      final doc = await _db
+          .collection('users')
+          .doc(currentUserId)
+          .collection('following')
+          .doc(targetUserId)
+          .get()
+          .timeout(const Duration(seconds: 4));
+      return doc.exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<({bool liked, bool saved, bool reposted, bool following})> fetchReelUserState({
     required String reelId,
     required String authorId,
