@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,7 @@ import '../models/reel_post.dart';
 import '../models/story_item.dart';
 import '../utils/discovery_logic.dart';
 import 'media_upload_service.dart';
+import 'push_gateway_service.dart';
 
 class FeedService {
   FeedService._();
@@ -461,5 +463,179 @@ class FeedService {
     if (urlsToDelete.isNotEmpty) {
       EnnvoMediaUploadService.instance.deleteMediaUrls(urlsToDelete);
     }
+  }
+
+  /// Idempotently records a story view under `stories/{storyId}/views/{viewer.uid}`
+  /// and increments `viewsCount` only on the viewer's first view.
+  Future<void> recordStoryView({
+    required String storyId,
+    required EnnvoUser viewer,
+  }) async {
+    if (viewer.isDemo || storyId.isEmpty || storyId.startsWith('demo-')) return;
+    final viewRef = _db.collection('stories').doc(storyId).collection('views').doc(viewer.uid);
+    try {
+      final existing = await viewRef.get();
+      if (existing.exists) return;
+      await Future.wait([
+        viewRef.set({
+          'viewerId': viewer.uid,
+          'name': viewer.name,
+          'username': viewer.username,
+          'avatar': viewer.avatar,
+          'isVerified': viewer.isVerified,
+          'viewedAt': FieldValue.serverTimestamp(),
+        }),
+        _db.collection('stories').doc(storyId).set({
+          'viewsCount': FieldValue.increment(1),
+        }, SetOptions(merge: true)),
+      ]);
+    } catch (_) {}
+  }
+
+  Stream<List<StoryViewEntry>> subscribeStoryViews(String storyId) {
+    if (storyId.isEmpty || storyId.startsWith('demo-')) {
+      return Stream.value(const <StoryViewEntry>[]);
+    }
+    return _db
+        .collection('stories')
+        .doc(storyId)
+        .collection('views')
+        .orderBy('viewedAt', descending: true)
+        .limit(150)
+        .snapshots()
+        .map((snap) => snap.docs.map(StoryViewEntry.fromDoc).toList());
+  }
+
+  /// Saves a story comment/reply under `stories/{storyId}/comments` (shown on screen
+  /// ONLY to the story owner) and notifies the owner via Activity + push gateway.
+  Future<void> addStoryComment({
+    required StoryItem story,
+    required EnnvoUser author,
+    required String text,
+  }) async {
+    final clean = text.trim();
+    if (author.isDemo || story.id.isEmpty || story.id.startsWith('demo-') || clean.isEmpty) {
+      return;
+    }
+    final commentsRef = _db.collection('stories').doc(story.id).collection('comments');
+    await commentsRef.add({
+      'authorId': author.uid,
+      'authorName': author.name,
+      'authorAvatar': author.avatar,
+      'authorVerified': author.isVerified,
+      'text': clean,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    if (story.authorId.isNotEmpty &&
+        story.authorId != author.uid &&
+        !story.authorId.startsWith('demo-')) {
+      final previewMedia = (story.thumbnailUrl ?? '').trim().isNotEmpty
+          ? story.thumbnailUrl!.trim()
+          : story.mediaUrl.trim();
+      unawaited(
+        _db.collection('notifications').add({
+          'recipientId': story.authorId,
+          'actorId': author.uid,
+          'actorName': author.name,
+          'actorAvatar': author.avatar,
+          'actorVerified': author.isVerified,
+          'type': 'story_reply',
+          'targetType': 'story',
+          'postId': story.id,
+          if (previewMedia.isNotEmpty) 'postMedia': previewMedia,
+          'message': clean,
+          'read': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        }),
+      );
+      PushGatewayService.instance.notifyUser(
+        targetUserId: story.authorId,
+        type: 'activity',
+        title: author.name,
+        body: 'replied to your story: $clean',
+        avatar: author.avatar,
+        url: '/stories',
+      );
+    }
+  }
+
+  Stream<List<StoryCommentEntry>> subscribeStoryComments(String storyId) {
+    if (storyId.isEmpty || storyId.startsWith('demo-')) {
+      return Stream.value(const <StoryCommentEntry>[]);
+    }
+    return _db
+        .collection('stories')
+        .doc(storyId)
+        .collection('comments')
+        .orderBy('createdAt', descending: false)
+        .limit(80)
+        .snapshots()
+        .map((snap) => snap.docs.map(StoryCommentEntry.fromDoc).toList());
+  }
+
+  /// Records/removes a story like properly (without spamming DM chats with blue hearts)
+  /// and sends a real-time `story_like` activity notification + push alert.
+  Future<void> toggleStoryLike({
+    required StoryItem story,
+    required EnnvoUser user,
+    required bool currentlyLiked,
+  }) async {
+    if (user.isDemo || story.id.isEmpty || story.id.startsWith('demo-')) return;
+    final likeRef = _db.collection('stories').doc(story.id).collection('likes').doc(user.uid);
+    final storyRef = _db.collection('stories').doc(story.id);
+    try {
+      if (currentlyLiked) {
+        await Future.wait([
+          likeRef.delete(),
+          storyRef.set({
+            'likesCount': FieldValue.increment(-1),
+          }, SetOptions(merge: true)),
+        ]);
+      } else {
+        await Future.wait([
+          likeRef.set({
+            'userId': user.uid,
+            'name': user.name,
+            'avatar': user.avatar,
+            'createdAt': FieldValue.serverTimestamp(),
+          }),
+          storyRef.set({
+            'likesCount': FieldValue.increment(1),
+          }, SetOptions(merge: true)),
+        ]);
+
+        if (story.authorId.isNotEmpty &&
+            story.authorId != user.uid &&
+            !story.authorId.startsWith('demo-')) {
+          final previewMedia = (story.thumbnailUrl ?? '').trim().isNotEmpty
+              ? story.thumbnailUrl!.trim()
+              : story.mediaUrl.trim();
+          unawaited(
+            _db.collection('notifications').add({
+              'recipientId': story.authorId,
+              'actorId': user.uid,
+              'actorName': user.name,
+              'actorAvatar': user.avatar,
+              'actorVerified': user.isVerified,
+              'type': 'story_like',
+              'targetType': 'story',
+              'postId': story.id,
+              if (previewMedia.isNotEmpty) 'postMedia': previewMedia,
+              'read': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            }),
+          );
+          PushGatewayService.instance.notifyUser(
+            targetUserId: story.authorId,
+            type: 'activity',
+            title: user.name,
+            body: 'liked your story',
+            avatar: user.avatar,
+            url: '/stories',
+          );
+        }
+      }
+    } catch (_) {}
   }
 }

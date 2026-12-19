@@ -3,15 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
-import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/story_item.dart';
 import '../../services/audio_playback_service.dart';
-import '../../services/chat_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/offline_media_cache_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
@@ -42,6 +41,10 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   final TextEditingController _replyCtrl = TextEditingController();
   final FocusNode _replyFocus = FocusNode();
   final Set<String> _likedStoryIds = {};
+  List<StoryViewEntry> _storyViews = const [];
+  List<StoryCommentEntry> _storyComments = const [];
+  StreamSubscription<List<StoryViewEntry>>? _viewsSub;
+  StreamSubscription<List<StoryCommentEntry>>? _commentsSub;
   VideoPlayerController? _videoCtrl;
   bool _videoReady = false;
   bool _sending = false;
@@ -82,6 +85,8 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
   @override
   void dispose() {
+    _viewsSub?.cancel();
+    _commentsSub?.cancel();
     _videoCtrl?.dispose();
     EnnvoAudioPlaybackService.instance.stop();
     _progressCtrl.dispose();
@@ -93,6 +98,39 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
   Future<void> _syncCurrentStoryMedia() async {
     if (!mounted || _stories.isEmpty) return;
     final story = _stories[_index];
+    final isOwner = shouldShowStoryCommentsOnScreen(
+      storyAuthorId: story.authorId,
+      viewerUid: widget.currentUser.uid,
+    );
+
+    _viewsSub?.cancel();
+    _commentsSub?.cancel();
+    _viewsSub = null;
+    _commentsSub = null;
+
+    if (isOwner && !story.id.startsWith('demo-')) {
+      _viewsSub = FeedService.instance.subscribeStoryViews(story.id).listen((views) {
+        if (mounted && _stories.isNotEmpty && _stories[_index].id == story.id) {
+          setState(() => _storyViews = views);
+        }
+      }, onError: (_) {});
+      _commentsSub = FeedService.instance.subscribeStoryComments(story.id).listen((comments) {
+        if (mounted && _stories.isNotEmpty && _stories[_index].id == story.id) {
+          setState(() => _storyComments = comments);
+        }
+      }, onError: (_) {});
+    } else {
+      _storyViews = const [];
+      _storyComments = const [];
+      if (!widget.currentUser.isDemo && !story.id.startsWith('demo-')) {
+        unawaited(
+          FeedService.instance.recordStoryView(
+            storyId: story.id,
+            viewer: widget.currentUser,
+          ),
+        );
+      }
+    }
 
     final oldVideo = _videoCtrl;
     _videoCtrl = null;
@@ -280,41 +318,31 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
     _replyFocus.unfocus();
 
     try {
-      final target = EnnvoUser(
-        uid: story.authorId,
-        name: story.authorName,
-        username: sanitizeUsername(story.authorName),
-        email: '',
-        avatar: story.authorAvatar,
-        isVerified: story.authorVerified,
-      );
-      final conv = await ChatService.instance.getOrCreateDirectConversation(
-        currentUser: widget.currentUser,
-        otherUser: target,
-      );
-      await ChatService.instance.sendMessage(
-        conversationId: conv.id,
-        sender: widget.currentUser,
-        recipientId: target.uid,
-        type: 'text',
-        content: clean,
-        storyReply: StoryReplyPayload(
-          storyId: story.id,
-          authorName: story.authorName,
-          previewText: story.text,
-          mediaUrl: story.mediaUrl,
-        ),
+      await FeedService.instance.addStoryComment(
+        story: story,
+        author: widget.currentUser,
+        text: clean,
       );
       if (!silentToast && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Reply sent to ${story.authorName}'),
+            content: Text('Comment sent to ${story.authorName}'),
             behavior: SnackBarBehavior.floating,
             duration: const Duration(milliseconds: 1400),
           ),
         );
       }
-    } catch (_) {} finally {
+    } catch (_) {
+      if (!silentToast && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not send comment. Check connection.'),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(milliseconds: 1400),
+          ),
+        );
+      }
+    } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
@@ -334,9 +362,131 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       Timer(const Duration(milliseconds: 650), () {
         if (mounted) setState(() => _showHeartBurst = false);
       });
-      if (!widget.currentUser.isDemo && story.authorId != widget.currentUser.uid) {
-        _sendReply('💙', silentToast: true);
-      }
+    }
+    if (!widget.currentUser.isDemo && story.authorId != widget.currentUser.uid) {
+      unawaited(
+        FeedService.instance.toggleStoryLike(
+          story: story,
+          user: widget.currentUser,
+          currentlyLiked: wasLiked,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openStoryViewersSheet(StoryItem story) async {
+    _progressCtrl.stop();
+    _videoCtrl?.pause();
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.62),
+        decoration: BoxDecoration(
+          gradient: ennvoSheetGradient(true),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 14, 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.visibility_rounded, color: EnnvoColors.skyAccent, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${_storyViews.isNotEmpty ? _storyViews.length : story.viewsCount} Viewers',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 21),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Colors.white12),
+              if (_storyViews.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 42, horizontal: 20),
+                  child: Text(
+                    'No views yet. Share your story to reach friends!',
+                    style: TextStyle(color: Colors.white60, fontSize: 13.5),
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    itemCount: _storyViews.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1, indent: 68, color: Colors.white10),
+                    itemBuilder: (_, i) {
+                      final v = _storyViews[i];
+                      return ListTile(
+                        leading: EnnvoAvatar(
+                          imageUrl: v.avatar,
+                          fallbackName: v.name,
+                          radius: 20,
+                        ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                v.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (v.isVerified) const EnnvoUserBadges(isVerified: true, size: 14),
+                          ],
+                        ),
+                        subtitle: v.username.isNotEmpty
+                            ? Text(
+                                '@${v.username}',
+                                style: const TextStyle(color: Colors.white60, fontSize: 12),
+                              )
+                            : null,
+                        trailing: Text(
+                          formatRelativeTime(v.viewedAt),
+                          style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted && !_isClosing) {
+      _progressCtrl.forward();
+      _videoCtrl?.play();
     }
   }
 
@@ -531,7 +681,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                               Positioned(
                                 left: 16,
                                 right: 16,
-                                bottom: 18,
+                                bottom: (isOwnStory && _storyComments.isNotEmpty) ? 148 : 18,
                                 child: Center(
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -544,6 +694,77 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(color: Colors.white, fontSize: 14.5),
                                     ),
+                                  ),
+                                ),
+                              ),
+
+                            // Owner-ONLY live story comments overlay
+                            if (shouldShowStoryCommentsOnScreen(
+                                  storyAuthorId: story.authorId,
+                                  viewerUid: widget.currentUser.uid,
+                                ) &&
+                                _storyComments.isNotEmpty)
+                              Positioned(
+                                left: 12,
+                                right: 12,
+                                bottom: 14,
+                                child: IgnorePointer(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: _storyComments
+                                        .skip(_storyComments.length > 3 ? _storyComments.length - 3 : 0)
+                                        .map((c) => Container(
+                                              margin: const EdgeInsets.only(top: 6),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              constraints: const BoxConstraints(maxWidth: 280),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.58),
+                                                borderRadius: BorderRadius.circular(16),
+                                                border: Border.all(
+                                                  color: Colors.white.withValues(alpha: 0.16),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment: CrossAxisAlignment.center,
+                                                children: [
+                                                  EnnvoAvatar(
+                                                    imageUrl: c.authorAvatar,
+                                                    fallbackName: c.authorName,
+                                                    radius: 12,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: RichText(
+                                                      maxLines: 2,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      text: TextSpan(
+                                                        children: [
+                                                          TextSpan(
+                                                            text: '${c.authorName}  ',
+                                                            style: const TextStyle(
+                                                              color: EnnvoColors.skyAccent,
+                                                              fontSize: 12,
+                                                              fontWeight: FontWeight.w700,
+                                                            ),
+                                                          ),
+                                                          TextSpan(
+                                                            text: c.text,
+                                                            style: const TextStyle(
+                                                              color: Colors.white,
+                                                              fontSize: 12.5,
+                                                              fontWeight: FontWeight.w500,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ))
+                                        .toList(),
                                   ),
                                 ),
                               ),
@@ -717,53 +938,109 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                 child: Row(
                   children: [
                     Expanded(
-                      child: Container(
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _replyCtrl,
-                                focusNode: _replyFocus,
-                                readOnly: isOwnStory,
-                                style: const TextStyle(color: Colors.white, fontSize: 14),
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: _sendReply,
-                                decoration: InputDecoration(
-                                  hintText: isOwnStory ? 'Your story' : 'Message...',
-                                  hintStyle: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.72),
-                                    fontSize: 14,
-                                  ),
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.zero,
+                      child: isOwnStory
+                          ? GestureDetector(
+                              onTap: () => _openStoryViewersSheet(story),
+                              behavior: HitTestBehavior.opaque,
+                              child: Container(
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.visibility_rounded,
+                                      color: EnnvoColors.skyAccent,
+                                      size: 19,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${_storyViews.isNotEmpty ? _storyViews.length : story.viewsCount} ${(_storyViews.isNotEmpty ? _storyViews.length : story.viewsCount) == 1 ? 'view' : 'views'}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (_storyComments.isNotEmpty) ...[
+                                      const SizedBox(width: 10),
+                                      Container(
+                                        width: 4,
+                                        height: 4,
+                                        decoration: const BoxDecoration(
+                                          color: Colors.white54,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        '${_storyComments.length} ${_storyComments.length == 1 ? 'comment' : 'comments'}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                    const Spacer(),
+                                    const Icon(
+                                      Icons.keyboard_arrow_up_rounded,
+                                      color: Colors.white70,
+                                      size: 20,
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                            if (!isOwnStory)
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: _replyCtrl,
-                                builder: (_, val, __) {
-                                  if (val.text.trim().isEmpty) return const SizedBox.shrink();
-                                  return GestureDetector(
-                                    onTap: () => _sendReply(_replyCtrl.text),
-                                    child: const Padding(
-                                      padding: EdgeInsets.only(left: 8),
-                                      child: EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
-                                    ),
-                                  );
-                                },
+                            )
+                          : Container(
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
                               ),
-                          ],
-                        ),
-                      ),
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _replyCtrl,
+                                      focusNode: _replyFocus,
+                                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                                      textInputAction: TextInputAction.send,
+                                      onSubmitted: _sendReply,
+                                      decoration: InputDecoration(
+                                        hintText: 'Comment on story...',
+                                        hintStyle: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.72),
+                                          fontSize: 14,
+                                        ),
+                                        border: InputBorder.none,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                    ),
+                                  ),
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _replyCtrl,
+                                    builder: (_, val, __) {
+                                      if (val.text.trim().isEmpty) return const SizedBox.shrink();
+                                      return GestureDetector(
+                                        onTap: () => _sendReply(_replyCtrl.text),
+                                        child: const Padding(
+                                          padding: EdgeInsets.only(left: 8),
+                                          child: EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
                     ),
                     const SizedBox(width: 10),
                     GestureDetector(

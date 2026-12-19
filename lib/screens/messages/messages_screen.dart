@@ -2226,6 +2226,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                 final title = livePeer?.name ?? conv.displayTitle(me.uid);
                                 final avatar = livePeer?.avatar ?? conv.displayAvatar(me.uid);
                                 final unread = clearedConvIds.contains(conv.id) ? 0 : conv.unreadFor(me.uid);
+                                final rowState = resolveConversationRowState(unreadCount: unread);
+                                final peerTyping = conv.isPeerTyping(me.uid);
                                 final peerOnline = !conv.isGroup &&
                                     ((livePeer?.isOnline ?? false) ||
                                         _activePeople.any((p) => p.uid == otherId && p.isOnline));
@@ -2272,7 +2274,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                       overflow: TextOverflow.ellipsis,
                                                       style: TextStyle(
                                                         fontSize: 15,
-                                                        fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                        fontWeight: rowState.isBold ? FontWeight.w800 : FontWeight.w500,
                                                         color: fg,
                                                       ),
                                                     ),
@@ -2296,41 +2298,51 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                   ],
                                                 ],
                                               ),
-                                              const SizedBox(height: 1),
+                                              const SizedBox(height: 1.5),
                                               Text(
-                                                conv.lastMessage.isNotEmpty
-                                                    ? conv.lastMessage
-                                                    : 'Start a conversation',
+                                                peerTyping
+                                                    ? 'Typing...'
+                                                    : (conv.lastMessage.isNotEmpty
+                                                        ? conv.lastMessage
+                                                        : 'Start a conversation'),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
                                                   fontSize: 13,
-                                                  color: unread > 0 ? fg : muted,
-                                                  fontWeight: unread > 0 ? FontWeight.w500 : FontWeight.w400,
+                                                  color: peerTyping
+                                                      ? EnnvoColors.primaryBlue
+                                                      : (rowState.isBold ? fg : muted),
+                                                  fontWeight: peerTyping
+                                                      ? FontWeight.w600
+                                                      : (rowState.isBold ? FontWeight.w700 : FontWeight.w400),
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
                                         const SizedBox(width: 8),
-                                        Column(
-                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment: CrossAxisAlignment.center,
                                           children: [
                                             Text(
                                               formatRelativeTime(conv.updatedAt),
                                               style: TextStyle(
                                                 fontSize: 11.5,
-                                                color: unread > 0 ? EnnvoColors.primaryBlue : muted,
+                                                fontWeight: rowState.isBold ? FontWeight.w600 : FontWeight.w400,
+                                                color: rowState.isBold ? EnnvoColors.primaryBlue : muted,
                                               ),
                                             ),
-                                            if (unread > 0) ...[
-                                              const SizedBox(height: 5),
+                                            if (rowState.showCounter) ...[
+                                              const SizedBox(width: 7),
                                               Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color: EnnvoColors.primaryBlue,
                                                   borderRadius: BorderRadius.circular(999),
                                                 ),
+                                                alignment: Alignment.center,
                                                 child: Text(
                                                   unread > 99 ? '99+' : '$unread',
                                                   style: const TextStyle(

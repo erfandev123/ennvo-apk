@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +11,7 @@ import 'screens/auth/auth_screen.dart';
 import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
 import 'services/local_push_notification_service.dart';
+import 'services/push_gateway_service.dart';
 import 'theme/ennvo_theme.dart';
 import 'utils/discovery_logic.dart';
 import 'widgets/ennvo_icons.dart';
@@ -30,6 +32,7 @@ Future<void> main() async {
 
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    FirebaseMessaging.onBackgroundMessage(ennvoFirebaseMessagingBackgroundHandler);
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
       cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,

@@ -1427,4 +1427,108 @@ void main() {
       contains('blocked'),
     );
   });
+
+  test('resolveNotificationDisplayMode strictly separates foreground in-app banners from background push', () {
+    final fg = resolveNotificationDisplayMode(
+      isAppInForeground: true,
+      notifInAppEnabled: true,
+      isActiveConversation: false,
+      kindEnabled: true,
+    );
+    expect(fg.showInAppBanner, true);
+    expect(fg.showSystemPush, false);
+
+    final fgDisabledInApp = resolveNotificationDisplayMode(
+      isAppInForeground: true,
+      notifInAppEnabled: false,
+      isActiveConversation: false,
+      kindEnabled: true,
+    );
+    expect(fgDisabledInApp.showInAppBanner, false);
+    expect(fgDisabledInApp.showSystemPush, false);
+
+    final bg = resolveNotificationDisplayMode(
+      isAppInForeground: false,
+      notifInAppEnabled: true,
+      isActiveConversation: false,
+      kindEnabled: true,
+    );
+    expect(bg.showInAppBanner, false);
+    expect(bg.showSystemPush, true);
+
+    final activeChat = resolveNotificationDisplayMode(
+      isAppInForeground: true,
+      notifInAppEnabled: true,
+      isActiveConversation: true,
+      kindEnabled: true,
+    );
+    expect(activeChat.showInAppBanner, false);
+    expect(activeChat.showSystemPush, false);
+  });
+
+  test('shouldShowStoryCommentsOnScreen allows only the story owner', () {
+    expect(shouldShowStoryCommentsOnScreen(storyAuthorId: 'u_owner', viewerUid: 'u_owner'), true);
+    expect(shouldShowStoryCommentsOnScreen(storyAuthorId: 'u_owner', viewerUid: 'u_other'), false);
+    expect(shouldShowStoryCommentsOnScreen(storyAuthorId: '', viewerUid: 'u_owner'), false);
+    expect(shouldShowStoryCommentsOnScreen(storyAuthorId: 'u_owner', viewerUid: ''), false);
+  });
+
+  test('resolveConversationRowState bolds unseen rows and positions time LEFT of unread counter', () {
+    final unseen = resolveConversationRowState(unreadCount: 3);
+    expect(unseen.isBold, true);
+    expect(unseen.showCounter, true);
+    expect(unseen.timeLeftOfCounter, true);
+
+    final seen = resolveConversationRowState(unreadCount: 0);
+    expect(seen.isBold, false);
+    expect(seen.showCounter, false);
+    expect(seen.timeLeftOfCounter, false);
+  });
+
+  test('encodeActivityNotificationPayload and decodeActivityNotificationPayload round-trip safely', () {
+    final encoded = encodeActivityNotificationPayload(
+      type: 'comment_reply',
+      targetType: 'reel',
+      postId: 'post_123',
+      actorId: 'u_maya',
+      actorName: 'Maya | Lin',
+      actorAvatar: 'https://cdn.example.com/a.jpg',
+      commentId: 'c_9',
+      parentId: 'c_1',
+      postMedia: 'https://cdn.example.com/thumb.jpg',
+    );
+    expect(encoded.startsWith('act:'), true);
+    final decoded = decodeActivityNotificationPayload(encoded);
+    expect(decoded['type'], 'comment_reply');
+    expect(decoded['targetType'], 'reel');
+    expect(decoded['postId'], 'post_123');
+    expect(decoded['actorId'], 'u_maya');
+    expect(decoded['actorName'], 'Maya | Lin');
+    expect(decoded['commentId'], 'c_9');
+    expect(decoded['parentId'], 'c_1');
+    expect(decoded['postMedia'], 'https://cdn.example.com/thumb.jpg');
+
+    final legacy = decodeActivityNotificationPayload('legacy_post_77');
+    expect(legacy['postId'], 'legacy_post_77');
+  });
+
+  test('StoryItem preserves viewsCount across fromMap and toCacheMap', () {
+    final story = StoryItem.fromMap({
+      'id': 'st_views',
+      'authorId': 'u1',
+      'authorName': 'Erfan',
+      'viewsCount': 42,
+    });
+    expect(story.viewsCount, 42);
+    expect(StoryItem.fromMap(story.toCacheMap()).viewsCount, 42);
+    expect(
+      StoryItem.fromMap({
+        'id': 'st_neg',
+        'authorId': 'u1',
+        'authorName': 'Erfan',
+        'viewsCount': -3,
+      }).viewsCount,
+      0,
+    );
+  });
 }

@@ -10,10 +10,15 @@ import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/in_app_notification_service.dart';
 import '../../services/local_push_notification_service.dart';
+import '../../services/reels_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
+import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/feed_post_full_screen.dart';
 import '../auth/auth_screen.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../feed/feed_screen.dart';
@@ -92,31 +97,148 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     WidgetsBinding.instance.addPostFrameCallback((_) => _onLocalNotificationTapped());
   }
 
+  Future<void> _openActivityTarget({
+    required String type,
+    String targetType = '',
+    String postId = '',
+    String actorId = '',
+    String actorName = '',
+    String actorAvatar = '',
+    String commentId = '',
+    String parentId = '',
+  }) async {
+    final fallbackActor = EnnvoUser(
+      uid: actorId,
+      name: actorName.isNotEmpty ? actorName : 'Ennvo User',
+      username: sanitizeUsername(actorName.isNotEmpty ? actorName : 'user'),
+      email: '',
+      avatar: actorAvatar,
+    );
+    final actor = actorId.isNotEmpty
+        ? (UserService.instance.resolveLiveUser(actorId, fallback: fallbackActor) ?? fallbackActor)
+        : fallbackActor;
+
+    if (postId.isNotEmpty && !postId.startsWith('demo-')) {
+      final post = await ReelsService.instance.fetchPostById(postId);
+      if (!mounted) return;
+      if (post != null) {
+        final t = type.toLowerCase();
+        final tt = targetType.toLowerCase();
+        final isCommentTarget = t.contains('comment') ||
+            (t.contains('reply') && !t.contains('repost')) ||
+            tt.contains('comment') ||
+            commentId.isNotEmpty;
+        final isRepostTarget = t.contains('repost') || tt.contains('repost');
+        if (post.type == 'reel') {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ReelsScreen(
+                currentUser: _user,
+                initialReels: [post],
+                showBackButton: true,
+                onOpenProfile: _openUserProfile,
+                openCommentsOnLaunch: isCommentTarget,
+                highlightCommentId: commentId.isNotEmpty ? commentId : null,
+                highlightParentId: parentId.isNotEmpty ? parentId : null,
+                openRepostSheetOnLaunch: isRepostTarget,
+              ),
+            ),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => FeedPostFullScreenPage(
+              post: post,
+              currentUser: _user,
+              followingIds: const {},
+              onOpenProfile: _openUserProfile,
+              autoOpenComments: isCommentTarget,
+              highlightCommentId: commentId.isNotEmpty ? commentId : null,
+              highlightParentId: parentId.isNotEmpty ? parentId : null,
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
+    if (actorId.isNotEmpty && type.toLowerCase().contains('follow')) {
+      _openUserProfile(actor);
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ActivityScreen(
+          currentUser: _user,
+          onOpenProfile: _openUserProfile,
+        ),
+      ),
+    );
+  }
+
   Future<void> _onLocalNotificationTapped() async {
     final raw = LocalPushNotificationService.instance.tappedPayload.value;
     if (raw == null || raw.isEmpty || !mounted || _user.isDemo) return;
     LocalPushNotificationService.instance.clearTappedPayload();
 
     if (raw.startsWith('act:')) {
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ActivityScreen(
-            currentUser: _user,
-            onOpenProfile: _openUserProfile,
-          ),
-        ),
+      final decoded = decodeActivityNotificationPayload(raw);
+      await _openActivityTarget(
+        type: decoded['type'] ?? '',
+        targetType: decoded['targetType'] ?? '',
+        postId: decoded['postId'] ?? '',
+        actorId: decoded['actorId'] ?? '',
+        actorName: decoded['actorName'] ?? '',
+        actorAvatar: decoded['actorAvatar'] ?? '',
+        commentId: decoded['commentId'] ?? '',
+        parentId: decoded['parentId'] ?? '',
       );
       return;
     }
 
-    if (raw.startsWith('call:')) {
+    if (raw.startsWith('call_accept:') || raw.startsWith('call:')) {
+      final isAutoAccept = raw.startsWith('call_accept:');
+      final stripped = isAutoAccept ? raw.substring('call_accept:'.length) : raw.substring('call:'.length);
+      final parts = stripped.split('|');
+      String decodeAt(int i) {
+        if (i >= parts.length) return '';
+        try {
+          return Uri.decodeComponent(parts[i]);
+        } catch (_) {
+          return parts[i];
+        }
+      }
+
+      final callId = decodeAt(0);
+      final convId = decodeAt(1);
+      final callerId = decodeAt(2);
+      final callerName = decodeAt(3).isNotEmpty ? decodeAt(3) : 'Caller';
+      final callerAvatar = decodeAt(4);
+      final isVideo = decodeAt(5) == '1';
+
+      if (isAutoAccept && callId.isNotEmpty && callerId.isNotEmpty) {
+        final callSession = CallSession(
+          id: callId,
+          callerId: callerId,
+          callerName: callerName,
+          callerAvatar: callerAvatar,
+          recipientId: _user.uid,
+          status: 'accepted',
+          isVideo: isVideo,
+          conversationId: convId,
+        );
+        _acceptIncomingCall(callSession);
+        return;
+      }
+
       final incoming = InAppNotificationService.instance.activeIncomingCall.value;
       if (incoming != null) {
         _selectTab(2);
         return;
       }
-      final parts = raw.substring('call:'.length).split('|');
-      final convId = parts.length > 1 ? parts[1] : '';
       if (convId.isEmpty) {
         _selectTab(2);
         return;
@@ -140,7 +262,8 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       return;
     }
 
-    final convId = raw.startsWith('msg:') ? raw.substring('msg:'.length) : raw;
+    final strippedMsg = raw.startsWith('msg:') ? raw.substring('msg:'.length) : raw;
+    final convId = strippedMsg.split('|').first.trim();
     if (convId.isEmpty) return;
     final conv = InAppNotificationService.instance.conversationById(convId) ??
         await ChatService.instance.subscribeConversation(convId).first.catchError((_) => null);
@@ -204,7 +327,9 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bg = state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden;
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    InAppNotificationService.instance.setAppInForeground(!bg);
     if (bg) {
       _persistTabIndex(_tabIndex);
       if (mounted && !_appInBackground) {
@@ -413,6 +538,22 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
             conversation: banner.conversation!,
             onOpenProfile: _openUserProfile,
           ),
+        ),
+      );
+      return;
+    }
+    final act = banner.activity;
+    if (act != null) {
+      unawaited(
+        _openActivityTarget(
+          type: act.type,
+          targetType: act.targetType,
+          postId: act.postId ?? '',
+          actorId: act.actorId,
+          actorName: act.actorName,
+          actorAvatar: act.actorAvatar,
+          commentId: act.commentId ?? '',
+          parentId: act.parentId ?? '',
         ),
       );
       return;
@@ -680,16 +821,30 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                             ),
                                           ),
                                           const SizedBox(width: 8),
-                                          Container(
-                                            width: 8,
-                                            height: 8,
-                                            decoration: BoxDecoration(
-                                              color: banner.kind == 'message'
-                                                  ? EnnvoColors.skyAccent
-                                                  : const Color(0xFFF43F5E),
-                                              shape: BoxShape.circle,
+                                          if (banner.previewUrl != null && banner.previewUrl!.trim().isNotEmpty)
+                                            ClipRRect(
+                                              borderRadius: BorderRadius.circular(10),
+                                              child: SizedBox(
+                                                width: 40,
+                                                height: 44,
+                                                child: EnnvoMediaImage(
+                                                  source: banner.previewUrl!.trim(),
+                                                  fit: BoxFit.cover,
+                                                  memCacheWidth: 140,
+                                                ),
+                                              ),
+                                            )
+                                          else
+                                            Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: BoxDecoration(
+                                                color: banner.kind == 'message'
+                                                    ? EnnvoColors.skyAccent
+                                                    : const Color(0xFFF43F5E),
+                                                shape: BoxShape.circle,
+                                              ),
                                             ),
-                                          ),
                                         ],
                                       ),
                                     ),

@@ -282,7 +282,27 @@ jobs:
                 `    ${perms.join("\n    ")}\n\n    <application`
               );
             }
+            const fcmMeta = [
+              "<meta-data android:name=\"com.google.firebase.messaging.default_notification_channel_id\" android:value=\"ennvo_messages_v3\"/>",
+              "<meta-data android:name=\"com.google.firebase.messaging.default_notification_icon\" android:resource=\"@mipmap/ic_launcher\"/>",
+              "<meta-data android:name=\"com.google.firebase.messaging.default_notification_color\" android:resource=\"@color/ennvo_brand_blue\"/>"
+            ].filter((m) => !manifest.includes(m.match(/name="([^"]+)"/)[1]));
+            if (fcmMeta.length > 0) {
+              manifest = manifest.replace(
+                "</application>",
+                `        ${fcmMeta.join("\n        ")}\n    </application>`
+              );
+            }
             fs.writeFileSync(manifestPath, manifest);
+
+            // 4. Write brand notification color resource
+            const valuesDir = "android/app/src/main/res/values";
+            fs.mkdirSync(valuesDir, { recursive: true });
+            const colorsPath = `${valuesDir}/ennvo_colors.xml`;
+            fs.writeFileSync(
+              colorsPath,
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ennvo_brand_blue\">#0A84FF</color>\n</resources>\n"
+            );
           '
 
       - name: Install dependencies

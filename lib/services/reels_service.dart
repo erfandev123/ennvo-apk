@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
+import 'push_gateway_service.dart';
 import 'user_service.dart';
 
 class ReelsService {
@@ -364,6 +365,21 @@ class ReelsService {
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
+
+      PushGatewayService.instance.notifyUser(
+        targetUserId: targetOwner,
+        type: 'activity',
+        title: actor.name,
+        body: formatActivityBody(
+          type: type,
+          targetType: resolvedTargetType,
+          content: content,
+        ),
+        avatar: actor.avatar,
+        url: postId != null && postId.isNotEmpty
+            ? '/${resolvedTargetType == 'reel' ? 'reels' : 'post'}/$postId'
+            : '/profile/${actor.uid}',
+      );
     } catch (_) {}
   }
 

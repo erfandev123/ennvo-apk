@@ -16,6 +16,7 @@ class StoryItem {
   final String? songTitle;
   final String? songArtist;
   final String? songUrl;
+  final int viewsCount;
   final DateTime? createdAt;
   final DateTime? expiresAt;
 
@@ -35,6 +36,7 @@ class StoryItem {
     this.songTitle,
     this.songArtist,
     this.songUrl,
+    this.viewsCount = 0,
     this.createdAt,
     this.expiresAt,
   });
@@ -50,6 +52,12 @@ class StoryItem {
     if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
     if (raw is String) return DateTime.tryParse(raw);
     return null;
+  }
+
+  static int _parseInt(dynamic raw) {
+    if (raw is int) return raw < 0 ? 0 : raw;
+    if (raw is num) return raw.toInt() < 0 ? 0 : raw.toInt();
+    return int.tryParse('${raw ?? 0}') ?? 0;
   }
 
   factory StoryItem.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
@@ -81,6 +89,7 @@ class StoryItem {
       songTitle: map['songTitle']?.toString(),
       songArtist: map['songArtist']?.toString(),
       songUrl: map['songUrl']?.toString(),
+      viewsCount: _parseInt(map['viewsCount']),
       createdAt: _parseTs(map['createdAt']),
       expiresAt: _parseTs(map['expiresAt']),
     );
@@ -116,7 +125,79 @@ class StoryItem {
         if (songTitle != null) 'songTitle': songTitle,
         if (songArtist != null) 'songArtist': songArtist,
         if (songUrl != null) 'songUrl': songUrl,
+        'viewsCount': viewsCount,
         'createdAt': createdAt?.millisecondsSinceEpoch,
         'expiresAt': expiresAt?.millisecondsSinceEpoch,
       };
+}
+
+class StoryViewEntry {
+  final String viewerId;
+  final String name;
+  final String username;
+  final String avatar;
+  final bool isVerified;
+  final DateTime? viewedAt;
+
+  const StoryViewEntry({
+    required this.viewerId,
+    required this.name,
+    this.username = '',
+    this.avatar = '',
+    this.isVerified = false,
+    this.viewedAt,
+  });
+
+  factory StoryViewEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final map = doc.data() ?? const <String, dynamic>{};
+    final name = (map['name'] ?? 'Viewer').toString();
+    final avatar = (map['avatar'] ?? '').toString();
+    return StoryViewEntry(
+      viewerId: (map['viewerId'] ?? doc.id).toString(),
+      name: name,
+      username: (map['username'] ?? '').toString(),
+      avatar: avatar.isNotEmpty
+          ? avatar
+          : 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(name)}',
+      isVerified: map['isVerified'] == true,
+      viewedAt: StoryItem._parseTs(map['viewedAt']),
+    );
+  }
+}
+
+class StoryCommentEntry {
+  final String id;
+  final String authorId;
+  final String authorName;
+  final String authorAvatar;
+  final bool authorVerified;
+  final String text;
+  final DateTime? createdAt;
+
+  const StoryCommentEntry({
+    required this.id,
+    required this.authorId,
+    required this.authorName,
+    this.authorAvatar = '',
+    this.authorVerified = false,
+    required this.text,
+    this.createdAt,
+  });
+
+  factory StoryCommentEntry.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final map = doc.data() ?? const <String, dynamic>{};
+    final name = (map['authorName'] ?? 'User').toString();
+    final avatar = (map['authorAvatar'] ?? '').toString();
+    return StoryCommentEntry(
+      id: doc.id,
+      authorId: (map['authorId'] ?? '').toString(),
+      authorName: name,
+      authorAvatar: avatar.isNotEmpty
+          ? avatar
+          : 'https://api.dicebear.com/7.x/bottts-neutral/png?seed=${Uri.encodeComponent(name)}',
+      authorVerified: map['authorVerified'] == true,
+      text: (map['text'] ?? '').toString(),
+      createdAt: StoryItem._parseTs(map['createdAt']),
+    );
+  }
 }

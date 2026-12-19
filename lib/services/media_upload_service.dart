@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/discovery_logic.dart';
+import 'push_gateway_service.dart';
 
 /// High-scale, multi-path media upload engine for Ennvo Android.
 /// 1. Cloudflare R2 Presigned PUT (automatically detects & skips broken empty-CRC32 URLs)
@@ -25,27 +26,42 @@ class EnnvoMediaUploadService {
   String _cachedBaseUrl = _defaultApiBaseUrl;
   DateTime? _lastConfigFetch;
 
-  Future<String> _resolveEndpoint(String path) async {
-    final now = DateTime.now();
-    if (_lastConfigFetch == null || now.difference(_lastConfigFetch!).inMinutes >= 5) {
-      _lastConfigFetch = now;
+  bool _configRefreshInFlight = false;
+
+  void _refreshConfigInBackground() {
+    if (_configRefreshInFlight) return;
+    _configRefreshInFlight = true;
+    unawaited(() async {
       try {
         final prefs = await SharedPreferences.getInstance();
         final cached = prefs.getString(_prefApiBaseKey);
         if (cached != null && cached.startsWith('http')) {
           _cachedBaseUrl = cached;
+          PushGatewayService.instance.setApiBaseUrl(cached);
         }
         final snap = await FirebaseFirestore.instance
             .collection('appConfig')
             .doc('android')
             .get()
-            .timeout(const Duration(seconds: 4));
+            .timeout(const Duration(seconds: 3));
         final remoteBase = (snap.data()?['apiBaseUrl'] ?? '').toString().trim();
         if (remoteBase.startsWith('http')) {
           _cachedBaseUrl = remoteBase;
+          PushGatewayService.instance.setApiBaseUrl(remoteBase);
           await prefs.setString(_prefApiBaseKey, remoteBase);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        _configRefreshInFlight = false;
+      }
+    }());
+  }
+
+  Future<String> _resolveEndpoint(String path) async {
+    final now = DateTime.now();
+    if (_lastConfigFetch == null || now.difference(_lastConfigFetch!).inMinutes >= 5) {
+      _lastConfigFetch = now;
+      _refreshConfigInBackground();
     }
     return resolveEnnvoApiEndpoint(_cachedBaseUrl, path);
   }
@@ -86,7 +102,7 @@ class EnnvoMediaUploadService {
               'contentType': contentType,
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 5));
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(res.body);
         if (decoded is Map) {
@@ -268,7 +284,7 @@ class EnnvoMediaUploadService {
       return fbUrl;
     }
 
-    // 3. Tertiary: Ennvo R2 multipart endpoint (up to 15MB)
+    // 3. Tertiary: Ennvo R2 multipart endpoint (fast 10s check for files <= 15MB)
     if (bytes.lengthInBytes <= 15 * 1024 * 1024) {
       try {
         onProgress?.call(0.55);
@@ -284,7 +300,7 @@ class EnnvoMediaUploadService {
                 : '${pathPrefix}_${DateTime.now().millisecondsSinceEpoch}',
           ),
         );
-        final streamed = await req.send().timeout(const Duration(seconds: 90));
+        final streamed = await req.send().timeout(const Duration(seconds: 15));
         final body = await streamed.stream.bytesToString();
         if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
           final decoded = jsonDecode(body);
@@ -298,34 +314,29 @@ class EnnvoMediaUploadService {
       } catch (_) {}
     }
 
-    // 4. Quaternary: Public high-speed fallback (preserves original 4K image & HD video)
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        onProgress?.call(0.75);
-        final req = http.MultipartRequest('POST', Uri.parse(_publicFallbackHost));
-        req.fields['reqtype'] = 'fileupload';
-        req.files.add(
-          http.MultipartFile.fromBytes(
-            'fileToUpload',
-            bytes,
-            filename: filename.isNotEmpty
-                ? filename
-                : 'ennvo_${DateTime.now().millisecondsSinceEpoch}.bin',
-          ),
-        );
-        final streamed = await req.send().timeout(const Duration(seconds: 120));
-        final body = (await streamed.stream.bytesToString()).trim();
-        if (streamed.statusCode >= 200 &&
-            streamed.statusCode < 300 &&
-            body.startsWith('https://')) {
-          onProgress?.call(1.0);
-          return body;
-        }
-      } catch (_) {}
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
+    // 4. Quaternary: Public high-speed fallback (single crisp attempt before failing)
+    try {
+      onProgress?.call(0.75);
+      final req = http.MultipartRequest('POST', Uri.parse(_publicFallbackHost));
+      req.fields['reqtype'] = 'fileupload';
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'fileToUpload',
+          bytes,
+          filename: filename.isNotEmpty
+              ? filename
+              : 'ennvo_${DateTime.now().millisecondsSinceEpoch}.bin',
+        ),
+      );
+      final streamed = await req.send().timeout(const Duration(seconds: 60));
+      final body = (await streamed.stream.bytesToString()).trim();
+      if (streamed.statusCode >= 200 &&
+          streamed.statusCode < 300 &&
+          body.startsWith('https://')) {
+        onProgress?.call(1.0);
+        return body;
       }
-    }
+    } catch (_) {}
 
     // 5. Tiny image safety fallback (never bloats > 450KB into Firestore)
     if (mimeTypeHint.startsWith('image/') && bytes.lengthInBytes <= 450 * 1024) {
@@ -405,7 +416,7 @@ class EnnvoMediaUploadService {
       return fbResumableUrl;
     }
 
-    // 3. Tertiary: Ennvo R2 multipart endpoint (for files <= 15MB)
+    // 3. Tertiary: Ennvo R2 multipart endpoint (fast check for files <= 15MB)
     if (fileLength <= 15 * 1024 * 1024) {
       try {
         onProgress?.call(0.5);
@@ -413,7 +424,7 @@ class EnnvoMediaUploadService {
         final req = http.MultipartRequest('POST', Uri.parse(uploadUrl));
         req.fields['pathPrefix'] = pathPrefix;
         req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: filename));
-        final streamed = await req.send().timeout(const Duration(seconds: 150));
+        final streamed = await req.send().timeout(const Duration(seconds: 25));
         final body = await streamed.stream.bytesToString();
         if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
           final decoded = jsonDecode(body);
@@ -428,25 +439,20 @@ class EnnvoMediaUploadService {
     }
 
     // 4. Quaternary: Public high-speed streaming multipart host
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        onProgress?.call(0.72);
-        final req = http.MultipartRequest('POST', Uri.parse(_publicFallbackHost));
-        req.fields['reqtype'] = 'fileupload';
-        req.files.add(await http.MultipartFile.fromPath('fileToUpload', filePath, filename: filename));
-        final streamed = await req.send().timeout(const Duration(seconds: 210));
-        final body = (await streamed.stream.bytesToString()).trim();
-        if (streamed.statusCode >= 200 &&
-            streamed.statusCode < 300 &&
-            body.startsWith('https://')) {
-          onProgress?.call(1.0);
-          return body;
-        }
-      } catch (_) {}
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
+    try {
+      onProgress?.call(0.72);
+      final req = http.MultipartRequest('POST', Uri.parse(_publicFallbackHost));
+      req.fields['reqtype'] = 'fileupload';
+      req.files.add(await http.MultipartFile.fromPath('fileToUpload', filePath, filename: filename));
+      final streamed = await req.send().timeout(const Duration(seconds: 120));
+      final body = (await streamed.stream.bytesToString()).trim();
+      if (streamed.statusCode >= 200 &&
+          streamed.statusCode < 300 &&
+          body.startsWith('https://')) {
+        onProgress?.call(1.0);
+        return body;
       }
-    }
+    } catch (_) {}
 
     throw Exception('Upload failed. Please check your internet connection and tap Retry.');
   }

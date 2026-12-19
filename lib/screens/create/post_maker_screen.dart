@@ -732,46 +732,66 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
   }) async {
     try {
       final uploadedUrls = <String>[];
-      final totalItems = photos.length + (videoPath != null ? 1 : 0);
+      final hasVideo = videoPath != null && videoPath.isNotEmpty;
+      final totalSlots = photos.length + (hasVideo ? 1 : 0);
+      final slotProgress = List<double>.filled(totalSlots == 0 ? 1 : totalSlots, 0.0);
 
-      for (int i = 0; i < photos.length; i++) {
-        final item = photos[i];
-        final url = await EnnvoMediaUploadService.instance.uploadFileBytes(
-          bytes: item.bytes,
-          filename: item.name,
-          pathPrefix: 'posts/photos',
-        );
-        uploadedUrls.add(url);
-        if (totalItems > 0) {
-          UploadProgressService.instance.updateProgress(
-            uploadId,
-            0.18 + (0.65 * ((i + 1) / totalItems)),
-            label: 'Uploading photo ${i + 1} of ${photos.length}...',
-          );
-        }
-      }
-
-      String? uploadedThumb;
-      if (videoPath != null && videoPath.isNotEmpty) {
+      void reportProgress(int slotIdx, double p, String label) {
+        if (totalSlots <= 0) return;
+        slotProgress[slotIdx] = p.clamp(0.0, 1.0);
+        final avg = slotProgress.fold<double>(0.0, (a, b) => a + b) / totalSlots;
         UploadProgressService.instance.updateProgress(
           uploadId,
-          0.55,
-          label: 'Uploading video...',
+          0.14 + (avg * 0.74),
+          label: label,
         );
-        final videoUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
-          filePath: videoPath,
-          filename: 'post_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
-          pathPrefix: 'posts/videos',
-        );
+      }
+
+      final photoFutures = <Future<String>>[
+        for (int i = 0; i < photos.length; i++)
+          EnnvoMediaUploadService.instance.uploadFileBytes(
+            bytes: photos[i].bytes,
+            filename: photos[i].name,
+            pathPrefix: 'posts/photos',
+            onProgress: (p) => reportProgress(
+              i,
+              p,
+              photos.length == 1
+                  ? 'Uploading photo...'
+                  : 'Uploading ${photos.length} photos...',
+            ),
+          ),
+      ];
+
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final videoFuture = hasVideo
+          ? EnnvoMediaUploadService.instance.uploadFilePath(
+              filePath: videoPath,
+              filename: 'post_video_$stamp.mp4',
+              pathPrefix: 'posts/videos',
+              onProgress: (p) => reportProgress(photos.length, p, 'Uploading video...'),
+            )
+          : null;
+      final coverFuture = hasVideo ? _autoGenerateVideoCoverUrlStatic(videoPath) : null;
+
+      final results = await Future.wait<dynamic>([
+        Future.wait<String>(photoFutures),
+        if (videoFuture != null) videoFuture else Future<String?>.value(null),
+        if (coverFuture != null) coverFuture else Future<String?>.value(null),
+      ]);
+
+      uploadedUrls.addAll(results[0] as List<String>);
+      final videoUrl = results[1] as String?;
+      String? uploadedThumb = results[2] as String?;
+      if (videoUrl != null && videoUrl.isNotEmpty) {
         uploadedUrls.add(videoUrl);
-        uploadedThumb = await _autoGenerateVideoCoverUrlStatic(videoPath);
-      } else if (uploadedUrls.isNotEmpty) {
+      } else if ((uploadedThumb == null || uploadedThumb.isEmpty) && uploadedUrls.isNotEmpty) {
         uploadedThumb = uploadedUrls.first;
       }
 
       UploadProgressService.instance.updateProgress(
         uploadId,
-        0.9,
+        0.92,
         label: 'Finishing post...',
       );
 

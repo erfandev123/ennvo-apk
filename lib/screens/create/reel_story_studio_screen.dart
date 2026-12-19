@@ -1045,10 +1045,18 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     }
   }
 
-  static Future<String> _uploadSourceStatic(String src, String prefix, String name) async {
+  static Future<String> _uploadSourceStatic(
+    String src,
+    String prefix,
+    String name, {
+    void Function(double progress)? onProgress,
+  }) async {
     final trimmed = src.trim();
     if (trimmed.isEmpty) return '';
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      onProgress?.call(1.0);
+      return trimmed;
+    }
     final comma = trimmed.indexOf(',');
     if (comma != -1 && trimmed.startsWith('data:image')) {
       final bytes = base64Decode(trimmed.substring(comma + 1));
@@ -1056,12 +1064,14 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         bytes: bytes,
         filename: name,
         pathPrefix: prefix,
+        onProgress: onProgress,
       );
     }
     return EnnvoMediaUploadService.instance.uploadFilePath(
       filePath: trimmed,
       filename: name,
       pathPrefix: prefix,
+      onProgress: onProgress,
     );
   }
 
@@ -1270,41 +1280,58 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         String uploadedMedia = '';
         String mediaType = 'text';
         String? storyThumb;
+        final stamp = DateTime.now().millisecondsSinceEpoch;
         if (photoDataUris.isNotEmpty) {
           uploadedMedia = await _uploadSourceStatic(
             photoDataUris.first,
             'stories/photos',
-            'story_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            'story_$stamp.jpg',
+            onProgress: (p) => UploadProgressService.instance.updateProgress(
+              uploadId,
+              0.12 + (p * 0.76),
+              label: 'Uploading Story...',
+            ),
           );
           mediaType = 'image';
         } else if (videoPath != null && videoPath.isNotEmpty) {
-          uploadedMedia = await EnnvoMediaUploadService.instance.uploadFilePath(
-            filePath: videoPath,
-            filename: 'story_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
-            pathPrefix: 'stories/videos',
-          );
           mediaType = 'video';
-          if (coverDataUri.isNotEmpty) {
-            storyThumb = await _uploadSourceStatic(
-              coverDataUri,
-              'stories/covers',
-              'story_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
-            );
-          } else {
-            storyThumb = await _autoGenerateVideoCoverUrlStatic(
-              videoPath,
-              prefix: 'stories/covers',
-            );
-          }
+          final coverFuture = coverDataUri.isNotEmpty
+              ? _uploadSourceStatic(
+                  coverDataUri,
+                  'stories/covers',
+                  'story_cover_$stamp.jpg',
+                ).then<String?>((v) => v.isEmpty ? null : v)
+              : _autoGenerateVideoCoverUrlStatic(
+                  videoPath,
+                  prefix: 'stories/covers',
+                );
+          final videoFuture = EnnvoMediaUploadService.instance.uploadFilePath(
+            filePath: videoPath,
+            filename: 'story_video_$stamp.mp4',
+            pathPrefix: 'stories/videos',
+            onProgress: (p) => UploadProgressService.instance.updateProgress(
+              uploadId,
+              0.12 + (p * 0.76),
+              label: 'Uploading Story video...',
+            ),
+          );
+          final results = await Future.wait<dynamic>([videoFuture, coverFuture]);
+          uploadedMedia = results[0] as String;
+          storyThumb = results[1] as String?;
         } else if (coverDataUri.isNotEmpty) {
           uploadedMedia = await _uploadSourceStatic(
             coverDataUri,
             'stories/covers',
-            'story_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            'story_cover_$stamp.jpg',
+            onProgress: (p) => UploadProgressService.instance.updateProgress(
+              uploadId,
+              0.12 + (p * 0.76),
+              label: 'Uploading Story...',
+            ),
           );
           mediaType = 'image';
         }
-        UploadProgressService.instance.updateProgress(uploadId, 0.85, label: 'Finishing Story...');
+        UploadProgressService.instance.updateProgress(uploadId, 0.9, label: 'Finishing Story...');
 
         await FeedService.instance.createStory(
           user: user,
@@ -1320,48 +1347,78 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         );
       } else {
         final uploadedMedia = <String>[];
-        if (videoPath != null && videoPath.isNotEmpty) {
-          UploadProgressService.instance.updateProgress(uploadId, 0.35, label: 'Uploading reel video...');
-          final vUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
-            filePath: videoPath,
-            filename: 'reel_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
-            pathPrefix: 'reels/videos',
-          );
-          uploadedMedia.add(vUrl);
-        }
-        UploadProgressService.instance.updateProgress(uploadId, 0.55);
-
-        for (int i = 0; i < photoDataUris.length; i++) {
-          final pUrl = await _uploadSourceStatic(
-            photoDataUris[i],
-            'reels/photos',
-            'reel_photo_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
-          );
-          if (pUrl.isNotEmpty) uploadedMedia.add(pUrl);
-          UploadProgressService.instance.updateProgress(
-            uploadId,
-            0.55 + (0.28 * ((i + 1) / photoDataUris.length)),
-            label: 'Uploading photo ${i + 1}...',
-          );
-        }
-
         String? uploadedThumb;
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        final hasVideo = videoPath != null && videoPath.isNotEmpty;
+
+        Future<String?>? coverFuture;
         if (coverDataUri.isNotEmpty) {
-          uploadedThumb = await _uploadSourceStatic(
+          coverFuture = _uploadSourceStatic(
             coverDataUri,
             'reels/covers',
-            'reel_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
-          );
-        } else if (videoPath != null && videoPath.isNotEmpty) {
-          uploadedThumb = await _autoGenerateVideoCoverUrlStatic(
+            'reel_cover_$stamp.jpg',
+          ).then<String?>((v) => v.isEmpty ? null : v);
+        } else if (hasVideo) {
+          coverFuture = _autoGenerateVideoCoverUrlStatic(
             videoPath,
             prefix: 'reels/covers',
           );
-        } else if (uploadedMedia.isNotEmpty && !uploadedMedia.first.toLowerCase().contains('.mp4')) {
+        }
+
+        final videoFuture = hasVideo
+            ? EnnvoMediaUploadService.instance.uploadFilePath(
+                filePath: videoPath,
+                filename: 'reel_video_$stamp.mp4',
+                pathPrefix: 'reels/videos',
+                onProgress: (p) => UploadProgressService.instance.updateProgress(
+                  uploadId,
+                  0.12 + (p * 0.74),
+                  label: 'Uploading Reel video...',
+                ),
+              )
+            : null;
+
+        final photoProgress = List<double>.filled(photoDataUris.length, 0.0);
+        final photoFutures = <Future<String>>[
+          for (int i = 0; i < photoDataUris.length; i++)
+            _uploadSourceStatic(
+              photoDataUris[i],
+              'reels/photos',
+              'reel_photo_${stamp}_$i.jpg',
+              onProgress: (p) {
+                photoProgress[i] = p;
+                final avg = photoProgress.fold<double>(0.0, (a, b) => a + b) /
+                    photoDataUris.length;
+                UploadProgressService.instance.updateProgress(
+                  uploadId,
+                  0.12 + (avg * 0.74),
+                  label: 'Uploading Reel photos...',
+                );
+              },
+            ),
+        ];
+
+        final waitList = await Future.wait<dynamic>([
+          if (videoFuture != null) videoFuture else Future<String?>.value(null),
+          if (coverFuture != null) coverFuture else Future<String?>.value(null),
+          Future.wait<String>(photoFutures),
+        ]);
+
+        final vUrl = waitList[0] as String?;
+        if (vUrl != null && vUrl.isNotEmpty) {
+          uploadedMedia.add(vUrl);
+        }
+        uploadedThumb = waitList[1] as String?;
+        final pUrls = waitList[2] as List<String>;
+        uploadedMedia.addAll(pUrls.where((u) => u.isNotEmpty));
+
+        if ((uploadedThumb == null || uploadedThumb.isEmpty) &&
+            uploadedMedia.isNotEmpty &&
+            !uploadedMedia.first.toLowerCase().contains('.mp4')) {
           uploadedThumb = uploadedMedia.first;
         }
 
-        UploadProgressService.instance.updateProgress(uploadId, 0.9, label: 'Publishing Reel...');
+        UploadProgressService.instance.updateProgress(uploadId, 0.92, label: 'Publishing Reel...');
         final fallbackText = cleanTitle.isNotEmpty
             ? cleanTitle
             : (overlayText.isNotEmpty ? overlayText : '#ennvo #reels');

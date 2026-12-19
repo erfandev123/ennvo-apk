@@ -6,6 +6,7 @@ import '../utils/discovery_logic.dart';
 import 'app_prefs_service.dart';
 import 'chat_service.dart';
 import 'local_push_notification_service.dart';
+import 'push_gateway_service.dart';
 import 'user_service.dart';
 
 class EnnvoInAppBanner {
@@ -14,6 +15,7 @@ class EnnvoInAppBanner {
   final String title;
   final String body;
   final String avatarUrl;
+  final String? previewUrl;
   final String? conversationId;
   final ChatConversation? conversation;
   final String? peerUid;
@@ -26,6 +28,7 @@ class EnnvoInAppBanner {
     required this.title,
     required this.body,
     required this.avatarUrl,
+    this.previewUrl,
     this.conversationId,
     this.conversation,
     this.peerUid,
@@ -40,6 +43,9 @@ class InAppNotificationService {
 
   final ValueNotifier<EnnvoInAppBanner?> activeBanner = ValueNotifier<EnnvoInAppBanner?>(null);
   final ValueNotifier<CallSession?> activeIncomingCall = ValueNotifier<CallSession?>(null);
+
+  bool _isAppInForeground = true;
+  bool get isAppInForeground => _isAppInForeground;
 
   String? _activeUid;
   EnnvoUser? _activeUser;
@@ -60,10 +66,15 @@ class InAppNotificationService {
 
   ChatConversation? conversationById(String conversationId) => _cachedConvsById[conversationId];
 
+  void setAppInForeground(bool inForeground) {
+    _isAppInForeground = inForeground;
+  }
+
   void dismissIncomingCall(String callId) {
     if (activeIncomingCall.value?.id == callId) {
       activeIncomingCall.value = null;
     }
+    unawaited(LocalPushNotificationService.instance.cancelNotification(callId.hashCode));
   }
 
   void setActiveConversation(String? conversationId) {
@@ -95,6 +106,9 @@ class InAppNotificationService {
     _seenNotifIds.clear();
     _announcedCallIds.clear();
 
+    // Ask notification permission strictly AFTER user logs in & sync FCM token
+    unawaited(PushGatewayService.instance.registerForUser(user.uid));
+
     _convSub = ChatService.instance.subscribeConversations(user.uid).listen(
       (convs) => _handleConversations(convs, user.uid),
       onError: (_) {},
@@ -108,7 +122,9 @@ class InAppNotificationService {
     _callSub = ChatService.instance.subscribeIncomingCalls(user.uid).listen(
       (call) {
         if (call == null || !call.isRinging) {
-          if (activeIncomingCall.value != null) {
+          final prev = activeIncomingCall.value;
+          if (prev != null) {
+            unawaited(LocalPushNotificationService.instance.cancelNotification(prev.id.hashCode));
             activeIncomingCall.value = null;
           }
           return;
@@ -120,15 +136,32 @@ class InAppNotificationService {
           return;
         }
         if (!AppPrefsService.instance.notifCalls) return;
+
+        final display = resolveNotificationDisplayMode(
+          isAppInForeground: _isAppInForeground,
+          notifInAppEnabled: true,
+          isActiveConversation: false,
+          kindEnabled: AppPrefsService.instance.notifCalls,
+        );
+
         activeIncomingCall.value = call;
-        if (_announcedCallIds.add(call.id)) {
+        if (display.showSystemPush && _announcedCallIds.add(call.id)) {
+          final callPayload = 'call:${[
+            Uri.encodeComponent(call.id),
+            Uri.encodeComponent(call.conversationId),
+            Uri.encodeComponent(call.callerId),
+            Uri.encodeComponent(call.callerName),
+            Uri.encodeComponent(call.callerAvatar),
+            call.isVideo ? '1' : '0',
+          ].join('|')}';
           unawaited(
             LocalPushNotificationService.instance.showNotification(
               id: call.id.hashCode,
               title: call.callerName,
               body: call.isVideo ? 'Incoming video call...' : 'Incoming voice call...',
               kind: 'call',
-              payload: 'call:${call.id}|${call.conversationId}',
+              avatarUrl: call.callerAvatar,
+              payload: callPayload,
             ),
           );
         }
@@ -163,7 +196,6 @@ class InAppNotificationService {
       if (prev == sig) continue;
       if (c.lastSenderId.isEmpty || c.lastSenderId == myUid) continue;
       if (c.isMutedFor(myUid)) continue;
-      if (_activeConversationId == c.id) continue;
       if (c.unreadFor(myUid) <= 0 && prev != null) continue;
 
       if (meLive != null) {
@@ -174,35 +206,48 @@ class InAppNotificationService {
         }
       }
 
+      final display = resolveNotificationDisplayMode(
+        isAppInForeground: _isAppInForeground,
+        notifInAppEnabled: prefs.notifInApp,
+        isActiveConversation: _activeConversationId == c.id,
+        kindEnabled: prefs.notifMessages,
+      );
+      if (!display.showInAppBanner && !display.showSystemPush) continue;
+
       final senderName = c.isGroup
           ? (c.groupName?.isNotEmpty == true ? c.groupName! : 'Group Chat')
           : c.displayTitle(myUid);
 
       final msgBody = c.lastMessage.isNotEmpty ? c.lastMessage : 'Sent a new message';
-      if (prefs.notifInApp) {
+      final avatarUrl = c.displayAvatar(myUid);
+      final peerUid = c.isGroup ? '' : c.otherParticipantId(myUid);
+
+      if (display.showInAppBanner) {
         showBanner(
           EnnvoInAppBanner(
             id: 'msg-${c.id}-${DateTime.now().millisecondsSinceEpoch}',
             kind: 'message',
             title: senderName,
             body: msgBody,
-            avatarUrl: c.displayAvatar(myUid),
+            avatarUrl: avatarUrl,
             conversationId: c.id,
             conversation: c,
-            peerUid: c.isGroup ? null : c.otherParticipantId(myUid),
+            peerUid: peerUid.isNotEmpty ? peerUid : null,
             createdAt: DateTime.now(),
           ),
         );
+      } else if (display.showSystemPush) {
+        unawaited(
+          LocalPushNotificationService.instance.showNotification(
+            id: c.id.hashCode,
+            title: senderName,
+            body: msgBody,
+            kind: 'message',
+            avatarUrl: avatarUrl,
+            payload: 'msg:${c.id}|$peerUid',
+          ),
+        );
       }
-      unawaited(
-        LocalPushNotificationService.instance.showNotification(
-          id: c.id.hashCode,
-          title: senderName,
-          body: msgBody,
-          kind: 'message',
-          payload: 'msg:${c.id}',
-        ),
-      );
       break;
     }
   }
@@ -233,12 +278,21 @@ class InAppNotificationService {
       if (!isPureActivityNotificationType(n.type)) continue;
       if (meLive != null && meLive.blockedUserIds.contains(n.actorId)) continue;
 
+      final display = resolveNotificationDisplayMode(
+        isAppInForeground: _isAppInForeground,
+        notifInAppEnabled: prefs.notifInApp,
+        isActiveConversation: false,
+        kindEnabled: prefs.notifSocial,
+      );
+      if (!display.showInAppBanner && !display.showSystemPush) continue;
+
       final desc = formatActivityBody(
         type: n.type,
         targetType: n.targetType,
         content: n.content,
       );
-      if (prefs.notifInApp) {
+
+      if (display.showInAppBanner) {
         showBanner(
           EnnvoInAppBanner(
             id: 'act-${n.id}',
@@ -246,26 +300,39 @@ class InAppNotificationService {
             title: n.actorName,
             body: desc,
             avatarUrl: n.actorAvatar,
+            previewUrl: n.postMedia,
             activity: n,
             createdAt: DateTime.now(),
           ),
         );
+      } else if (display.showSystemPush) {
+        unawaited(
+          LocalPushNotificationService.instance.showNotification(
+            id: n.id.hashCode,
+            title: n.actorName,
+            body: desc,
+            kind: 'activity',
+            avatarUrl: n.actorAvatar,
+            payload: encodeActivityNotificationPayload(
+              type: n.type,
+              targetType: n.targetType,
+              postId: n.postId ?? '',
+              actorId: n.actorId,
+              actorName: n.actorName,
+              actorAvatar: n.actorAvatar,
+              commentId: n.commentId ?? '',
+              parentId: n.parentId ?? '',
+              postMedia: n.postMedia ?? '',
+            ),
+          ),
+        );
       }
-      unawaited(
-        LocalPushNotificationService.instance.showNotification(
-          id: n.id.hashCode,
-          title: n.actorName,
-          body: desc,
-          kind: 'activity',
-          payload: 'act:${n.postId ?? n.actorId}',
-        ),
-      );
       break;
     }
   }
 
   void showBanner(EnnvoInAppBanner banner) {
-    if (!AppPrefsService.instance.notifInApp) return;
+    if (!AppPrefsService.instance.notifInApp || !_isAppInForeground) return;
     _dismissTimer?.cancel();
     activeBanner.value = banner;
     _dismissTimer = Timer(const Duration(seconds: 4), () {
@@ -281,8 +348,12 @@ class InAppNotificationService {
   }
 
   void stop() {
+    final prevUid = _activeUid;
     _activeUid = null;
     _activeUser = null;
+    if (prevUid != null && prevUid.isNotEmpty) {
+      unawaited(PushGatewayService.instance.unregisterOnSignOut(prevUid));
+    }
     _convSub?.cancel();
     _convSub = null;
     _notifSub?.cancel();

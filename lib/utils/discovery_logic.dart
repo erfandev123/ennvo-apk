@@ -1212,3 +1212,111 @@ String formatFriendlyFirestoreError(
   }
   return fallback;
 }
+
+/// Decides whether an incoming event should render an in-app banner, a status-bar
+/// push notification, or neither (Instagram/TikTok/WhatsApp foreground separation).
+({bool showInAppBanner, bool showSystemPush}) resolveNotificationDisplayMode({
+  required bool isAppInForeground,
+  required bool notifInAppEnabled,
+  required bool isActiveConversation,
+  required bool kindEnabled,
+}) {
+  if (!kindEnabled || isActiveConversation) {
+    return (showInAppBanner: false, showSystemPush: false);
+  }
+  if (isAppInForeground) {
+    return (showInAppBanner: notifInAppEnabled, showSystemPush: false);
+  }
+  return (showInAppBanner: false, showSystemPush: true);
+}
+
+/// Story comments/replies overlaid on the story screen are visible strictly to the owner.
+bool shouldShowStoryCommentsOnScreen({
+  required String storyAuthorId,
+  required String viewerUid,
+}) {
+  final author = storyAuthorId.trim();
+  final viewer = viewerUid.trim();
+  if (author.isEmpty || viewer.isEmpty) return false;
+  return author == viewer;
+}
+
+/// Computes Messages list right-side time & unread badge ordering:
+/// when unread > 0, time sits LEFT of the unread counter and text is bold;
+/// when unread == 0 (seen), counter disappears and time moves to the right edge.
+({bool isBold, bool showCounter, bool timeLeftOfCounter}) resolveConversationRowState({
+  required int unreadCount,
+}) {
+  final hasUnread = unreadCount > 0;
+  return (
+    isBold: hasUnread,
+    showCounter: hasUnread,
+    timeLeftOfCounter: hasUnread,
+  );
+}
+
+/// Builds a pipe-safe URI-encoded payload string for Activity notifications so tapping
+/// navigates straight to the exact reel, post, comment, or profile.
+String encodeActivityNotificationPayload({
+  required String type,
+  String targetType = '',
+  String postId = '',
+  String actorId = '',
+  String actorName = '',
+  String actorAvatar = '',
+  String commentId = '',
+  String parentId = '',
+  String postMedia = '',
+}) {
+  final parts = [
+    Uri.encodeComponent(type),
+    Uri.encodeComponent(targetType),
+    Uri.encodeComponent(postId),
+    Uri.encodeComponent(actorId),
+    Uri.encodeComponent(actorName),
+    Uri.encodeComponent(actorAvatar),
+    Uri.encodeComponent(commentId),
+    Uri.encodeComponent(parentId),
+    Uri.encodeComponent(postMedia),
+  ];
+  return 'act:${parts.join('|')}';
+}
+
+Map<String, String> decodeActivityNotificationPayload(String raw) {
+  final stripped = raw.startsWith('act:') ? raw.substring(4) : raw;
+  final parts = stripped.split('|');
+  String safeGet(int i) {
+    if (i >= parts.length) return '';
+    try {
+      return Uri.decodeComponent(parts[i]);
+    } catch (_) {
+      return parts[i];
+    }
+  }
+
+  if (parts.length <= 1) {
+    return {
+      'type': '',
+      'targetType': '',
+      'postId': safeGet(0),
+      'actorId': '',
+      'actorName': '',
+      'actorAvatar': '',
+      'commentId': '',
+      'parentId': '',
+      'postMedia': '',
+    };
+  }
+  return {
+    'type': safeGet(0),
+    'targetType': safeGet(1),
+    'postId': safeGet(2),
+    'actorId': safeGet(3),
+    'actorName': safeGet(4),
+    'actorAvatar': safeGet(5),
+    'commentId': safeGet(6),
+    'parentId': safeGet(7),
+    'postMedia': safeGet(8),
+  };
+}
+

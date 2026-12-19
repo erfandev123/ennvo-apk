@@ -8,6 +8,7 @@ import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
 import 'auth_service.dart';
+import 'push_gateway_service.dart';
 import 'user_service.dart';
 
 class ChatService {
@@ -18,6 +19,7 @@ class ChatService {
   List<String> _cachedRecentPeerIds = const [];
   final ValueNotifier<Set<String>> clearedActivityIds = ValueNotifier<Set<String>>(const {});
   final ValueNotifier<Set<String>> clearedUnreadConvIds = ValueNotifier<Set<String>>(const {});
+  final Map<String, int> _clearedConvAtMs = {};
 
   List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
 
@@ -25,6 +27,7 @@ class ChatService {
     _cachedRecentPeerIds = const [];
     clearedActivityIds.value = const {};
     clearedUnreadConvIds.value = const {};
+    _clearedConvAtMs.clear();
   }
 
   void markActivityIdsCleared(Iterable<String> ids) {
@@ -36,8 +39,33 @@ class ChatService {
 
   void markConversationUnreadCleared(String conversationId) {
     if (conversationId.isEmpty) return;
+    _clearedConvAtMs[conversationId] = DateTime.now().millisecondsSinceEpoch;
     if (!clearedUnreadConvIds.value.contains(conversationId)) {
       clearedUnreadConvIds.value = {...clearedUnreadConvIds.value, conversationId};
+    }
+  }
+
+  void _reconcileClearedUnread(List<ChatConversation> convs, String myUid) {
+    if (clearedUnreadConvIds.value.isEmpty) return;
+    Set<String>? next;
+    for (final c in convs) {
+      if (!clearedUnreadConvIds.value.contains(c.id)) continue;
+      final clearedAt = _clearedConvAtMs[c.id] ?? 0;
+      final updatedMs = c.updatedAt?.millisecondsSinceEpoch ?? 0;
+      final hasNewIncoming = c.unreadFor(myUid) > 0 &&
+          c.lastSenderId.isNotEmpty &&
+          c.lastSenderId != myUid &&
+          updatedMs > clearedAt + 200;
+      if (hasNewIncoming || c.unreadFor(myUid) == 0) {
+        next ??= Set<String>.from(clearedUnreadConvIds.value);
+        next.remove(c.id);
+        if (hasNewIncoming) {
+          _clearedConvAtMs.remove(c.id);
+        }
+      }
+    }
+    if (next != null) {
+      clearedUnreadConvIds.value = next;
     }
   }
 
@@ -137,6 +165,7 @@ class ChatService {
         return tb.compareTo(ta);
       });
       _recordRecentPeers(list, userId);
+      _reconcileClearedUnread(list, userId);
       _saveCachedConversations(userId, list);
       return list;
     });
@@ -432,50 +461,7 @@ class ChatService {
       for (final rid in recipientIdsForUnread) 'unreadCount.$rid': FieldValue.increment(1),
     };
 
-    try {
-      await convRef.update(updateData).timeout(const Duration(seconds: 8));
-    } on FirebaseException catch (e) {
-      if (e.code != 'not-found') rethrow;
-      final peerUser = effectiveRecipient.isNotEmpty
-          ? UserService.instance.liveUsers.value[effectiveRecipient]
-          : null;
-      final participants = isGroup && (conversation?.participantIds.isNotEmpty ?? false)
-          ? conversation!.participantIds
-          : (<String>[
-              sender.uid,
-              if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient,
-            ]..sort());
-      final names = <String, String>{
-        if (conversation != null) ...conversation.participantNames,
-        sender.uid: sender.name,
-        if (peerUser != null) effectiveRecipient: peerUser.name,
-      };
-      final avatars = <String, String>{
-        if (conversation != null) ...conversation.participantAvatars,
-        sender.uid: sender.avatar,
-        if (peerUser != null) effectiveRecipient: peerUser.avatar,
-      };
-      await convRef.set({
-        if (participants.length >= 2) 'participantIds': participants,
-        if (participants.length >= 2) 'participants': participants,
-        'participantNames': names,
-        'participantAvatars': avatars,
-        'lastMessage': preview,
-        'lastMessageType': type,
-        'lastSenderId': sender.uid,
-        'isGroup': isGroup,
-        if (conversation?.groupName != null) 'groupName': conversation!.groupName,
-        'lastMessageTime': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-        'createdAt': FieldValue.serverTimestamp(),
-        'unreadCount': {
-          sender.uid: 0,
-          for (final rid in recipientIdsForUnread) rid: 1,
-        },
-      }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
-    }
-
-    await msgRef.set({
+    final msgPayload = <String, dynamic>{
       'senderId': sender.uid,
       'type': type,
       'content': clean,
@@ -500,7 +486,71 @@ class ChatService {
       'seenBy': const <String>[],
       'status': 'sent',
       'createdAt': FieldValue.serverTimestamp(),
-    }).timeout(const Duration(seconds: 8));
+    };
+
+    Future<void> upsertConvDoc() async {
+      try {
+        await convRef.update(updateData).timeout(const Duration(seconds: 7));
+      } on FirebaseException catch (e) {
+        if (e.code != 'not-found') rethrow;
+        final peerUser = effectiveRecipient.isNotEmpty
+            ? UserService.instance.liveUsers.value[effectiveRecipient]
+            : null;
+        final participants = isGroup && (conversation?.participantIds.isNotEmpty ?? false)
+            ? conversation!.participantIds
+            : (<String>[
+                sender.uid,
+                if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient,
+              ]..sort());
+        final names = <String, String>{
+          if (conversation != null) ...conversation.participantNames,
+          sender.uid: sender.name,
+          if (peerUser != null) effectiveRecipient: peerUser.name,
+        };
+        final avatars = <String, String>{
+          if (conversation != null) ...conversation.participantAvatars,
+          sender.uid: sender.avatar,
+          if (peerUser != null) effectiveRecipient: peerUser.avatar,
+        };
+        await convRef.set({
+          if (participants.length >= 2) 'participantIds': participants,
+          if (participants.length >= 2) 'participants': participants,
+          'participantNames': names,
+          'participantAvatars': avatars,
+          'lastMessage': preview,
+          'lastMessageType': type,
+          'lastSenderId': sender.uid,
+          'isGroup': isGroup,
+          if (conversation?.groupName != null) 'groupName': conversation!.groupName,
+          'lastMessageTime': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+          'unreadCount': {
+            sender.uid: 0,
+            for (final rid in recipientIdsForUnread) rid: 1,
+          },
+        }, SetOptions(merge: true)).timeout(const Duration(seconds: 7));
+      }
+    }
+
+    // Write message and update conversation preview/unread concurrently for near-zero lag
+    await Future.wait([
+      msgRef.set(msgPayload).timeout(const Duration(seconds: 7)),
+      upsertConvDoc(),
+    ]);
+
+    // Non-blocking remote push wakeup (WhatsApp-style: body = message text only)
+    for (final rid in recipientIdsForUnread) {
+      PushGatewayService.instance.notifyUser(
+        targetUserId: rid,
+        type: 'message',
+        title: sender.name,
+        body: preview,
+        messageType: type,
+        avatar: sender.avatar,
+        convId: conversationId,
+      );
+    }
   }
 
   String _inferDirectPeerId(String conversationId, String myUid) {
@@ -1004,6 +1054,18 @@ class ChatService {
       'receiverName': recipient.name,
       'receiverAvatar': recipient.avatar,
     }).timeout(const Duration(seconds: 8));
+
+    PushGatewayService.instance.notifyUser(
+      targetUserId: recipient.uid,
+      type: 'call',
+      name: caller.name,
+      title: caller.name,
+      body: isVideo ? 'Incoming video call...' : 'Incoming voice call...',
+      avatar: caller.avatar,
+      callType: isVideo ? 'video' : 'audio',
+      callId: docRef.id,
+      convId: conversationId,
+    );
     return docRef.id;
   }
 
