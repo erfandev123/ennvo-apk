@@ -1,16 +1,20 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../main.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/feed_service.dart';
+import '../../services/offline_media_cache_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/upload_progress_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
@@ -96,6 +100,23 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   @override
   void didUpdateWidget(covariant FeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUser.uid != widget.currentUser.uid) {
+      _postsSub?.cancel();
+      _storiesSub?.cancel();
+      _followingSub?.cancel();
+      _focusDebounce?.cancel();
+      EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('feed_');
+      setState(() {
+        _posts = [];
+        _stories = [];
+        _followingIds = {};
+        _focusedPostId = null;
+        _visibleCount = 8;
+        _loading = true;
+      });
+      _init();
+      return;
+    }
     if (oldWidget.isScreenVisible != widget.isScreenVisible) {
       if (!widget.isScreenVisible) {
         _focusDebounce?.cancel();
@@ -176,6 +197,24 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     }
   }
 
+  void _precacheStories(List<StoryItem> items) {
+    if (!mounted || items.isEmpty) return;
+    final videoUrls = <String>[];
+    for (final s in items.take(8)) {
+      final thumb = (s.thumbnailUrl ?? '').trim();
+      final preview = s.isVideo ? thumb : (s.mediaUrl.isNotEmpty ? s.mediaUrl : thumb);
+      if (preview.startsWith('http')) {
+        unawaited(precacheImage(CachedNetworkImageProvider(preview), context));
+      }
+      if (s.isVideo && s.mediaUrl.startsWith('http')) {
+        videoUrls.add(s.mediaUrl);
+      }
+    }
+    if (videoUrls.isNotEmpty) {
+      OfflineMediaCacheService.instance.precacheBatch(videoUrls, maxCount: 2);
+    }
+  }
+
   Future<void> _init() async {
     final results = await Future.wait([
       FeedService.instance.loadCachedFeedPosts(),
@@ -192,6 +231,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
         _stories = cachedStories.isNotEmpty ? cachedStories : FeedService.fallbackStories;
         _loading = false;
       });
+      _precacheStories(_stories);
       WidgetsBinding.instance.addPostFrameCallback((_) => _evaluateFrontPost());
     }
 
@@ -204,6 +244,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     _storiesSub = FeedService.instance.subscribeStories().listen((items) {
       if (!mounted) return;
       setState(() => _stories = items);
+      _precacheStories(items);
     }, onError: (_) {});
 
     _followingSub = ReelsService.instance
@@ -284,9 +325,26 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final allVisible = _posts
+    final liveUsers = UserService.instance.liveUsers.value;
+    final visibleStories = _stories.where((s) {
+      if (widget.currentUser.blockedUserIds.contains(s.authorId)) return false;
+      final author = liveUsers[s.authorId];
+      if (author != null) {
+        if (author.isDeactivated) return false;
+        if (author.blockedUserIds.contains(widget.currentUser.uid)) return false;
+      }
+      return true;
+    }).toList();
+    final unhidden = _posts
         .where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private')
         .toList();
+    final allVisible = rankFeedPosts(
+      posts: unhidden,
+      viewer: widget.currentUser,
+      followingIds: _followingIds,
+      liveUsers: liveUsers,
+      filterSensitive: AppPrefsService.instance.sensitiveFilter,
+    );
     final visiblePosts = allVisible.take(_visibleCount).toList();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -495,7 +553,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                         child: ListView.separated(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                           scrollDirection: Axis.horizontal,
-                          itemCount: _stories.length + 1,
+                          itemCount: visibleStories.length + 1,
                           separatorBuilder: (_, __) => const SizedBox(width: 11),
                           itemBuilder: (context, idx) {
                             if (idx == 0) {
@@ -504,13 +562,13 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                                 child: _AddStoryCard(currentUser: widget.currentUser, isDark: isDark),
                               );
                             }
-                            final story = _stories[idx - 1];
+                            final story = visibleStories[idx - 1];
                             return GestureDetector(
                               onTap: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) => StoryViewerScreen(
-                                      stories: _stories,
+                                      stories: visibleStories,
                                       initialIndex: idx - 1,
                                       currentUser: widget.currentUser,
                                     ),
@@ -531,7 +589,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.only(top: 2, bottom: 96),
+                      padding: const EdgeInsets.only(top: 2, bottom: 108),
                       sliver: SliverList.builder(
                         itemCount: visiblePosts.length + (visiblePosts.length < allVisible.length ? 1 : 0),
                         itemBuilder: (context, idx) {
@@ -666,6 +724,8 @@ class _StorySquircleCard extends StatelessWidget {
         final liveAuthor = liveMap[story.authorId];
         final authorName = liveAuthor?.name ?? story.authorName;
         final authorAvatar = liveAuthor?.avatar ?? story.authorAvatar;
+        final thumb = (story.thumbnailUrl ?? '').trim();
+        final previewSource = story.isVideo ? thumb : (story.mediaUrl.isNotEmpty ? story.mediaUrl : thumb);
         return ClipRRect(
           borderRadius: BorderRadius.circular(26),
           child: SizedBox(
@@ -674,9 +734,9 @@ class _StorySquircleCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (story.mediaUrl.isNotEmpty)
+                if (previewSource.isNotEmpty)
                   EnnvoMediaImage(
-                    source: story.mediaUrl,
+                    source: previewSource,
                     fit: BoxFit.cover,
                     memCacheWidth: 480,
                     errorWidget: (_) => const ColoredBox(color: EnnvoColors.royalBlue),
@@ -693,7 +753,7 @@ class _StorySquircleCard extends StatelessWidget {
                     alignment: Alignment.center,
                     padding: const EdgeInsets.all(10),
                     child: Text(
-                      story.text,
+                      story.text.isNotEmpty ? story.text : (story.isVideo ? 'Video Story' : ''),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,

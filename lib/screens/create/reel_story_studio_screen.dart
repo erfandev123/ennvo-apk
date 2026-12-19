@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:camera/camera.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1206,6 +1207,42 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     );
   }
 
+  static Future<String?> _autoGenerateVideoCoverUrlStatic(
+    String videoPath, {
+    required String prefix,
+  }) async {
+    final cleanPath = videoPath.trim();
+    if (cleanPath.isEmpty) return null;
+    final tmpThumb = File(
+      '${Directory.systemTemp.path}/ennvo_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+    );
+    try {
+      final plugin = FcNativeVideoThumbnail();
+      final ok = await plugin.saveThumbnailToFile(
+        srcFile: cleanPath,
+        destFile: tmpThumb.path,
+        width: 720,
+        height: 1280,
+        quality: 85,
+      );
+      if (!ok || !await tmpThumb.exists()) return null;
+      final bytes = await tmpThumb.readAsBytes();
+      if (bytes.isEmpty) return null;
+      return await EnnvoMediaUploadService.instance.uploadFileBytes(
+        bytes: bytes,
+        filename: 'auto_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        pathPrefix: prefix,
+        mimeTypeHint: 'image/jpeg',
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        if (await tmpThumb.exists()) await tmpThumb.delete();
+      } catch (_) {}
+    }
+  }
+
   static Future<void> _executeBackgroundStudioUpload({
     required String uploadId,
     required EnnvoUser user,
@@ -1232,6 +1269,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       if (targetKind == 'Story') {
         String uploadedMedia = '';
         String mediaType = 'text';
+        String? storyThumb;
         if (photoDataUris.isNotEmpty) {
           uploadedMedia = await _uploadSourceStatic(
             photoDataUris.first,
@@ -1246,6 +1284,18 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
             pathPrefix: 'stories/videos',
           );
           mediaType = 'video';
+          if (coverDataUri.isNotEmpty) {
+            storyThumb = await _uploadSourceStatic(
+              coverDataUri,
+              'stories/covers',
+              'story_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            );
+          } else {
+            storyThumb = await _autoGenerateVideoCoverUrlStatic(
+              videoPath,
+              prefix: 'stories/covers',
+            );
+          }
         } else if (coverDataUri.isNotEmpty) {
           uploadedMedia = await _uploadSourceStatic(
             coverDataUri,
@@ -1261,6 +1311,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           text: cleanTitle.isNotEmpty ? cleanTitle : overlayText,
           mediaUrl: uploadedMedia,
           mediaType: mediaType,
+          thumbnailUrl: storyThumb,
           bgColor: bgHex,
           songTitle: songTitle.isNotEmpty ? songTitle : null,
           songUrl: songUrl.isNotEmpty ? songUrl : null,
@@ -1301,6 +1352,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
             'reels/covers',
             'reel_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
           );
+        } else if (videoPath != null && videoPath.isNotEmpty) {
+          uploadedThumb = await _autoGenerateVideoCoverUrlStatic(
+            videoPath,
+            prefix: 'reels/covers',
+          );
         } else if (uploadedMedia.isNotEmpty && !uploadedMedia.first.toLowerCase().contains('.mp4')) {
           uploadedThumb = uploadedMedia.first;
         }
@@ -1309,6 +1365,11 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         final fallbackText = cleanTitle.isNotEmpty
             ? cleanTitle
             : (overlayText.isNotEmpty ? overlayText : '#ennvo #reels');
+        final resolvedCategory = autoCategorizeContent(
+          text: fallbackText,
+          songTitle: songTitle,
+          currentCategory: category,
+        );
 
         await FeedService.instance.createPost(
           user: user,
@@ -1316,7 +1377,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           type: 'reel',
           mediaUrls: uploadedMedia,
           thumbnailUrl: uploadedThumb,
-          category: category,
+          category: resolvedCategory,
           privacy: privacy,
           songTitle: songTitle.isNotEmpty ? songTitle : null,
           songArtist: songArtist.isNotEmpty ? songArtist : user.name,

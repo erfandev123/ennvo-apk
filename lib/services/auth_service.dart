@@ -6,6 +6,12 @@ import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
 import '../utils/ennvo_formatters.dart';
 import 'account_switcher_service.dart';
+import 'app_prefs_service.dart';
+import 'chat_service.dart';
+import 'feed_service.dart';
+import 'in_app_notification_service.dart';
+import 'reels_service.dart';
+import 'search_service.dart';
 import 'user_service.dart';
 
 class GoogleSignInPendingOnboarding {
@@ -40,11 +46,22 @@ class AuthService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
 
+  Future<void> _clearAllCachesOnAccountBoundary() async {
+    ChatService.instance.clearSessionMemory();
+    SearchService.instance.clearSessionMemory();
+    UserService.instance.clearSessionMemory();
+    ReelsService.instance.clearSessionMemory();
+    AppPrefsService.instance.clearSession();
+    InAppNotificationService.instance.stop();
+    await FeedService.instance.clearSessionMemory();
+  }
+
   Future<EnnvoUser?> getCachedUser() async {
     final prefs = await SharedPreferences.getInstance();
     final user = EnnvoUser.fromJsonString(prefs.getString(_cachedUserKey));
     if (user != null) {
       UserService.instance.publishUser(user);
+      AppPrefsService.instance.loadForUser(user);
     }
     return user;
   }
@@ -59,6 +76,7 @@ class AuthService {
   }
 
   Future<EnnvoUser> switchAccount(EnnvoUser target) async {
+    await _clearAllCachesOnAccountBoundary();
     var resolved = target;
     if (!target.isDemo) {
       try {
@@ -71,6 +89,7 @@ class AuthService {
       } catch (_) {}
     }
     await saveCachedUser(resolved);
+    await AppPrefsService.instance.loadForUser(resolved);
     return resolved;
   }
 
@@ -146,8 +165,16 @@ class AuthService {
       EnnvoUser user;
       if (docSnap.exists) {
         user = EnnvoUser.fromDoc(docSnap);
-        if (!user.hasPassword) {
-          await userRef.set({'hasPassword': true}, SetOptions(merge: true));
+        final updates = <String, dynamic>{};
+        if (!user.hasPassword) updates['hasPassword'] = true;
+        if (user.isDeactivated) {
+          updates['deactivated'] = false;
+          updates['isDeactivated'] = false;
+          updates['isOnline'] = true;
+          user = user.copyWith(isDeactivated: false, isOnline: true);
+        }
+        if (updates.isNotEmpty) {
+          await userRef.set(updates, SetOptions(merge: true));
         }
       } else if (foundDoc != null) {
         user = foundDoc;
@@ -167,7 +194,9 @@ class AuthService {
         }, SetOptions(merge: true));
       }
 
+      await _clearAllCachesOnAccountBoundary();
       await saveCachedUser(user);
+      await AppPrefsService.instance.loadForUser(user);
       if (rememberMe) {
         await saveRememberedIdentifier(trimmed);
       }
@@ -270,7 +299,9 @@ class AuthService {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
+      await _clearAllCachesOnAccountBoundary();
       await saveCachedUser(user);
+      await AppPrefsService.instance.loadForUser(user);
       return user;
     } on FirebaseAuthException catch (e) {
       if (e.code == 'email-already-in-use') {
@@ -299,12 +330,21 @@ class AuthService {
     final hasPass = fbUser.providerData.any((p) => p.providerId == 'password');
 
     if (docSnap.exists) {
-      final existing = EnnvoUser.fromDoc(docSnap);
-      await docRef.set({
+      var existing = EnnvoUser.fromDoc(docSnap);
+      final updates = <String, dynamic>{
         'hasPassword': existing.hasPassword || hasPass,
         'authProvider': (existing.hasPassword || hasPass) ? 'both' : 'google',
-      }, SetOptions(merge: true));
+      };
+      if (existing.isDeactivated) {
+        updates['deactivated'] = false;
+        updates['isDeactivated'] = false;
+        updates['isOnline'] = true;
+        existing = existing.copyWith(isDeactivated: false, isOnline: true);
+      }
+      await docRef.set(updates, SetOptions(merge: true));
+      await _clearAllCachesOnAccountBoundary();
       await saveCachedUser(existing);
+      await AppPrefsService.instance.loadForUser(existing);
       return GoogleAuthOutcome(user: existing);
     }
 
@@ -315,8 +355,18 @@ class AuthService {
           .limit(1)
           .get();
       if (emailSnap.docs.isNotEmpty) {
-        final existing = EnnvoUser.fromDoc(emailSnap.docs.first);
+        var existing = EnnvoUser.fromDoc(emailSnap.docs.first);
+        if (existing.isDeactivated) {
+          await emailSnap.docs.first.reference.set({
+            'deactivated': false,
+            'isDeactivated': false,
+            'isOnline': true,
+          }, SetOptions(merge: true));
+          existing = existing.copyWith(isDeactivated: false, isOnline: true);
+        }
+        await _clearAllCachesOnAccountBoundary();
         await saveCachedUser(existing);
+        await AppPrefsService.instance.loadForUser(existing);
         return GoogleAuthOutcome(user: existing);
       }
     }
@@ -373,7 +423,9 @@ class AuthService {
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
+    await _clearAllCachesOnAccountBoundary();
     await saveCachedUser(user);
+    await AppPrefsService.instance.loadForUser(user);
     return user;
   }
 
@@ -422,6 +474,7 @@ class AuthService {
   }
 
   Future<void> signOut() async {
+    await _clearAllCachesOnAccountBoundary();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_cachedUserKey);
     try {

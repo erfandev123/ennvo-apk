@@ -57,7 +57,9 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   void initState() {
     super.initState();
     _friends = orderShareFriends(
-      SearchService.instance.cachedUsers,
+      SearchService.instance.cachedUsers.where(
+        (u) => !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u),
+      ),
       ChatService.instance.cachedRecentPeerIds,
       excludeUid: widget.currentUser.uid,
     );
@@ -77,11 +79,12 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   Future<void> _refreshFriends() async {
     final all = await SearchService.instance.fetchUsersDirectory(limitCount: 60);
     if (!mounted) return;
+    final me = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
     setState(() {
       _friends = orderShareFriends(
-        all,
+        all.where((u) => !u.isDeactivated && !isUserBlockedBetween(me, u)),
         ChatService.instance.cachedRecentPeerIds,
-        excludeUid: widget.currentUser.uid,
+        excludeUid: me.uid,
       );
     });
   }
@@ -96,34 +99,40 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
 
   Future<void> _sendToSelectedFriends() async {
     if (_sending || _selectedFriendIds.isEmpty) return;
-    setState(() => _sending = true);
     final targets = _friends.where((f) => _selectedFriendIds.contains(f.uid)).toList();
-    try {
-      await Future.wait(
-        targets.map(
-          (friend) => ChatService.instance.sendPostToFriend(
-            sender: widget.currentUser,
-            recipient: friend,
-            post: widget.reel,
-          ),
+    if (targets.isEmpty) return;
+    setState(() => _sending = true);
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final label = targets.length == 1
+        ? 'Sent to ${targets.first.name}'
+        : 'Sent to ${targets.length} friends';
+    Navigator.of(context).pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(label),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1200),
+      ),
+    );
+
+    Future.wait(
+      targets.map(
+        (friend) => ChatService.instance.sendPostToFriend(
+          sender: widget.currentUser,
+          recipient: friend,
+          post: widget.reel,
         ),
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            targets.length == 1
-                ? 'Sent to ${targets.first.name}'
-                : 'Sent to ${targets.length} friends',
-          ),
+      ),
+    ).catchError((_) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Could not deliver shared post to all recipients'),
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(milliseconds: 1400),
         ),
       );
-    } catch (_) {
-      if (mounted) setState(() => _sending = false);
-    }
+      return const <void>[];
+    });
   }
 
   Future<void> _addToStory() async {

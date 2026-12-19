@@ -1,10 +1,12 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/ennvo_user.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/auth_service.dart';
+import '../../services/media_upload_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -41,20 +43,20 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const String _prefReadReceipts = 'ennvo_read_receipts_v1';
-  static const String _prefTypingIndicators = 'ennvo_typing_indicators_v1';
-  static const String _prefAutoplay = 'ennvo_autoplay_v1';
-  static const String _prefHighQualityUploads = 'ennvo_hq_uploads_v1';
-  static const String _prefWhoMessage = 'ennvo_who_message_v1';
-  static const String _prefWhoComment = 'ennvo_who_comment_v1';
-  static const String _prefNotifMessages = 'ennvo_notif_messages_v1';
-  static const String _prefNotifCalls = 'ennvo_notif_calls_v1';
-  static const String _prefNotifSocial = 'ennvo_notif_social_v1';
-  static const String _prefNotifInApp = 'ennvo_notif_inapp_v1';
-  static const String _prefNotifSound = 'ennvo_notif_sound_v1';
-  static const String _prefLanguage = 'ennvo_language_v1';
-  static const String _prefReduceMotion = 'ennvo_reduce_motion_v1';
-  static const String _prefSensitiveFilter = 'ennvo_sensitive_filter_v1';
+  static const String _prefReadReceipts = AppPrefsService.prefReadReceipts;
+  static const String _prefTypingIndicators = AppPrefsService.prefTypingIndicators;
+  static const String _prefAutoplay = AppPrefsService.prefAutoplay;
+  static const String _prefHighQualityUploads = AppPrefsService.prefHighQualityUploads;
+  static const String _prefWhoMessage = AppPrefsService.prefWhoMessage;
+  static const String _prefWhoComment = AppPrefsService.prefWhoComment;
+  static const String _prefNotifMessages = AppPrefsService.prefNotifMessages;
+  static const String _prefNotifCalls = AppPrefsService.prefNotifCalls;
+  static const String _prefNotifSocial = AppPrefsService.prefNotifSocial;
+  static const String _prefNotifInApp = AppPrefsService.prefNotifInApp;
+  static const String _prefNotifSound = AppPrefsService.prefNotifSound;
+  static const String _prefLanguage = AppPrefsService.prefLanguage;
+  static const String _prefReduceMotion = AppPrefsService.prefReduceMotion;
+  static const String _prefSensitiveFilter = AppPrefsService.prefSensitiveFilter;
 
   final TextEditingController _searchCtrl = TextEditingController();
   late EnnvoUser _user;
@@ -82,44 +84,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _user = widget.currentUser;
     _isPrivate = _user.isPrivate;
     _isOnline = _user.isOnline;
+    _syncFromAppPrefs();
     _loadExtendedPrefs();
   }
 
+  void _syncFromAppPrefs() {
+    final p = AppPrefsService.instance;
+    _readReceipts = p.readReceipts;
+    _typingIndicators = p.typingIndicators;
+    _autoplayMedia = p.autoplayMedia;
+    _highQualityUploads = p.highQualityUploads;
+    _whoCanMessage = p.whoCanMessage;
+    _whoCanComment = p.whoCanComment;
+    _notifMessages = p.notifMessages;
+    _notifCalls = p.notifCalls;
+    _notifSocial = p.notifSocial;
+    _notifInApp = p.notifInApp;
+    _notifSound = p.notifSound;
+    _language = p.language;
+    _reduceMotion = p.reduceMotion;
+    _sensitiveFilter = p.sensitiveFilter;
+  }
+
   Future<void> _loadExtendedPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
+    await AppPrefsService.instance.loadForUser(_user);
     if (!mounted) return;
-    setState(() {
-      _readReceipts = prefs.getBool(_prefReadReceipts) ?? true;
-      _typingIndicators = prefs.getBool(_prefTypingIndicators) ?? true;
-      _autoplayMedia = prefs.getBool(_prefAutoplay) ?? true;
-      _highQualityUploads = prefs.getBool(_prefHighQualityUploads) ?? true;
-      _whoCanMessage = prefs.getString(_prefWhoMessage) ?? 'Everyone';
-      _whoCanComment = prefs.getString(_prefWhoComment) ?? 'Everyone';
-      _notifMessages = prefs.getBool(_prefNotifMessages) ?? true;
-      _notifCalls = prefs.getBool(_prefNotifCalls) ?? true;
-      _notifSocial = prefs.getBool(_prefNotifSocial) ?? true;
-      _notifInApp = prefs.getBool(_prefNotifInApp) ?? true;
-      _notifSound = prefs.getBool(_prefNotifSound) ?? true;
-      _language = prefs.getString(_prefLanguage) ?? 'English';
-      _reduceMotion = prefs.getBool(_prefReduceMotion) ?? false;
-      _sensitiveFilter = prefs.getBool(_prefSensitiveFilter) ?? true;
-    });
+    setState(_syncFromAppPrefs);
   }
 
   Future<void> _saveBoolPref(String key, bool val) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(key, val);
-    if (!_user.isDemo) {
-      unawaitedSaveRemote({key: val});
-    }
+    await AppPrefsService.instance.setBool(key, val, uid: _user.uid);
   }
 
   Future<void> _saveStringPref(String key, String val) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(key, val);
-    if (!_user.isDemo) {
-      unawaitedSaveRemote({key: val});
-    }
+    await AppPrefsService.instance.setString(key, val, uid: _user.uid);
   }
 
   void unawaitedSaveRemote(Map<String, dynamic> data) {
@@ -455,7 +453,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'userId': _user.uid,
                           'username': _user.username,
                           'message': text,
-                          'appVersion': '2.9.0+11',
+                          'appVersion': '2.9.2+13',
                           'createdAt': FieldValue.serverTimestamp(),
                         });
                       } catch (_) {}
@@ -474,24 +472,491 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _confirmDeleteAccount() async {
-    final confirmed = await showDialog<bool>(
+  Future<String?> _promptGmailOtpSheet({
+    required String initialEmail,
+    required String action,
+    required String title,
+    required String subtitle,
+    Color accentColor = EnnvoColors.primaryBlue,
+    bool editableEmail = false,
+  }) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final emailCtrl = TextEditingController(text: initialEmail.trim());
+    final codeCtrl = TextEditingController();
+    var sending = false;
+    var verifying = false;
+    var codeSent = false;
+    var cooldown = 0;
+    String? errorMsg;
+    String? statusMsg;
+    Timer? cooldownTimer;
+    bool initialized = false;
+
+    final verifiedEmail = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Account?'),
-        content: const Text(
-          'This will remove your Ennvo session and request account deletion. You may need a recent login for permanent deletion.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete', style: TextStyle(color: EnnvoColors.danger)),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> triggerSend() async {
+            final target = emailCtrl.text.trim().toLowerCase();
+            if (!target.contains('@') || !target.contains('.')) {
+              setSheetState(() => errorMsg = 'Enter a valid Gmail / email address');
+              return;
+            }
+            setSheetState(() {
+              sending = true;
+              errorMsg = null;
+            });
+            try {
+              final msg = await EnnvoMediaUploadService.instance.sendEmailOtp(
+                email: target,
+                action: action,
+                uid: _user.uid,
+              );
+              if (!ctx.mounted) return;
+              cooldownTimer?.cancel();
+              cooldown = 45;
+              cooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+                if (!ctx.mounted) {
+                  t.cancel();
+                  return;
+                }
+                if (cooldown <= 1) {
+                  t.cancel();
+                  setSheetState(() => cooldown = 0);
+                } else {
+                  setSheetState(() => cooldown--);
+                }
+              });
+              setSheetState(() {
+                sending = false;
+                codeSent = true;
+                statusMsg = msg;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                sending = false;
+                errorMsg = e.toString().replaceFirst('Exception: ', '');
+              });
+            }
+          }
+
+          if (!initialized) {
+            initialized = true;
+            if (!editableEmail && emailCtrl.text.trim().contains('@')) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted) triggerSend();
+              });
+            }
+          }
+
+          return Container(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            decoration: BoxDecoration(
+              gradient: ennvoSheetGradient(isDark),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.mark_email_read_outlined, color: accentColor, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(title, style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700, color: fg)),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          icon: Icon(Icons.close_rounded, color: muted),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(subtitle, style: TextStyle(fontSize: 13, color: muted)),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: emailCtrl,
+                      readOnly: !editableEmail,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: InputDecoration(
+                        labelText: 'Gmail / Email',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (codeSent) ...[
+                      TextField(
+                        controller: codeCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: InputDecoration(
+                          labelText: '6-digit Gmail OTP Code',
+                          counterText: '',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (statusMsg != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          statusMsg!,
+                          style: const TextStyle(fontSize: 12.5, color: EnnvoColors.primaryBlue, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    if (errorMsg != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          errorMsg!,
+                          style: const TextStyle(fontSize: 12.5, color: EnnvoColors.danger),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        if (!codeSent || cooldown == 0)
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: sending ? null : triggerSend,
+                              style: OutlinedButton.styleFrom(
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(vertical: 13),
+                              ),
+                              child: sending
+                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                  : Text(codeSent ? 'Resend Code' : 'Send Code'),
+                            ),
+                          )
+                        else
+                          Expanded(
+                            child: Text(
+                              'Resend in ${cooldown}s',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12.5, color: muted),
+                            ),
+                          ),
+                        if (codeSent) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton(
+                              onPressed: verifying
+                                  ? null
+                                  : () async {
+                                      final code = codeCtrl.text.trim();
+                                      if (code.length != 6) {
+                                        setSheetState(() => errorMsg = 'Enter the 6-digit code from Gmail');
+                                        return;
+                                      }
+                                      setSheetState(() {
+                                        verifying = true;
+                                        errorMsg = null;
+                                      });
+                                      try {
+                                        await EnnvoMediaUploadService.instance.verifyEmailOtp(
+                                          email: emailCtrl.text.trim(),
+                                          action: action,
+                                          code: code,
+                                        );
+                                        if (ctx.mounted) {
+                                          Navigator.of(ctx).pop(emailCtrl.text.trim().toLowerCase());
+                                        }
+                                      } catch (e) {
+                                        if (!ctx.mounted) return;
+                                        setSheetState(() {
+                                          verifying = false;
+                                          errorMsg = e.toString().replaceFirst('Exception: ', '');
+                                        });
+                                      }
+                                    },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: accentColor,
+                                foregroundColor: Colors.white,
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(vertical: 13),
+                              ),
+                              child: verifying
+                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                  : const Text('Verify OTP', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (confirmed != true || !mounted) return;
+    cooldownTimer?.cancel();
+    return verifiedEmail;
+  }
+
+  Future<void> _openEmailVerificationFlow() async {
+    if (_user.isDemo) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Create an account to verify email'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    final verifiedEmail = await _promptGmailOtpSheet(
+      initialEmail: _user.email,
+      action: 'verify_email',
+      title: 'Verify Gmail / Email',
+      subtitle: 'Receive a 6-digit security code in your Gmail inbox to verify your account.',
+      editableEmail: _user.email.trim().isEmpty,
+    );
+    if (verifiedEmail == null || !mounted) return;
+    final next = await UserService.instance.markEmailVerified(
+      user: _user,
+      verifiedEmail: verifiedEmail,
+    );
+    if (!mounted) return;
+    setState(() => _user = next);
+    widget.onUserUpdated(next);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Email verified!'), behavior: SnackBarBehavior.floating),
+    );
+  }
+
+  Future<void> _openPhoneVerificationFlow() async {
+    if (_user.isDemo) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Create an account to verify phone'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final phoneCtrl = TextEditingController(text: _user.phone);
+    final otpCtrl = TextEditingController();
+    String? verificationId;
+    var sending = false;
+    var verifying = false;
+    String? errorMsg;
+    String? statusMsg;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          decoration: BoxDecoration(
+            gradient: ennvoSheetGradient(isDark),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.phone_android_rounded, color: EnnvoColors.primaryBlue, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('Verify Phone Number', style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w700, color: fg)),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: Icon(Icons.close_rounded, color: muted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Include country code (for example +8801XXXXXXXXX).', style: TextStyle(fontSize: 13, color: muted)),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: 'Phone Number',
+                      hintText: '+8801...',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
+                  ),
+                  if (verificationId != null) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: otpCtrl,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(
+                        labelText: 'SMS 6-digit OTP',
+                        counterText: '',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                    ),
+                  ],
+                  if (statusMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(statusMsg!, style: const TextStyle(fontSize: 12.5, color: EnnvoColors.primaryBlue)),
+                  ],
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(errorMsg!, style: const TextStyle(fontSize: 12.5, color: EnnvoColors.danger)),
+                  ],
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    onPressed: (sending || verifying)
+                        ? null
+                        : () async {
+                            final phone = phoneCtrl.text.trim();
+                            if (!phone.startsWith('+') || phone.length < 8) {
+                              setSheetState(() => errorMsg = 'Enter phone with country code (e.g. +8801...)');
+                              return;
+                            }
+                            if (verificationId == null) {
+                              setSheetState(() {
+                                sending = true;
+                                errorMsg = null;
+                              });
+                              await FirebaseAuth.instance.verifyPhoneNumber(
+                                phoneNumber: phone,
+                                verificationCompleted: (cred) async {
+                                  try {
+                                    await FirebaseAuth.instance.currentUser?.linkWithCredential(cred);
+                                  } catch (_) {}
+                                  final next = await UserService.instance.saveAndVerifyPhone(user: _user, phone: phone);
+                                  if (mounted) {
+                                    setState(() => _user = next);
+                                    widget.onUserUpdated(next);
+                                  }
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                },
+                                verificationFailed: (err) {
+                                  if (!ctx.mounted) return;
+                                  setSheetState(() {
+                                    sending = false;
+                                    errorMsg = err.message ?? 'Phone verification failed';
+                                  });
+                                },
+                                codeSent: (vid, _) {
+                                  if (!ctx.mounted) return;
+                                  setSheetState(() {
+                                    sending = false;
+                                    verificationId = vid;
+                                    statusMsg = 'SMS code sent to $phone';
+                                  });
+                                },
+                                codeAutoRetrievalTimeout: (vid) {
+                                  verificationId = vid;
+                                },
+                              );
+                            } else {
+                              final sms = otpCtrl.text.trim();
+                              if (sms.length != 6) {
+                                setSheetState(() => errorMsg = 'Enter the 6-digit SMS code');
+                                return;
+                              }
+                              setSheetState(() {
+                                verifying = true;
+                                errorMsg = null;
+                              });
+                              try {
+                                final cred = PhoneAuthProvider.credential(
+                                  verificationId: verificationId!,
+                                  smsCode: sms,
+                                );
+                                try {
+                                  await FirebaseAuth.instance.currentUser?.linkWithCredential(cred);
+                                } on FirebaseAuthException catch (e) {
+                                  if (e.code != 'provider-already-linked' && e.code != 'credential-already-in-use') {
+                                    rethrow;
+                                  }
+                                }
+                                final next = await UserService.instance.saveAndVerifyPhone(user: _user, phone: phone);
+                                if (mounted) {
+                                  setState(() => _user = next);
+                                  widget.onUserUpdated(next);
+                                }
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                              } catch (e) {
+                                if (!ctx.mounted) return;
+                                setSheetState(() {
+                                  verifying = false;
+                                  errorMsg = e.toString().replaceFirst('Exception: ', '');
+                                });
+                              }
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: EnnvoColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: (sending || verifying)
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : Text(verificationId == null ? 'Send SMS Code' : 'Confirm Phone OTP',
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeactivateAccount() async {
+    if (_user.email.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add and verify an email first to confirm with Gmail OTP'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    final verified = await _promptGmailOtpSheet(
+      initialEmail: _user.email,
+      action: 'deactivate_account',
+      title: 'Confirm Deactivation',
+      subtitle: 'Enter the 6-digit Gmail OTP to temporarily deactivate @${_user.username}.',
+      accentColor: const Color(0xFFF59E0B),
+    );
+    if (verified == null || !mounted) return;
+    await UserService.instance.deactivateAccount(_user);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    widget.onSignOut();
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    if (_user.email.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add and verify an email first to delete your account with Gmail OTP'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    final verified = await _promptGmailOtpSheet(
+      initialEmail: _user.email,
+      action: 'delete_account',
+      title: 'Confirm Account Deletion',
+      subtitle: 'This permanently deletes @${_user.username}. Verify the 6-digit Gmail OTP to continue.',
+      accentColor: EnnvoColors.danger,
+    );
+    if (verified == null || !mounted) return;
+    await UserService.instance.deleteUserAccountData(_user);
     try {
       await FirebaseAuth.instance.currentUser?.delete();
     } catch (_) {}
@@ -595,6 +1060,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     trailing: Icon(Icons.chevron_right_rounded, color: muted),
                     onTap: _openVerificationSheet,
+                  ),
+                  Divider(height: 1, color: divider),
+                  ListTile(
+                    leading: Icon(
+                      _user.isEmailVerified ? Icons.mark_email_read_rounded : Icons.mark_email_unread_outlined,
+                      color: _user.isEmailVerified ? const Color(0xFF10B981) : EnnvoColors.primaryBlue,
+                      size: 21,
+                    ),
+                    title: Text('Gmail / Email Verification', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text(
+                      _user.isEmailVerified
+                          ? 'Verified · ${_user.email}'
+                          : (_user.email.isNotEmpty ? 'Verify ${_user.email} via 6-digit OTP' : 'Add & verify Gmail via OTP'),
+                      style: TextStyle(fontSize: 12.5, color: muted),
+                    ),
+                    trailing: _user.isEmailVerified
+                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 20)
+                        : Icon(Icons.chevron_right_rounded, color: muted),
+                    onTap: _openEmailVerificationFlow,
+                  ),
+                  Divider(height: 1, color: divider),
+                  ListTile(
+                    leading: Icon(
+                      _user.isPhoneVerified ? Icons.verified_user_outlined : Icons.phone_android_rounded,
+                      color: _user.isPhoneVerified ? const Color(0xFF10B981) : EnnvoColors.primaryBlue,
+                      size: 21,
+                    ),
+                    title: Text('Phone Verification', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text(
+                      _user.isPhoneVerified && _user.phone.isNotEmpty
+                          ? 'Verified · ${_user.phone}'
+                          : 'Verify phone number via SMS OTP',
+                      style: TextStyle(fontSize: 12.5, color: muted),
+                    ),
+                    trailing: _user.isPhoneVerified
+                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 20)
+                        : Icon(Icons.chevron_right_rounded, color: muted),
+                    onTap: _openPhoneVerificationFlow,
                   ),
                   Divider(height: 1, color: divider),
                   ListTile(
@@ -995,7 +1498,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.9.1 (Build 12)',
+                      'v2.9.2 (Build 13)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),
@@ -1011,28 +1514,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ListTile(
                     leading: const Icon(Icons.pause_circle_outline_rounded, color: Color(0xFFF59E0B), size: 21),
                     title: Text('Deactivate Account', style: TextStyle(color: fg, fontSize: 14.5, fontWeight: FontWeight.w600)),
-                    subtitle: Text('Temporarily hide your profile until you log back in', style: TextStyle(fontSize: 12.5, color: muted)),
-                    onTap: () {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('Deactivate Account?'),
-                          content: const Text('Your profile will be temporarily hidden. You can reactivate anytime by logging back in.'),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-                            TextButton(
-                              onPressed: () {
-                                Navigator.of(ctx).pop();
-                                unawaitedSaveRemote({'isOnline': false, 'isPrivate': true, 'deactivated': true});
-                                Navigator.of(context).pop();
-                                widget.onSignOut();
-                              },
-                              child: const Text('Deactivate', style: TextStyle(color: Color(0xFFF59E0B))),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                    subtitle: Text('Requires Gmail OTP · Temporarily hide your profile', style: TextStyle(fontSize: 12.5, color: muted)),
+                    onTap: _confirmDeactivateAccount,
                   ),
                   Divider(height: 1, color: divider),
                 ],
@@ -1050,7 +1533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ListTile(
                     leading: const Icon(Icons.delete_forever_rounded, color: EnnvoColors.danger, size: 21),
                     title: const Text('Delete Account', style: TextStyle(color: EnnvoColors.danger, fontSize: 14.5)),
-                    subtitle: Text('Permanently remove your Ennvo account', style: TextStyle(fontSize: 12.5, color: muted)),
+                    subtitle: Text('Requires Gmail OTP · Permanently remove your account', style: TextStyle(fontSize: 12.5, color: muted)),
                     onTap: _confirmDeleteAccount,
                   ),
                 ],

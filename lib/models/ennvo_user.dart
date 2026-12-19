@@ -31,6 +31,12 @@ class EnnvoUser {
   final bool hasPassword;
   final String authProvider;
   final List<String> blockedUserIds;
+  final bool isDeactivated;
+  final bool isEmailVerified;
+  final bool isPhoneVerified;
+  final String phone;
+  final String whoCanMessage;
+  final String whoCanComment;
   final bool isDemo;
 
   const EnnvoUser({
@@ -63,6 +69,12 @@ class EnnvoUser {
     this.hasPassword = true,
     this.authProvider = 'password',
     this.blockedUserIds = const [],
+    this.isDeactivated = false,
+    this.isEmailVerified = false,
+    this.isPhoneVerified = false,
+    this.phone = '',
+    this.whoCanMessage = 'Everyone',
+    this.whoCanComment = 'Everyone',
     this.isDemo = false,
   });
 
@@ -133,6 +145,12 @@ class EnnvoUser {
       hasPassword: map['hasPassword'] != false,
       authProvider: (map['authProvider'] ?? 'password').toString(),
       blockedUserIds: blockedUserIds,
+      isDeactivated: map['deactivated'] == true || map['isDeactivated'] == true,
+      isEmailVerified: map['isEmailVerified'] == true || map['emailVerified'] == true,
+      isPhoneVerified: map['isPhoneVerified'] == true || map['phoneVerified'] == true,
+      phone: (map['phone'] ?? '').toString(),
+      whoCanMessage: (map['ennvo_who_message_v1'] ?? map['whoCanMessage'] ?? 'Everyone').toString(),
+      whoCanComment: (map['ennvo_who_comment_v1'] ?? map['whoCanComment'] ?? 'Everyone').toString(),
       isDemo: map['isDemo'] == true || uid.startsWith('demo-'),
     );
   }
@@ -173,6 +191,12 @@ class EnnvoUser {
       'hasPassword': hasPassword,
       'authProvider': authProvider,
       if (blockedUserIds.isNotEmpty) 'blockedUserIds': blockedUserIds,
+      if (isDeactivated) 'deactivated': true,
+      if (isEmailVerified) 'isEmailVerified': true,
+      if (isPhoneVerified) 'isPhoneVerified': true,
+      if (phone.isNotEmpty) 'phone': phone,
+      if (whoCanMessage != 'Everyone') 'ennvo_who_message_v1': whoCanMessage,
+      if (whoCanComment != 'Everyone') 'ennvo_who_comment_v1': whoCanComment,
       'isDemo': isDemo,
     };
   }
@@ -216,6 +240,12 @@ class EnnvoUser {
     int? followingCount,
     int? postsCount,
     List<String>? blockedUserIds,
+    bool? isDeactivated,
+    bool? isEmailVerified,
+    bool? isPhoneVerified,
+    String? phone,
+    String? whoCanMessage,
+    String? whoCanComment,
   }) {
     return EnnvoUser(
       uid: uid,
@@ -247,6 +277,12 @@ class EnnvoUser {
       hasPassword: hasPassword,
       authProvider: authProvider,
       blockedUserIds: blockedUserIds ?? this.blockedUserIds,
+      isDeactivated: isDeactivated ?? this.isDeactivated,
+      isEmailVerified: isEmailVerified ?? this.isEmailVerified,
+      isPhoneVerified: isPhoneVerified ?? this.isPhoneVerified,
+      phone: phone ?? this.phone,
+      whoCanMessage: whoCanMessage ?? this.whoCanMessage,
+      whoCanComment: whoCanComment ?? this.whoCanComment,
       isDemo: isDemo,
     );
   }

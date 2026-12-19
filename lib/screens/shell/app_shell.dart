@@ -89,6 +89,31 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     InAppNotificationService.instance.startForUser(_user);
   }
 
+  @override
+  void didUpdateWidget(covariant EnnvoAppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentUser.uid != oldWidget.currentUser.uid) {
+      _convSub?.cancel();
+      _user = widget.currentUser;
+      _unreadMessages = 0;
+      _tabIndex = isDemoSectionAllowed(_user, _sectionForTab(widget.initialTabIndex))
+          ? widget.initialTabIndex.clamp(0, 3)
+          : 0;
+      _convSub = ChatService.instance.subscribeConversations(_user.uid).listen((list) {
+        var total = 0;
+        for (final c in list) {
+          total += c.unreadFor(_user.uid);
+        }
+        if (mounted && total != _unreadMessages) {
+          setState(() => _unreadMessages = total);
+        }
+      });
+      InAppNotificationService.instance.startForUser(_user);
+    } else if (widget.currentUser != oldWidget.currentUser) {
+      _user = widget.currentUser;
+    }
+  }
+
   String _sectionForTab(int idx) => switch (idx) {
         0 => 'reels',
         1 => 'feed',
@@ -428,7 +453,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
         value: ennvoSystemOverlayStyle(isDarkSurface: isDarkNav),
         child: Scaffold(
           resizeToAvoidBottomInset: !isReels,
-          extendBody: isGlass && !hideBottomNav && isReels,
+          extendBody: isGlass && !hideBottomNav,
           backgroundColor: isReels
               ? Colors.black
               : (Theme.of(context).brightness == Brightness.dark ? EnnvoColors.darkCanvas : EnnvoColors.lightCanvas),
@@ -895,14 +920,14 @@ class _FloatingGlassNavBar extends StatefulWidget {
 }
 
 class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
-  static const double _pillPad = 5.5;
+  static const double _pillPad = 5.0;
   int? _dragHoverSlot;
   double? _dragFraction;
   bool _isDragging = false;
 
   double _resolvedPillWidth(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
-    return (screenW - 28.0).clamp(296.0, 368.0);
+    return (screenW - 34.0).clamp(284.0, 356.0);
   }
 
   // Map 5 horizontal visual slots -> tab index (0, 1, null/create, 2, 3)
@@ -975,7 +1000,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
     return ColoredBox(
       color: Colors.transparent,
       child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset + 10.0),
+        padding: EdgeInsets.only(bottom: bottomInset + 8.0),
         child: Center(
           heightFactor: 1,
           child: GestureDetector(
@@ -989,7 +1014,7 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                 filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
                 child: Container(
                   width: pillWidth,
-                  height: 66,
+                  height: 58,
                   padding: const EdgeInsets.all(_pillPad),
                   decoration: BoxDecoration(
                     color: pillBg,
@@ -1063,15 +1088,15 @@ class _FloatingGlassNavBarState extends State<_FloatingGlassNavBar> {
                                   scale: _isDragging && activeSlot == 2 ? 1.14 : 1.0,
                                   duration: const Duration(milliseconds: 120),
                                   child: Container(
-                                    width: 38,
-                                    height: 38,
+                                    width: 35,
+                                    height: 35,
                                     decoration: const BoxDecoration(
                                       shape: BoxShape.circle,
                                       gradient: LinearGradient(
                                         colors: [EnnvoColors.skyAccent, EnnvoColors.primaryBlue, EnnvoColors.deepRoyalBlue],
                                       ),
                                     ),
-                                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 19),
                                   ),
                                 ),
                               ),

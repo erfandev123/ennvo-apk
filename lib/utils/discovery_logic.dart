@@ -459,8 +459,8 @@ String encodeImageDataUri(Uint8List bytes, {String? filename}) {
 }) {
   if (hasFloatingGlassNav) {
     return (
-      timelineBottom: sysBottom + 84.0,
-      bottomClearance: sysBottom + 96.0,
+      timelineBottom: sysBottom + 76.0,
+      bottomClearance: sysBottom + 92.0,
     );
   }
   if (showExternalCommentBar) {
@@ -887,4 +887,159 @@ List<EnnvoSongItem> extractSongsFromPosts(List<ReelPost> posts) {
   }
   return order.map((k) => byKey[k]!).toList();
 }
+
+/// Only show the scrubbable timeline on Reels longer than 1 minute (> 60s).
+bool shouldShowReelTimeline(Duration? duration) {
+  if (duration == null) return false;
+  return duration.inSeconds > 60;
+}
+
+/// Automatically infers a clean discovery category from caption, hashtags, and song metadata.
+String autoCategorizeContent({
+  required String text,
+  String songTitle = '',
+  String? currentCategory,
+}) {
+  final current = (currentCategory ?? '').trim();
+  if (current.isNotEmpty && current.toLowerCase() != 'trending') {
+    return current;
+  }
+  final hay = '${text.toLowerCase()} ${songTitle.toLowerCase()}';
+  if (RegExp(r'(#music|song|beat|remix|lofi|acoustic|cover|concert|vocal|dj)').hasMatch(hay) ||
+      (songTitle.trim().isNotEmpty && !songTitle.toLowerCase().startsWith('original audio'))) {
+    return 'Music';
+  }
+  if (RegExp(r'(#tech|code|coding|flutter|android|ai|app|dev|software|laptop|phone|gadget)').hasMatch(hay)) {
+    return 'Tech';
+  }
+  if (RegExp(r'(#game|gaming|pubg|valorant|freefire|esports|fps|gamer|stream)').hasMatch(hay)) {
+    return 'Gaming';
+  }
+  if (RegExp(r'(#funny|comedy|meme|joke|prank|laugh|roast|haha)').hasMatch(hay)) {
+    return 'Comedy';
+  }
+  if (RegExp(r'(#food|recipe|cook|biryani|coffee|tea|dinner|lunch|cafe|streetfood)').hasMatch(hay)) {
+    return 'Food';
+  }
+  if (RegExp(r'(#travel|trip|tour|sunset|sky|mountain|beach|dhaka|explore|nature)').hasMatch(hay)) {
+    return 'Travel';
+  }
+  if (RegExp(r'(#fashion|outfit|vlog|lifestyle|morning|fitness|gym|ootd|style)').hasMatch(hay)) {
+    return 'Lifestyle';
+  }
+  return 'Trending';
+}
+
+bool isUserBlockedBetween(EnnvoUser viewer, EnnvoUser? target) {
+  if (target == null) return false;
+  if (viewer.blockedUserIds.contains(target.uid)) return true;
+  if (target.blockedUserIds.contains(viewer.uid)) return true;
+  return false;
+}
+
+bool canViewPrivateAccount({
+  required EnnvoUser viewer,
+  required EnnvoUser target,
+  required bool isFollowing,
+}) {
+  if (target.uid == viewer.uid) return true;
+  if (isUserBlockedBetween(viewer, target)) return false;
+  if (!target.isPrivate) return true;
+  return isFollowing;
+}
+
+bool canMessageWithPolicy({
+  required EnnvoUser sender,
+  required EnnvoUser recipient,
+  required String recipientMessagePolicy,
+  required bool senderFollowsRecipient,
+  required bool recipientFollowsSender,
+}) {
+  if (isUserBlockedBetween(sender, recipient)) return false;
+  final policy = recipientMessagePolicy.trim().toLowerCase();
+  if (policy == 'nobody') return false;
+  if (policy == 'followers') {
+    return senderFollowsRecipient || recipientFollowsSender;
+  }
+  return true;
+}
+
+bool canCommentWithPolicy({
+  required EnnvoUser viewer,
+  required EnnvoUser? author,
+  required String authorCommentPolicy,
+  required bool viewerFollowsAuthor,
+}) {
+  if (author != null && author.uid == viewer.uid) return true;
+  if (author != null && isUserBlockedBetween(viewer, author)) return false;
+  final policy = authorCommentPolicy.trim().toLowerCase();
+  if (policy == 'nobody') return false;
+  if (policy == 'followers') return viewerFollowsAuthor;
+  return true;
+}
+
+bool _isSensitiveText(String text) {
+  final lower = text.toLowerCase();
+  return lower.contains('#nsfw') ||
+      lower.contains('#18+') ||
+      lower.contains('gore') ||
+      lower.contains('explicit');
+}
+
+/// Personalized Feed algorithm ranking posts by freshness, relationships,
+/// engagement velocity, mood weights, and privacy/block enforcement.
+List<ReelPost> rankFeedPosts({
+  required List<ReelPost> posts,
+  required EnnvoUser viewer,
+  Set<String> followingIds = const {},
+  Map<String, double> moodWeights = const {},
+  Map<String, EnnvoUser> liveUsers = const {},
+  bool filterSensitive = true,
+}) {
+  final now = DateTime.now();
+  final scored = <({ReelPost post, double score})>[];
+
+  for (final p in posts) {
+    final author = liveUsers[p.authorId];
+    if (viewer.blockedUserIds.contains(p.authorId)) continue;
+    if (author != null) {
+      if (author.isDeactivated) continue;
+      if (author.blockedUserIds.contains(viewer.uid)) continue;
+      if (author.isPrivate &&
+          p.authorId != viewer.uid &&
+          !followingIds.contains(p.authorId)) {
+        continue;
+      }
+    }
+    if (filterSensitive && _isSensitiveText(p.text)) continue;
+
+    final ageHours = p.createdAt != null
+        ? (now.difference(p.createdAt!).inMinutes / 60.0).clamp(0.0, 240.0)
+        : 12.0;
+    final freshness = 140.0 / (1.0 + (ageHours * 0.25));
+    final followBoost = p.authorId == viewer.uid
+        ? 45.0
+        : (followingIds.contains(p.authorId) ? 55.0 : 0.0);
+    final engagement = (p.likesCount * 0.9) +
+        (p.commentsCount * 2.2) +
+        (p.repostsCount * 2.5) +
+        (p.favoritesCount * 1.4);
+    final cat = autoCategorizeContent(
+      text: p.text,
+      songTitle: p.songTitle,
+      currentCategory: p.category,
+    ).toLowerCase();
+    final moodScore = (moodWeights[cat] ?? 0.0) * 14.0 +
+        (moodWeights['author:${p.authorId}'] ?? 0.0) * 10.0;
+
+    scored.add((
+      post: p,
+      score: freshness + followBoost + engagement + moodScore + (p.isPromoted ? 25.0 : 0.0),
+    ));
+  }
+
+  scored.sort((a, b) => b.score.compareTo(a.score));
+  return scored.map((e) => e.post).toList();
+}
+
 

@@ -19,6 +19,11 @@ class SearchService {
   List<EnnvoUser> get cachedUsers => _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
   List<ReelPost> get cachedDiscoverPosts => _cachedDiscoverPosts;
 
+  void clearSessionMemory() {
+    _cachedUsers = const [];
+    _cachedDiscoverPosts = const [];
+  }
+
   static const List<EnnvoUser> fallbackCreators = [
     EnnvoUser(
       uid: 'demo-creator-maya',

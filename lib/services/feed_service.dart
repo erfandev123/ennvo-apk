@@ -4,6 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../models/story_item.dart';
+import '../utils/discovery_logic.dart';
+import 'media_upload_service.dart';
 
 class FeedService {
   FeedService._();
@@ -12,6 +14,14 @@ class FeedService {
   static const String _cachedFeedKey = 'ennvo_cached_feed_posts_v2';
   static const String _cachedStoriesKey = 'ennvo_cached_stories_v1';
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+
+  Future<void> clearSessionMemory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_cachedFeedKey);
+      await prefs.remove(_cachedStoriesKey);
+    } catch (_) {}
+  }
 
   static final List<ReelPost> fallbackFeedPosts = [
     ReelPost(
@@ -136,7 +146,7 @@ class FeedService {
     } catch (_) {}
   }
 
-  Stream<List<ReelPost>> subscribeFeedPosts({int limitCount = 40}) {
+  Stream<List<ReelPost>> subscribeFeedPosts({int limitCount = 100}) {
     return _db
         .collection('posts')
         .orderBy('createdAt', descending: true)
@@ -153,7 +163,7 @@ class FeedService {
     });
   }
 
-  Future<List<ReelPost>> refreshFeedPosts({int limitCount = 40}) async {
+  Future<List<ReelPost>> refreshFeedPosts({int limitCount = 100}) async {
     try {
       final snap = await _db
           .collection('posts')
@@ -285,6 +295,12 @@ class FeedService {
       throw Exception('Write something or add a photo/video first');
     }
 
+    final resolvedCategory = autoCategorizeContent(
+      text: cleanText,
+      songTitle: songTitle ?? '',
+      currentCategory: category,
+    );
+
     await _db.collection('posts').add({
       'authorId': user.uid,
       'authorName': user.name,
@@ -298,7 +314,7 @@ class FeedService {
       if (thumbnailUrl != null && thumbnailUrl.isNotEmpty) 'thumbnailUrl': thumbnailUrl,
       if (mediaAspectRatio != null) 'mediaAspectRatio': mediaAspectRatio,
       'type': type,
-      'category': category,
+      'category': resolvedCategory,
       'privacy': privacy,
       if (bgColor != null && bgColor.isNotEmpty) 'bgColor': bgColor,
       'songTitle': songTitle ?? 'Original audio - ${user.name}',
@@ -332,6 +348,7 @@ class FeedService {
     required String text,
     String mediaUrl = '',
     String mediaType = '',
+    String? thumbnailUrl,
     String bgColor = '#0A84FF',
     String? songTitle,
     String? songArtist,
@@ -363,6 +380,7 @@ class FeedService {
       'authorCreator': user.isCreator,
       'mediaUrl': cleanUrl,
       'mediaType': resolvedType,
+      if (thumbnailUrl != null && thumbnailUrl.trim().isNotEmpty) 'thumbnailUrl': thumbnailUrl.trim(),
       'text': cleanText,
       'bgColor': bgColor,
       if (songTitle != null && songTitle.trim().isNotEmpty) 'songTitle': songTitle.trim(),
@@ -377,11 +395,59 @@ class FeedService {
 
   Future<void> deleteStory({required String storyId, required EnnvoUser user}) async {
     if (user.isDemo || storyId.startsWith('demo-')) return;
-    await _db.collection('stories').doc(storyId).delete();
+    final docRef = _db.collection('stories').doc(storyId);
+    final urlsToDelete = <String>[];
+    try {
+      final snap = await docRef.get();
+      if (snap.exists) {
+        final data = snap.data() ?? const <String, dynamic>{};
+        final m = (data['mediaUrl'] ?? '').toString();
+        final thumb = (data['thumbnailUrl'] ?? '').toString();
+        if (m.startsWith('http')) urlsToDelete.add(m);
+        if (thumb.startsWith('http')) urlsToDelete.add(thumb);
+      }
+    } catch (_) {}
+    await docRef.delete();
+    if (urlsToDelete.isNotEmpty) {
+      EnnvoMediaUploadService.instance.deleteMediaUrls(urlsToDelete);
+    }
   }
 
   Future<void> deletePost({required String postId, required EnnvoUser user}) async {
     if (user.isDemo || postId.startsWith('demo-') || postId.startsWith('showcase-')) return;
-    await _db.collection('posts').doc(postId).delete();
+    final postRef = _db.collection('posts').doc(postId);
+    final urlsToDelete = <String>[];
+    String? authorId;
+    try {
+      final snap = await postRef.get();
+      if (snap.exists) {
+        final data = snap.data() ?? const <String, dynamic>{};
+        authorId = data['authorId']?.toString();
+        final rawMedia = data['media'];
+        if (rawMedia is List) {
+          for (final item in rawMedia) {
+            final s = item?.toString() ?? '';
+            if (s.startsWith('http')) urlsToDelete.add(s);
+          }
+        }
+        final thumb = (data['thumbnailUrl'] ?? '').toString();
+        if (thumb.startsWith('http')) urlsToDelete.add(thumb);
+      }
+    } catch (_) {}
+
+    await postRef.delete();
+
+    final targetAuthor = (authorId != null && authorId.isNotEmpty) ? authorId : user.uid;
+    if (targetAuthor.isNotEmpty && !targetAuthor.startsWith('demo-')) {
+      try {
+        await _db.collection('users').doc(targetAuthor).set({
+          'postsCount': FieldValue.increment(-1),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    }
+
+    if (urlsToDelete.isNotEmpty) {
+      EnnvoMediaUploadService.instance.deleteMediaUrls(urlsToDelete);
+    }
   }
 }

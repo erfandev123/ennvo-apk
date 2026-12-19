@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
+import 'app_prefs_service.dart';
 import 'chat_service.dart';
 import 'local_push_notification_service.dart';
 
@@ -100,13 +101,14 @@ class InAppNotificationService {
           }
           return;
         }
+        if (!AppPrefsService.instance.notifCalls) return;
         activeIncomingCall.value = call;
         unawaited(
           LocalPushNotificationService.instance.showNotification(
             id: call.id.hashCode,
             title: call.callerName,
             body: call.isVideo ? 'Incoming video call...' : 'Incoming voice call...',
-            kind: 'message',
+            kind: 'call',
             payload: call.conversationId,
           ),
         );
@@ -124,6 +126,9 @@ class InAppNotificationService {
       return;
     }
 
+    final prefs = AppPrefsService.instance;
+    if (!prefs.notifMessages) return;
+
     for (final c in convs) {
       final sig = _convSig(c);
       final prev = _lastSeenConvSig[c.id];
@@ -133,26 +138,28 @@ class InAppNotificationService {
       if (c.lastSenderId.isEmpty || c.lastSenderId == myUid) continue;
       if (c.isMutedFor(myUid)) continue;
       if (_activeConversationId == c.id) continue;
-      if (c.unreadFor(myUid) <= 0) continue;
+      if (c.unreadFor(myUid) <= 0 && prev != null) continue;
 
       final senderName = c.isGroup
           ? (c.groupName?.isNotEmpty == true ? c.groupName! : 'Group Chat')
           : c.displayTitle(myUid);
 
       final msgBody = c.lastMessage.isNotEmpty ? c.lastMessage : 'Sent a new message';
-      showBanner(
-        EnnvoInAppBanner(
-          id: 'msg-${c.id}-${DateTime.now().millisecondsSinceEpoch}',
-          kind: 'message',
-          title: senderName,
-          body: msgBody,
-          avatarUrl: c.displayAvatar(myUid),
-          conversationId: c.id,
-          conversation: c,
-          peerUid: c.isGroup ? null : c.otherParticipantId(myUid),
-          createdAt: DateTime.now(),
-        ),
-      );
+      if (prefs.notifInApp) {
+        showBanner(
+          EnnvoInAppBanner(
+            id: 'msg-${c.id}-${DateTime.now().millisecondsSinceEpoch}',
+            kind: 'message',
+            title: senderName,
+            body: msgBody,
+            avatarUrl: c.displayAvatar(myUid),
+            conversationId: c.id,
+            conversation: c,
+            peerUid: c.isGroup ? null : c.otherParticipantId(myUid),
+            createdAt: DateTime.now(),
+          ),
+        );
+      }
       unawaited(
         LocalPushNotificationService.instance.showNotification(
           id: c.id.hashCode,
@@ -178,6 +185,9 @@ class InAppNotificationService {
       return;
     }
 
+    final prefs = AppPrefsService.instance;
+    if (!prefs.notifSocial) return;
+
     for (final n in items.take(5)) {
       if (_seenNotifIds.contains(n.id)) continue;
       _seenNotifIds.add(n.id);
@@ -190,17 +200,19 @@ class InAppNotificationService {
         targetType: n.targetType,
         content: n.content,
       );
-      showBanner(
-        EnnvoInAppBanner(
-          id: 'act-${n.id}',
-          kind: 'activity',
-          title: n.actorName,
-          body: desc,
-          avatarUrl: n.actorAvatar,
-          activity: n,
-          createdAt: DateTime.now(),
-        ),
-      );
+      if (prefs.notifInApp) {
+        showBanner(
+          EnnvoInAppBanner(
+            id: 'act-${n.id}',
+            kind: 'activity',
+            title: n.actorName,
+            body: desc,
+            avatarUrl: n.actorAvatar,
+            activity: n,
+            createdAt: DateTime.now(),
+          ),
+        );
+      }
       unawaited(
         LocalPushNotificationService.instance.showNotification(
           id: n.id.hashCode,
@@ -215,6 +227,7 @@ class InAppNotificationService {
   }
 
   void showBanner(EnnvoInAppBanner banner) {
+    if (!AppPrefsService.instance.notifInApp) return;
     _dismissTimer?.cancel();
     activeBanner.value = banner;
     _dismissTimer = Timer(const Duration(seconds: 4), () {

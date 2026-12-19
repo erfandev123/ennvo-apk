@@ -19,6 +19,12 @@ class UserService {
   final Map<String, EnnvoUser> _usersByUsername = {};
   final Map<String, List<ProfileViewerEntry>> _localProfileViewers = {};
 
+  void clearSessionMemory() {
+    _usersByUsername.clear();
+    _localProfileViewers.clear();
+    liveUsers.value = const {};
+  }
+
   static bool _differs(EnnvoUser a, EnnvoUser b) {
     return a.name != b.name ||
         a.username != b.username ||
@@ -409,6 +415,10 @@ class UserService {
     await _db.collection('users').doc(myUid).set({
       'blockedUserIds': FieldValue.arrayUnion([targetUid]),
     }, SetOptions(merge: true));
+    final cur = liveUsers.value[myUid];
+    if (cur != null && !cur.blockedUserIds.contains(targetUid)) {
+      publishUser(cur.copyWith(blockedUserIds: [...cur.blockedUserIds, targetUid]));
+    }
   }
 
   Future<void> unblockUser({
@@ -419,6 +429,80 @@ class UserService {
     await _db.collection('users').doc(myUid).set({
       'blockedUserIds': FieldValue.arrayRemove([targetUid]),
     }, SetOptions(merge: true));
+    final cur = liveUsers.value[myUid];
+    if (cur != null) {
+      publishUser(
+        cur.copyWith(
+          blockedUserIds: cur.blockedUserIds.where((id) => id != targetUid).toList(),
+        ),
+      );
+    }
+  }
+
+  Future<EnnvoUser> markEmailVerified({
+    required EnnvoUser user,
+    String? verifiedEmail,
+  }) async {
+    final next = user.copyWith(isEmailVerified: true);
+    if (!user.isDemo) {
+      await _db.collection('users').doc(user.uid).set({
+        'isEmailVerified': true,
+        'emailVerified': true,
+        if (verifiedEmail != null && verifiedEmail.trim().isNotEmpty)
+          'email': verifiedEmail.trim().toLowerCase(),
+      }, SetOptions(merge: true));
+    }
+    publishUser(next);
+    await AuthService.instance.saveCachedUser(next);
+    return next;
+  }
+
+  Future<EnnvoUser> saveAndVerifyPhone({
+    required EnnvoUser user,
+    required String phone,
+  }) async {
+    final cleanPhone = phone.trim();
+    final next = user.copyWith(
+      phone: cleanPhone,
+      isPhoneVerified: cleanPhone.isNotEmpty,
+    );
+    if (!user.isDemo) {
+      await _db.collection('users').doc(user.uid).set({
+        'phone': cleanPhone,
+        'isPhoneVerified': cleanPhone.isNotEmpty,
+        'phoneVerified': cleanPhone.isNotEmpty,
+      }, SetOptions(merge: true));
+    }
+    publishUser(next);
+    await AuthService.instance.saveCachedUser(next);
+    return next;
+  }
+
+  Future<void> deactivateAccount(EnnvoUser user) async {
+    if (user.isDemo || user.uid.isEmpty) return;
+    await _db.collection('users').doc(user.uid).set({
+      'isOnline': false,
+      'isPrivate': true,
+      'deactivated': true,
+      'isDeactivated': true,
+      'deactivatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> deleteUserAccountData(EnnvoUser user) async {
+    if (user.isDemo || user.uid.isEmpty) return;
+    try {
+      await _db.collection('users').doc(user.uid).delete();
+    } catch (_) {
+      try {
+        await _db.collection('users').doc(user.uid).set({
+          'deactivated': true,
+          'deleted': true,
+          'isOnline': false,
+          'isPrivate': true,
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    }
   }
 
   Future<List<EnnvoUser>> fetchBlockedUsers(List<String> blockedIds) async {

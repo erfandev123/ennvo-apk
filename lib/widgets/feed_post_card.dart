@@ -8,6 +8,7 @@ import '../models/reel_post.dart';
 import '../screens/create/reel_story_studio_screen.dart';
 import '../screens/reels/comments_sheet.dart';
 import '../screens/reels/share_sheet.dart';
+import '../services/app_prefs_service.dart';
 import '../services/audio_playback_service.dart';
 import '../services/device_media_saver.dart';
 import '../services/drafts_and_songs_service.dart';
@@ -102,12 +103,39 @@ class _FeedPostCardState extends State<FeedPostCard> {
   @override
   void didUpdateWidget(covariant FeedPostCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _following = widget.isFollowingAuthor;
+      _likesCount = widget.post.likesCount;
+      _commentsCount = widget.post.commentsCount;
+      _repostsCount = widget.post.repostsCount;
+      _savesCount = widget.post.favoritesCount;
+      _currentPrivacy = widget.post.privacy;
+      _hydrateState();
+    } else {
+      if (oldWidget.post.likesCount != widget.post.likesCount) {
+        _likesCount = widget.post.likesCount;
+      }
+      if (oldWidget.post.commentsCount != widget.post.commentsCount) {
+        _commentsCount = widget.post.commentsCount;
+      }
+      if (oldWidget.post.repostsCount != widget.post.repostsCount) {
+        _repostsCount = widget.post.repostsCount;
+      }
+      if (oldWidget.post.favoritesCount != widget.post.favoritesCount) {
+        _savesCount = widget.post.favoritesCount;
+      }
+      if (oldWidget.post.privacy != widget.post.privacy) {
+        _currentPrivacy = widget.post.privacy;
+      }
+    }
     if (!oldWidget.isFocusedPost && widget.isFocusedPost) {
-      _autoPlayFocusedSongIfAny();
-      final ctrl = _feedVideoCtrl;
-      if (_feedVideoReady && ctrl != null && !ctrl.value.isPlaying) {
-        ctrl.play();
-        if (mounted) setState(() {});
+      if (AppPrefsService.instance.autoplayMedia) {
+        _autoPlayFocusedSongIfAny();
+        final ctrl = _feedVideoCtrl;
+        if (_feedVideoReady && ctrl != null && !ctrl.value.isPlaying) {
+          ctrl.play();
+          if (mounted) setState(() {});
+        }
       }
     } else if (oldWidget.isFocusedPost && !widget.isFocusedPost) {
       final ctrl = _feedVideoCtrl;
@@ -126,7 +154,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
   }
 
   Future<void> _autoPlayFocusedSongIfAny() async {
-    if (!_hasCustomSong) return;
+    if (!_hasCustomSong || !AppPrefsService.instance.autoplayMedia) return;
     final token = ++_autoPlayToken;
     final audio = EnnvoAudioPlaybackService.instance;
     if (audio.isMuted.value) return;
@@ -209,7 +237,7 @@ class _FeedPostCardState extends State<FeedPostCard> {
       await ctrl.setLooping(true);
       await ctrl.setVolume(0);
       _feedVideoMuted = true;
-      if (widget.isFocusedPost && mounted) {
+      if (widget.isFocusedPost && mounted && AppPrefsService.instance.autoplayMedia) {
         await ctrl.play();
       }
       if (mounted) setState(() => _feedVideoReady = true);
@@ -367,6 +395,9 @@ class _FeedPostCardState extends State<FeedPostCard> {
         onCommentAdded: () {
           setState(() => _commentsCount += 1);
           _hydrateState();
+        },
+        onCommentDeleted: () {
+          setState(() => _commentsCount = _commentsCount > 0 ? _commentsCount - 1 : 0);
         },
         onOpenProfile: widget.onOpenProfile,
         onRequireAccount: widget.onRequireAccount,

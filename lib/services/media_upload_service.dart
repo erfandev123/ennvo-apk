@@ -17,6 +17,9 @@ class EnnvoMediaUploadService {
 
   static const String _r2PresignEndpoint = 'https://ennvo.vercel.app/api/r2-presign';
   static const String _r2UploadEndpoint = 'https://ennvo.vercel.app/api/upload-r2';
+  static const String _r2DeleteEndpoint = 'https://ennvo.vercel.app/api/delete-r2';
+  static const String _otpSendEndpoint = 'https://ennvo.vercel.app/api/otp/send';
+  static const String _otpVerifyEndpoint = 'https://ennvo.vercel.app/api/otp/verify';
   static const String _firebaseStorageBucket = 'ennvo-6c01c.firebasestorage.app';
   static const String _publicFallbackHost = 'https://catbox.moe/user/api.php';
 
@@ -416,5 +419,67 @@ class EnnvoMediaUploadService {
     }
 
     throw Exception('Upload failed. Please check your internet connection and tap Retry.');
+  }
+
+  Future<void> deleteMediaUrls(List<String> urls) async {
+    final valid = urls.map((u) => u.trim()).where((u) => u.startsWith('http')).toList();
+    if (valid.isEmpty) return;
+    try {
+      await http
+          .post(
+            Uri.parse(_r2DeleteEndpoint),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'urls': valid}),
+          )
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {}
+  }
+
+  Future<String> sendEmailOtp({
+    required String email,
+    required String action,
+    String uid = '',
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse(_otpSendEndpoint),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email.trim(),
+            'action': action,
+            if (uid.isNotEmpty) 'uid': uid,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    final body = jsonDecode(res.body);
+    if (res.statusCode >= 200 && res.statusCode < 300 && body is Map && body['success'] == true) {
+      return (body['message'] ?? 'Verification code sent').toString();
+    }
+    final err = body is Map ? (body['error'] ?? 'Could not send verification code').toString() : 'Could not send verification code';
+    throw Exception(err);
+  }
+
+  Future<String> verifyEmailOtp({
+    required String email,
+    required String action,
+    required String code,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse(_otpVerifyEndpoint),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email.trim(),
+            'action': action,
+            'code': code.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body);
+    if (res.statusCode >= 200 && res.statusCode < 300 && body is Map && body['verified'] == true) {
+      return (body['verificationToken'] ?? '').toString();
+    }
+    final err = body is Map ? (body['error'] ?? 'Verification failed').toString() : 'Verification failed';
+    throw Exception(err);
   }
 }

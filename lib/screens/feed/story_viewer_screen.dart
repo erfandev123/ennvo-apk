@@ -10,6 +10,7 @@ import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
+import '../../services/offline_media_cache_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -102,7 +103,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
     if (story.isVideo && story.mediaUrl.isNotEmpty) {
       _progressCtrl.duration = const Duration(seconds: 12);
-      final ctrl = VideoPlayerController.networkUrl(Uri.parse(story.mediaUrl));
+      final cachedFile = await OfflineMediaCacheService.instance.getCachedFile(story.mediaUrl);
+      if (!mounted || _stories[_index].id != story.id) return;
+      final ctrl = cachedFile != null
+          ? VideoPlayerController.file(cachedFile)
+          : VideoPlayerController.networkUrl(Uri.parse(story.mediaUrl));
+      if (cachedFile == null && story.mediaUrl.startsWith('http')) {
+        unawaited(OfflineMediaCacheService.instance.precacheVideo(story.mediaUrl));
+      }
       _videoCtrl = ctrl;
       try {
         await ctrl.initialize();
@@ -444,7 +452,21 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
                                             : 9 / 16,
                                         child: VideoPlayer(_videoCtrl!),
                                       )
-                                    : const CircularProgressIndicator(color: EnnvoColors.skyAccent),
+                                    : Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          if ((story.thumbnailUrl ?? '').trim().isNotEmpty)
+                                            EnnvoMediaImage(
+                                              source: story.thumbnailUrl!.trim(),
+                                              fit: BoxFit.contain,
+                                              width: double.infinity,
+                                              height: double.infinity,
+                                            ),
+                                          const Center(
+                                            child: CircularProgressIndicator(color: EnnvoColors.skyAccent),
+                                          ),
+                                        ],
+                                      ),
                               )
                             else if (story.mediaUrl.isNotEmpty)
                               Center(

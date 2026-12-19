@@ -14,6 +14,7 @@ import '../../services/media_upload_service.dart';
 import '../../services/search_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
@@ -41,9 +42,9 @@ class MessagesScreen extends StatefulWidget {
 }
 
 class _MessagesScreenState extends State<MessagesScreen> {
-  static const String _pinnedKey = 'ennvo_pinned_friends_v1';
-  static const String _mutedKey = 'ennvo_muted_friends_v1';
-  static const String _hiddenKey = 'ennvo_hidden_friends_v1';
+  String get _pinnedKey => 'ennvo_pinned_friends_v1_${widget.currentUser.uid}';
+  String get _mutedKey => 'ennvo_muted_friends_v1_${widget.currentUser.uid}';
+  String get _hiddenKey => 'ennvo_hidden_friends_v1_${widget.currentUser.uid}';
 
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _convScrollCtrl = ScrollController();
@@ -61,6 +62,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   Set<String> _pinnedFriendIds = {};
   Set<String> _mutedFriendIds = {};
   Set<String> _hiddenFriendIds = {};
+  Set<String> _friendIds = {};
 
   bool _searchExpanded = false;
   String _query = '';
@@ -78,19 +80,61 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _myStatusNote = widget.currentUser.statusNote;
     _convScrollCtrl.addListener(_onConvScroll);
     _loadFriendPrefs();
-    // Immediately populate friends from in-memory caches so list never renders blank on first frame
+    _seedInitialPeople();
+    _subscribeForUser(widget.currentUser);
+  }
+
+  @override
+  void didUpdateWidget(covariant MessagesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUser.uid != widget.currentUser.uid) {
+      _loadingFallbackTimer?.cancel();
+      _storiesSub?.cancel();
+      _notifsSub?.cancel();
+      _convsSub?.cancel();
+      _searchCtrl.clear();
+      setState(() {
+        _activePeople = [];
+        _conversations = [];
+        _notifications = [];
+        _pinnedFriendIds = {};
+        _mutedFriendIds = {};
+        _hiddenFriendIds = {};
+        _friendIds = {};
+        _convsLoading = true;
+        _visibleConvCount = 24;
+        _searchExpanded = false;
+        _query = '';
+        _isOnline = widget.currentUser.isOnline;
+        _privacyMode = widget.currentUser.privacyMode;
+        _myStatusNote = widget.currentUser.statusNote;
+      });
+      _loadFriendPrefs();
+      _seedInitialPeople();
+      _subscribeForUser(widget.currentUser);
+    }
+  }
+
+  void _seedInitialPeople() {
     final initialById = <String, EnnvoUser>{};
     final selfNorm = widget.currentUser.uid.trim().toLowerCase();
     for (final u in SearchService.instance.cachedUsers) {
       final k = u.uid.trim().toLowerCase();
-      if (k.isNotEmpty && k != selfNorm) initialById[k] = u;
+      if (k.isNotEmpty && k != selfNorm && !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u)) {
+        initialById[k] = u;
+      }
     }
     for (final u in UserService.instance.liveUsers.value.values) {
       final k = u.uid.trim().toLowerCase();
-      if (k.isNotEmpty && k != selfNorm) initialById[k] = u;
+      if (k.isNotEmpty && k != selfNorm && !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u)) {
+        initialById[k] = u;
+      }
     }
     _activePeople = initialById.values.toList();
+  }
 
+  void _subscribeForUser(EnnvoUser user) {
+    final selfNorm = user.uid.trim().toLowerCase();
     _preloadCachedConvs();
     _loadPeople();
     _loadingFallbackTimer = Timer(const Duration(milliseconds: 900), () {
@@ -98,18 +142,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
         setState(() => _convsLoading = false);
       }
     });
-    _convsSub = ChatService.instance
-        .subscribeConversations(widget.currentUser.uid)
-        .listen(
+    _convsSub = ChatService.instance.subscribeConversations(user.uid).listen(
       (convs) {
         if (!mounted) return;
         final peerSeeds = <EnnvoUser>[];
         for (final c in convs) {
           if (c.isGroup) continue;
-          final pid = c.otherParticipantId(widget.currentUser.uid).trim();
+          final pid = c.otherParticipantId(user.uid).trim();
           if (pid.isEmpty || pid.toLowerCase() == selfNorm) continue;
-          final name = c.displayTitle(widget.currentUser.uid);
-          final avatar = c.displayAvatar(widget.currentUser.uid);
+          final name = c.displayTitle(user.uid);
+          final avatar = c.displayAvatar(user.uid);
           peerSeeds.add(
             UserService.instance.resolveLiveUser(pid) ??
                 EnnvoUser(
@@ -141,9 +183,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       },
       onError: (_) {},
     );
-    _notifsSub = ChatService.instance
-        .subscribeNotifications(widget.currentUser.uid)
-        .listen(
+    _notifsSub = ChatService.instance.subscribeNotifications(user.uid).listen(
       (items) {
         if (mounted) setState(() => _notifications = items);
       },
@@ -224,6 +264,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
       results = [SearchService.instance.cachedUsers];
     }
 
+    final friendKeys = <String>{};
+    if (results.length >= 2) {
+      for (final u in results[1]) {
+        friendKeys.add(u.uid.trim().toLowerCase());
+      }
+    }
+    if (results.length >= 3) {
+      for (final u in results[2]) {
+        friendKeys.add(u.uid.trim().toLowerCase());
+      }
+    }
+
     for (final list in results) {
       for (final u in list) {
         addCandidate(u);
@@ -234,6 +286,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       final pid = c.otherParticipantId(widget.currentUser.uid).trim();
       final k = pid.toLowerCase();
       if (k.isEmpty || k == selfNorm) continue;
+      friendKeys.add(k);
       byId.putIfAbsent(
         k,
         () => EnnvoUser(
@@ -256,6 +309,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     if (!mounted) return;
     setState(() {
       _activePeople = merged;
+      if (friendKeys.isNotEmpty) _friendIds = friendKeys;
     });
   }
 
@@ -1578,9 +1632,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
         final filteredConvs = dedupedConvs.where((c) {
           final otherId = c.isGroup ? '' : c.otherParticipantId(me.uid);
-          if (!c.isGroup && _hiddenFriendIds.contains(otherId)) return false;
-          if (q.isEmpty) return true;
           final livePeer = otherId.isNotEmpty ? liveMap[otherId] : null;
+          if (!c.isGroup && _hiddenFriendIds.contains(otherId)) return false;
+          if (!c.isGroup && (me.blockedUserIds.contains(otherId) || (livePeer != null && isUserBlockedBetween(me, livePeer)))) {
+            return false;
+          }
+          if (q.isEmpty) return true;
           final title = (livePeer?.name ?? c.displayTitle(me.uid)).toLowerCase();
           return title.contains(q) || c.lastMessage.toLowerCase().contains(q);
         }).toList();
@@ -1598,31 +1655,50 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
         final visibleConvs = filteredConvs.take(_visibleConvCount).toList();
 
-        final convPeerKeys = dedupedConvs
+        final convPeerKeys = visibleConvs
             .where((c) => !c.isGroup)
             .map((c) => c.otherParticipantId(me.uid).trim().toLowerCase())
             .where((id) => id.isNotEmpty)
             .toSet();
-        final baseFriends = storyFriends.isNotEmpty
-            ? storyFriends.map((e) => e.user).toList()
-            : _activePeople;
-        final seenFriendKeys = <String>{};
+        final basePeople = deduplicateFriendsByUid(
+          [
+            ..._activePeople,
+            ...storyFriends.map((e) => e.user),
+          ],
+          excludeUid: me.uid,
+        ).where((raw) {
+          final u = liveMap[raw.uid] ?? raw;
+          if (u.isDeactivated || _hiddenFriendIds.contains(u.uid)) return false;
+          if (isUserBlockedBetween(me, u)) return false;
+          return true;
+        }).toList();
+
+        final unreadByPeer = <String, int>{};
+        for (final c in dedupedConvs) {
+          if (c.isGroup) continue;
+          final peerKey = c.otherParticipantId(me.uid).trim().toLowerCase();
+          if (peerKey.isEmpty) continue;
+          final cnt = clearedConvIds.contains(c.id) ? 0 : c.unreadFor(me.uid);
+          if (cnt > 0) unreadByPeer[peerKey] = cnt;
+        }
+
         final visibleFriends = <EnnvoUser>[];
-        for (final u in baseFriends) {
+        final visibleCreators = <EnnvoUser>[];
+        for (final u in basePeople) {
           final key = u.uid.trim().toLowerCase();
-          if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(u.uid)) continue;
-          if (!seenFriendKeys.add(key)) continue;
           final matchesQuery = q.isEmpty
               ? (!convPeerKeys.contains(key) || visibleConvs.isEmpty)
               : (u.name.toLowerCase().contains(q) || u.username.toLowerCase().contains(q));
           if (!matchesQuery) continue;
-          visibleFriends.add(u);
-          if (visibleFriends.length >= 30) break;
+          final isFriend = _friendIds.contains(key) ||
+              convPeerKeys.contains(key) ||
+              unreadByPeer.containsKey(key);
+          if (isFriend) {
+            if (visibleFriends.length < 20) visibleFriends.add(u);
+          } else {
+            if (visibleCreators.length < 20) visibleCreators.add(u);
+          }
         }
-        final unreadMsgCount = dedupedConvs.fold<int>(
-          0,
-          (sum, c) => sum + (clearedConvIds.contains(c.id) ? 0 : c.unreadFor(me.uid)),
-        );
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
@@ -1821,16 +1897,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         ),
                       ),
 
-                    // Borderless Activity & Follower Row + Conversations + Friends List
+                    // Borderless Activity & Follower Row + Conversations + Friends & Creators List
                     Expanded(
-                      child: _convsLoading && visibleConvs.isEmpty && visibleFriends.isEmpty
+                      child: _convsLoading && visibleConvs.isEmpty && visibleFriends.isEmpty && visibleCreators.isEmpty
                           ? const EnnvoConversationSkeletonList(count: 6)
                           : ListView.builder(
                               controller: _convScrollCtrl,
-                              padding: const EdgeInsets.only(bottom: 92),
+                              padding: const EdgeInsets.only(bottom: 108),
                               itemCount: (q.isEmpty ? 1 : 0) +
                                   visibleConvs.length +
-                                  (visibleFriends.isNotEmpty || visibleConvs.isEmpty ? 1 : 0),
+                                  (visibleFriends.isNotEmpty || visibleCreators.isNotEmpty || visibleConvs.isEmpty ? 1 : 0),
                               itemBuilder: (_, idx) {
                                 if (q.isEmpty && idx == 0) {
                                   return InkWell(
@@ -1884,9 +1960,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                                   'Activity and Follower',
                                                   style: TextStyle(
                                                     fontSize: 15,
-                                                    fontWeight: (unreadActCount > 0 || unreadMsgCount > 0)
-                                                        ? FontWeight.w700
-                                                        : FontWeight.w600,
+                                                    fontWeight: unreadActCount > 0 ? FontWeight.w700 : FontWeight.w600,
                                                     color: fg,
                                                   ),
                                                 ),
@@ -1904,46 +1978,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                               ],
                                             ),
                                           ),
-                                          if (unreadActCount > 0 || unreadMsgCount > 0) ...[
+                                          if (unreadActCount > 0) ...[
                                             const SizedBox(width: 8),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (unreadActCount > 0)
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(0xFFF43F5E),
-                                                      borderRadius: BorderRadius.circular(999),
-                                                    ),
-                                                    child: Text(
-                                                      unreadActCount > 99 ? '99+' : '$unreadActCount',
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 11,
-                                                        fontWeight: FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                if (unreadMsgCount > 0) ...[
-                                                  if (unreadActCount > 0) const SizedBox(width: 5),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                                    decoration: BoxDecoration(
-                                                      color: EnnvoColors.primaryBlue,
-                                                      borderRadius: BorderRadius.circular(999),
-                                                    ),
-                                                    child: Text(
-                                                      unreadMsgCount > 99 ? '99+' : '$unreadMsgCount',
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 11,
-                                                        fontWeight: FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF43F5E),
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                unreadActCount > 99 ? '99+' : '$unreadActCount',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
                                             ),
                                           ],
                                         ],
@@ -1954,6 +2004,84 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
                                 final convIdx = q.isEmpty ? idx - 1 : idx;
                                 if (convIdx >= visibleConvs.length) {
+                                  Widget buildPersonRow(EnnvoUser f) {
+                                    final peerUnread = unreadByPeer[f.uid.trim().toLowerCase()] ?? 0;
+                                    return InkWell(
+                                      onTap: () => _openDirectUser(f),
+                                      onLongPress: () => _openFriendHoldMenu(user: f),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7.5),
+                                        child: Row(
+                                          children: [
+                                            EnnvoAvatar(
+                                              imageUrl: f.avatar,
+                                              fallbackName: f.name,
+                                              radius: 25,
+                                              showOnlineDot: f.isOnline,
+                                              isOnline: f.isOnline,
+                                            ),
+                                            const SizedBox(width: 13),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          f.name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 15,
+                                                            fontWeight: peerUnread > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                            color: fg,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      EnnvoUserBadges(
+                                                        isVerified: f.isVerified,
+                                                        isCeo: f.isCeo,
+                                                        isCreator: f.isCreator,
+                                                        size: 13.5,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 1),
+                                                  Text(
+                                                    '@${f.username} · Tap to message',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 12.5, color: muted),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            if (peerUnread > 0)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                                                decoration: BoxDecoration(
+                                                  color: EnnvoColors.primaryBlue,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  peerUnread > 99 ? '99+' : '$peerUnread',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              )
+                                            else
+                                              const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }
+
                                   return Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -1961,7 +2089,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                         Padding(
                                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                                           child: Text(
-                                            'Friends & Creators',
+                                            'Friends',
                                             style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
@@ -1969,65 +2097,23 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                             ),
                                           ),
                                         ),
-                                        for (final f in visibleFriends)
-                                          InkWell(
-                                            onTap: () => _openDirectUser(f),
-                                            onLongPress: () => _openFriendHoldMenu(user: f),
-                                            child: Padding(
-                                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7.5),
-                                              child: Row(
-                                                children: [
-                                                  EnnvoAvatar(
-                                                    imageUrl: f.avatar,
-                                                    fallbackName: f.name,
-                                                    radius: 25,
-                                                    showOnlineDot: f.isOnline,
-                                                    isOnline: f.isOnline,
-                                                  ),
-                                                  const SizedBox(width: 13),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                                      children: [
-                                                        Row(
-                                                          children: [
-                                                            Flexible(
-                                                              child: Text(
-                                                                f.name,
-                                                                maxLines: 1,
-                                                                overflow: TextOverflow.ellipsis,
-                                                                style: TextStyle(
-                                                                  fontSize: 15,
-                                                                  fontWeight: FontWeight.w500,
-                                                                  color: fg,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(width: 4),
-                                                            EnnvoUserBadges(
-                                                              isVerified: f.isVerified,
-                                                              isCeo: f.isCeo,
-                                                              isCreator: f.isCreator,
-                                                              size: 13.5,
-                                                            ),
-                                                          ],
-                                                        ),
-                                                        const SizedBox(height: 1),
-                                                        Text(
-                                                          '@${f.username} · Tap to message',
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow.ellipsis,
-                                                          style: TextStyle(fontSize: 12.5, color: muted),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  const EnnvoSendIcon(size: 18, color: EnnvoColors.primaryBlue),
-                                                ],
-                                              ),
+                                        for (final f in visibleFriends) buildPersonRow(f),
+                                      ],
+                                      if (visibleCreators.isNotEmpty) ...[
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                                          child: Text(
+                                            'Creators',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: muted,
                                             ),
                                           ),
-                                      ] else
+                                        ),
+                                        for (final c in visibleCreators) buildPersonRow(c),
+                                      ],
+                                      if (visibleFriends.isEmpty && visibleCreators.isEmpty)
                                         Padding(
                                           padding: const EdgeInsets.symmetric(vertical: 48),
                                           child: Center(

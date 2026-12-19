@@ -21,6 +21,10 @@ class ReelsService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final Set<String> _viewedThisSession = <String>{};
 
+  void clearSessionMemory() {
+    _viewedThisSession.clear();
+  }
+
   static final List<ReelPost> fallbackShowcaseReels = [
     ReelPost(
       id: 'showcase-reel-1',
@@ -654,7 +658,9 @@ class ReelsService {
   }) async {
     if (postId.startsWith('showcase-') || commentId.startsWith('local_')) return;
     await _db.collection('posts').doc(postId).collection('comments').doc(commentId).delete();
-    await _db.collection('posts').doc(postId).update({'commentsCount': FieldValue.increment(-1)});
+    try {
+      await _db.collection('posts').doc(postId).update({'commentsCount': FieldValue.increment(-1)});
+    } catch (_) {}
   }
 
   Future<void> reportComment({

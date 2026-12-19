@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -672,6 +673,39 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     );
   }
 
+  static Future<String?> _autoGenerateVideoCoverUrlStatic(String videoPath) async {
+    final cleanPath = videoPath.trim();
+    if (cleanPath.isEmpty) return null;
+    final tmpThumb = File(
+      '${Directory.systemTemp.path}/ennvo_post_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+    );
+    try {
+      final plugin = FcNativeVideoThumbnail();
+      final ok = await plugin.saveThumbnailToFile(
+        srcFile: cleanPath,
+        destFile: tmpThumb.path,
+        width: 720,
+        height: 1280,
+        quality: 85,
+      );
+      if (!ok || !await tmpThumb.exists()) return null;
+      final bytes = await tmpThumb.readAsBytes();
+      if (bytes.isEmpty) return null;
+      return await EnnvoMediaUploadService.instance.uploadFileBytes(
+        bytes: bytes,
+        filename: 'post_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        pathPrefix: 'posts/covers',
+        mimeTypeHint: 'image/jpeg',
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        if (await tmpThumb.exists()) await tmpThumb.delete();
+      } catch (_) {}
+    }
+  }
+
   static Future<void> _executeBackgroundPostUpload({
     required String uploadId,
     required EnnvoUser user,
@@ -717,6 +751,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         }
       }
 
+      String? uploadedThumb;
       if (videoPath != null && videoPath.isNotEmpty) {
         UploadProgressService.instance.updateProgress(
           uploadId,
@@ -729,6 +764,9 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
           pathPrefix: 'posts/videos',
         );
         uploadedUrls.add(videoUrl);
+        uploadedThumb = await _autoGenerateVideoCoverUrlStatic(videoPath);
+      } else if (uploadedUrls.isNotEmpty) {
+        uploadedThumb = uploadedUrls.first;
       }
 
       UploadProgressService.instance.updateProgress(
@@ -738,13 +776,19 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
       );
 
       final isBig = uploadedUrls.isEmpty && bigTextMode && bgColor.isNotEmpty;
+      final resolvedCategory = autoCategorizeContent(
+        text: text,
+        songTitle: songTitle ?? '',
+        currentCategory: category,
+      );
 
       await FeedService.instance.createPost(
         user: user,
         text: text,
         type: 'post',
         mediaUrls: uploadedUrls,
-        category: category,
+        thumbnailUrl: uploadedThumb,
+        category: resolvedCategory,
         privacy: privacy,
         songTitle: songTitle,
         songArtist: songArtist,

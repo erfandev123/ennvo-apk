@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'app_prefs_service.dart';
 
-/// Dispatches real Android status-bar notifications for incoming chats & social activity.
+/// Dispatches real Android status-bar notifications for incoming chats, calls & social activity.
 class LocalPushNotificationService {
   LocalPushNotificationService._();
   static final LocalPushNotificationService instance = LocalPushNotificationService._();
@@ -9,8 +10,8 @@ class LocalPushNotificationService {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  static const String _messagesChannelId = 'ennvo_messages';
-  static const String _activityChannelId = 'ennvo_activity';
+  static const String _messagesChannelId = 'ennvo_messages_v2';
+  static const String _activityChannelId = 'ennvo_activity_v2';
 
   Future<void> init() async {
     if (_initialized) return;
@@ -25,9 +26,11 @@ class LocalPushNotificationService {
         await androidPlugin.createNotificationChannel(
           const AndroidNotificationChannel(
             _messagesChannelId,
-            'Messages',
-            description: 'Direct and group message notifications from Ennvo friends',
-            importance: Importance.high,
+            'Messages & Calls',
+            description: 'Direct messages, group chats, and incoming Ennvo calls',
+            importance: Importance.max,
+            enableVibration: true,
+            playSound: true,
           ),
         );
         await androidPlugin.createNotificationChannel(
@@ -35,7 +38,9 @@ class LocalPushNotificationService {
             _activityChannelId,
             'Activity & Followers',
             description: 'Likes, comments, reposts, mentions, and new followers',
-            importance: Importance.defaultImportance,
+            importance: Importance.high,
+            enableVibration: true,
+            playSound: true,
           ),
         );
         await androidPlugin.requestNotificationsPermission();
@@ -50,23 +55,30 @@ class LocalPushNotificationService {
     required int id,
     required String title,
     required String body,
-    required String kind, // 'message' | 'activity'
+    required String kind, // 'message' | 'call' | 'activity'
     String? payload,
   }) async {
+    final prefs = AppPrefsService.instance;
+    if (kind == 'message' && !prefs.notifMessages) return;
+    if (kind == 'call' && !prefs.notifCalls) return;
+    if (kind == 'activity' && !prefs.notifSocial) return;
+
     if (!_initialized) {
       await init();
     }
     try {
-      final isMessage = kind == 'message';
+      final isMessageOrCall = kind == 'message' || kind == 'call';
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
-          isMessage ? _messagesChannelId : _activityChannelId,
-          isMessage ? 'Messages' : 'Activity & Followers',
-          channelDescription: isMessage
-              ? 'Direct and group message notifications from Ennvo friends'
+          isMessageOrCall ? _messagesChannelId : _activityChannelId,
+          isMessageOrCall ? 'Messages & Calls' : 'Activity & Followers',
+          channelDescription: isMessageOrCall
+              ? 'Direct messages, group chats, and incoming Ennvo calls'
               : 'Likes, comments, reposts, mentions, and new followers',
-          importance: isMessage ? Importance.high : Importance.defaultImportance,
-          priority: isMessage ? Priority.high : Priority.defaultPriority,
+          importance: isMessageOrCall ? Importance.max : Importance.high,
+          priority: isMessageOrCall ? Priority.max : Priority.high,
+          playSound: prefs.notifSound,
+          enableVibration: prefs.notifSound,
           icon: '@mipmap/ic_launcher',
         ),
       );

@@ -115,14 +115,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final incoming = widget.targetUser ?? widget.currentUser;
-    if (incoming.uid != _profile.uid ||
-        incoming.name != _profile.name ||
+    if (incoming.uid != _profile.uid) {
+      _profile = incoming;
+      _posts = [];
+      _reposts = [];
+      _savedPosts = [];
+      _profileViewers = [];
+      _following = false;
+      _followsMe = false;
+      _loading = true;
+      _tab = 0;
+      _visibleFeedCount = 12;
+      _load();
+    } else if (incoming.name != _profile.name ||
         incoming.username != _profile.username ||
         incoming.avatar != _profile.avatar ||
         incoming.banner != _profile.banner ||
         incoming.bio != _profile.bio ||
         incoming.link != _profile.link ||
         incoming.location != _profile.location ||
+        incoming.isPrivate != _profile.isPrivate ||
+        incoming.isDeactivated != _profile.isDeactivated ||
         incoming.highlights.length != _profile.highlights.length) {
       _profile = incoming;
       _load();
@@ -779,19 +792,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _openMessage() async {
+    final meLive = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    final targetLive = UserService.instance.liveUsers.value[_profile.uid] ?? _profile;
+    if (isUserBlockedBetween(meLive, targetLive) || targetLive.isDeactivated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Messaging is unavailable for this account'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    if (!canMessageWithPolicy(
+      sender: meLive,
+      recipient: targetLive,
+      recipientMessagePolicy: targetLive.whoCanMessage,
+      senderFollowsRecipient: _following,
+      recipientFollowsSender: _followsMe,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This account restricts who can message them'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
     final conv = await ChatService.instance.getOrCreateDirectConversation(
-      currentUser: widget.currentUser,
-      otherUser: _profile,
+      currentUser: meLive,
+      otherUser: targetLive,
     );
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ChatScreen(
-          currentUser: widget.currentUser,
+          currentUser: meLive,
           conversation: conv,
         ),
       ),
     );
+  }
+
+  Future<void> _removeRepost(ReelPost item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Repost?'),
+        content: const Text('Remove this item from your reposts?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove', style: TextStyle(color: EnnvoColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _reposts.removeWhere((r) => r.id == item.id));
+    await ReelsService.instance.toggleRepost(
+      postId: item.id,
+      user: widget.currentUser,
+      currentlyReposted: true,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Repost removed'), behavior: SnackBarBehavior.floating),
+      );
+    }
   }
 
   void _openFollowList({required bool followers}) {
@@ -809,6 +871,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _openOtherUserMenu() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final meLive = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    final alreadyBlocked = meLive.blockedUserIds.contains(_profile.uid);
     showModalBottomSheet(
       context: context,
       backgroundColor: isDark ? EnnvoColors.darkSurface : Colors.white,
@@ -820,18 +884,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
-              title: Text('Block @${_profile.username}', style: const TextStyle(color: EnnvoColors.danger)),
+              leading: Icon(
+                alreadyBlocked ? Icons.lock_open_rounded : Icons.block_rounded,
+                color: alreadyBlocked ? EnnvoColors.primaryBlue : EnnvoColors.danger,
+              ),
+              title: Text(
+                alreadyBlocked ? 'Unblock @${_profile.username}' : 'Block @${_profile.username}',
+                style: TextStyle(color: alreadyBlocked ? EnnvoColors.primaryBlue : EnnvoColors.danger),
+              ),
               onTap: () async {
                 Navigator.of(ctx).pop();
-                await UserService.instance.blockUser(
-                  myUid: widget.currentUser.uid,
-                  targetUid: _profile.uid,
-                );
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Blocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                if (alreadyBlocked) {
+                  await UserService.instance.unblockUser(
+                    myUid: meLive.uid,
+                    targetUid: _profile.uid,
                   );
+                  final nextUser = meLive.copyWith(
+                    blockedUserIds: meLive.blockedUserIds.where((id) => id != _profile.uid).toList(),
+                  );
+                  await AuthService.instance.saveCachedUser(nextUser);
+                  widget.onUserUpdated?.call(nextUser);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Unblocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                    );
+                  }
+                } else {
+                  await UserService.instance.blockUser(
+                    myUid: meLive.uid,
+                    targetUid: _profile.uid,
+                  );
+                  final nextUser = meLive.copyWith(
+                    blockedUserIds: [...meLive.blockedUserIds, _profile.uid],
+                  );
+                  await AuthService.instance.saveCachedUser(nextUser);
+                  widget.onUserUpdated?.call(nextUser);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Blocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                    );
+                  }
                 }
               },
             ),
@@ -882,6 +974,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       valueListenable: UserService.instance.liveUsers,
       builder: (context, liveMap, _) {
         final liveProfile = liveMap[_profile.uid] ?? _profile;
+        final meLive = liveMap[widget.currentUser.uid] ?? widget.currentUser;
+        final iBlockedTarget = !_isOwn && meLive.blockedUserIds.contains(liveProfile.uid);
+        final isBlocked = !_isOwn && isUserBlockedBetween(meLive, liveProfile);
+        final isDeactivated = !_isOwn && liveProfile.isDeactivated;
+        final canViewProfile = _isOwn ||
+            (!isBlocked &&
+                !isDeactivated &&
+                canViewPrivateAccount(
+                  viewer: meLive,
+                  target: liveProfile,
+                  isFollowing: _following,
+                ));
         final followBtnLabel = resolveProfileRelationshipLabel(
           isFollowing: _following,
           followsMe: _followsMe,
@@ -1252,128 +1356,130 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ),
                                   ],
 
-                                  if (liveProfile.highlights.isNotEmpty) ...[
-                                    const SizedBox(height: 8),
-                                    SizedBox(
-                                      height: 62,
-                                      child: ListView.separated(
-                                        scrollDirection: Axis.horizontal,
-                                        itemCount: liveProfile.highlights.length,
-                                        separatorBuilder: (_, __) => const SizedBox(width: 10),
-                                        itemBuilder: (_, idx) => GestureDetector(
-                                          onTap: () => _openHighlightViewer(idx),
-                                          child: Container(
-                                            width: 60,
-                                            height: 60,
-                                            padding: const EdgeInsets.all(2.2),
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              gradient: LinearGradient(
-                                                begin: Alignment.topLeft,
-                                                end: Alignment.bottomRight,
-                                                colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
-                                              ),
-                                            ),
+                                  if (canViewProfile) ...[
+                                    if (liveProfile.highlights.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      SizedBox(
+                                        height: 62,
+                                        child: ListView.separated(
+                                          scrollDirection: Axis.horizontal,
+                                          itemCount: liveProfile.highlights.length,
+                                          separatorBuilder: (_, __) => const SizedBox(width: 10),
+                                          itemBuilder: (_, idx) => GestureDetector(
+                                            onTap: () => _openHighlightViewer(idx),
                                             child: Container(
-                                              padding: const EdgeInsets.all(2),
-                                              decoration: BoxDecoration(
-                                                color: bg,
+                                              width: 60,
+                                              height: 60,
+                                              padding: const EdgeInsets.all(2.2),
+                                              decoration: const BoxDecoration(
                                                 shape: BoxShape.circle,
+                                                gradient: LinearGradient(
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                  colors: [EnnvoColors.primaryBlue, EnnvoColors.skyAccent],
+                                                ),
                                               ),
-                                              child: ClipOval(
-                                                child: EnnvoMediaImage(
-                                                  source: liveProfile.highlights[idx],
-                                                  fit: BoxFit.cover,
-                                                  memCacheWidth: 320,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(2),
+                                                decoration: BoxDecoration(
+                                                  color: bg,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: ClipOval(
+                                                  child: EnnvoMediaImage(
+                                                    source: liveProfile.highlights[idx],
+                                                    fit: BoxFit.cover,
+                                                    memCacheWidth: 320,
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
+                                    ],
+
+                                    const SizedBox(height: 10),
+
+                                    // Clean Thin-Circle Profile Tabs: Feed | Reels | Reposts | Saved | Private? | Drafts?
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 4),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                        children: [
+                                          Expanded(
+                                            child: _ProfileTabButton(
+                                              icon: Icons.grid_view_rounded,
+                                              label: 'Feed',
+                                              active: activeTab == 0,
+                                              isDark: isDark,
+                                              fg: fg,
+                                              muted: muted,
+                                              onTap: () => setState(() => _tab = 0),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: _ProfileTabButton(
+                                              icon: Icons.smart_display_outlined,
+                                              label: 'Reels',
+                                              active: activeTab == 1,
+                                              isDark: isDark,
+                                              fg: fg,
+                                              muted: muted,
+                                              onTap: () => setState(() => _tab = 1),
+                                            ),
+                                          ),
+                                          Expanded(
+                                            child: _ProfileTabButton(
+                                              icon: Icons.repeat_rounded,
+                                              label: 'Reposts',
+                                              active: activeTab == 2,
+                                              isDark: isDark,
+                                              fg: fg,
+                                              muted: muted,
+                                              onTap: () => setState(() => _tab = 2),
+                                            ),
+                                          ),
+                                          if (_isOwn)
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.bookmark_outline_rounded,
+                                                label: 'Saved',
+                                                active: activeTab == 3,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 3),
+                                              ),
+                                            ),
+                                          if (showPrivateTab)
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.lock_outline_rounded,
+                                                label: 'Private',
+                                                active: activeTab == 4,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 4),
+                                              ),
+                                            ),
+                                          if (showDraftsTab)
+                                            Expanded(
+                                              child: _ProfileTabButton(
+                                                icon: Icons.edit_note_rounded,
+                                                label: 'Drafts',
+                                                active: activeTab == 5,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 5),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ],
-
-                                  const SizedBox(height: 10),
-
-                                  // Clean Thin-Circle Profile Tabs: Feed | Reels | Reposts | Saved | Private? | Drafts?
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 4),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                      children: [
-                                        Expanded(
-                                          child: _ProfileTabButton(
-                                            icon: Icons.grid_view_rounded,
-                                            label: 'Feed',
-                                            active: activeTab == 0,
-                                            isDark: isDark,
-                                            fg: fg,
-                                            muted: muted,
-                                            onTap: () => setState(() => _tab = 0),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: _ProfileTabButton(
-                                            icon: Icons.smart_display_outlined,
-                                            label: 'Reels',
-                                            active: activeTab == 1,
-                                            isDark: isDark,
-                                            fg: fg,
-                                            muted: muted,
-                                            onTap: () => setState(() => _tab = 1),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: _ProfileTabButton(
-                                            icon: Icons.repeat_rounded,
-                                            label: 'Reposts',
-                                            active: activeTab == 2,
-                                            isDark: isDark,
-                                            fg: fg,
-                                            muted: muted,
-                                            onTap: () => setState(() => _tab = 2),
-                                          ),
-                                        ),
-                                        if (_isOwn)
-                                          Expanded(
-                                            child: _ProfileTabButton(
-                                              icon: Icons.bookmark_outline_rounded,
-                                              label: 'Saved',
-                                              active: activeTab == 3,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 3),
-                                            ),
-                                          ),
-                                        if (showPrivateTab)
-                                          Expanded(
-                                            child: _ProfileTabButton(
-                                              icon: Icons.lock_outline_rounded,
-                                              label: 'Private',
-                                              active: activeTab == 4,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 4),
-                                            ),
-                                          ),
-                                        if (showDraftsTab)
-                                          Expanded(
-                                            child: _ProfileTabButton(
-                                              icon: Icons.edit_note_rounded,
-                                              label: 'Drafts',
-                                              active: activeTab == 5,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 5),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -1388,6 +1494,60 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   padding: EdgeInsets.only(top: 12),
                                   child: EnnvoFeedSkeletonList(count: 2),
                                 ),
+                              )
+                            else if (isDeactivated)
+                              _EmptySliver(
+                                icon: Icons.pause_circle_outline_rounded,
+                                message: 'This account is currently deactivated',
+                                muted: muted,
+                              )
+                            else if (isBlocked)
+                              SliverFillRemaining(
+                                hasScrollBody: false,
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(28),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.block_rounded, size: 40, color: muted.withValues(alpha: 0.45)),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          iBlockedTarget
+                                              ? 'You blocked @${liveProfile.username}'
+                                              : 'Profile unavailable',
+                                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: fg),
+                                        ),
+                                        if (iBlockedTarget) ...[
+                                          const SizedBox(height: 12),
+                                          OutlinedButton(
+                                            onPressed: () async {
+                                              await UserService.instance.unblockUser(
+                                                myUid: meLive.uid,
+                                                targetUid: liveProfile.uid,
+                                              );
+                                              final nextUser = meLive.copyWith(
+                                                blockedUserIds: meLive.blockedUserIds
+                                                    .where((id) => id != liveProfile.uid)
+                                                    .toList(),
+                                              );
+                                              await AuthService.instance.saveCachedUser(nextUser);
+                                              widget.onUserUpdated?.call(nextUser);
+                                            },
+                                            style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                                            child: const Text('Unblock'),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else if (!canViewProfile)
+                              _EmptySliver(
+                                icon: Icons.lock_outline_rounded,
+                                message: 'This Account is Private\nFollow @${liveProfile.username} to see their posts and reels',
+                                muted: muted,
                               )
                             else ..._buildActiveTabSlivers(
                               activeTab: activeTab,
@@ -1494,7 +1654,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final visibleFeed = publicFeedPosts.take(_visibleFeedCount).toList();
       return [
         SliverPadding(
-          padding: const EdgeInsets.only(bottom: 100),
+          padding: const EdgeInsets.only(bottom: 108),
           sliver: SliverList.builder(
             itemCount: visibleFeed.length,
             itemBuilder: (_, idx) {
@@ -1522,7 +1682,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
       return [
         SliverPadding(
-          padding: const EdgeInsets.only(top: 2, bottom: 100),
+          padding: const EdgeInsets.only(top: 2, bottom: 108),
           sliver: SliverGrid.builder(
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
@@ -1578,13 +1738,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ? item.repostNote!.trim()
                       : 'Reposted',
                   onTap: () => _openReelsViewer(repostReels, idx),
+                  onLongPress: _isOwn ? () => _removeRepost(item) : null,
                 );
               },
             ),
           ),
         if (repostFeed.isNotEmpty)
           SliverPadding(
-            padding: const EdgeInsets.only(bottom: 100),
+            padding: const EdgeInsets.only(bottom: 108),
             sliver: SliverList.builder(
               itemCount: repostFeed.length,
               itemBuilder: (_, idx) {
@@ -1612,6 +1773,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             ),
                           ),
+                          if (_isOwn)
+                            GestureDetector(
+                              onTap: () => _removeRepost(item),
+                              behavior: HitTestBehavior.opaque,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Text(
+                                  'Remove',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: EnnvoColors.danger,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -1628,7 +1805,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           )
         else
-          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          const SliverToBoxAdapter(child: SizedBox(height: 108)),
       ];
     }
 
@@ -1705,7 +1882,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
       return [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 108),
           sliver: SliverList.separated(
             itemCount: _drafts.length,
             separatorBuilder: (_, __) => Divider(height: 1, color: divider),
@@ -1805,7 +1982,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       if (privateFeed.isNotEmpty)
         SliverPadding(
-          padding: const EdgeInsets.only(bottom: 100),
+          padding: const EdgeInsets.only(bottom: 108),
           sliver: SliverList.builder(
             itemCount: privateFeed.length,
             itemBuilder: (_, idx) {
@@ -1824,7 +2001,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         )
       else
-        const SliverToBoxAdapter(child: SizedBox(height: 100)),
+        const SliverToBoxAdapter(child: SizedBox(height: 108)),
     ];
   }
 
@@ -2069,7 +2246,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ],
 
-      const SliverToBoxAdapter(child: SizedBox(height: 100)),
+      const SliverToBoxAdapter(child: SizedBox(height: 108)),
     ];
   }
 }

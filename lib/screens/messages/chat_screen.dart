@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/device_media_saver.dart';
@@ -62,6 +63,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   late ChatConversation _conv;
   EnnvoUser? _peerUser;
+  bool _followsPeer = false;
+  bool _peerFollowsMe = false;
   StreamSubscription<ChatConversation?>? _convSub;
 
   List<EnnvoStickerItem> _allStickers = const [];
@@ -86,7 +89,17 @@ class _ChatScreenState extends State<ChatScreen> {
   String _lastSeenSyncKey = '';
   final List<double> _voiceLevels = List<double>.filled(20, 0.22);
 
-  String get _peerId => _conv.otherParticipantId(widget.currentUser.uid);
+  String get _peerId {
+    final direct = _conv.otherParticipantId(widget.currentUser.uid);
+    if (direct.isNotEmpty) return direct;
+    if (!_conv.isGroup && _conv.id.startsWith('direct_')) {
+      final parts = _conv.id.substring('direct_'.length).split('_');
+      for (final p in parts) {
+        if (p.isNotEmpty && p != widget.currentUser.uid) return p;
+      }
+    }
+    return '';
+  }
 
   @override
   void initState() {
@@ -123,8 +136,24 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _loadPeer() async {
     if (_conv.isGroup || _peerId.isEmpty) return;
-    final fetched = await UserService.instance.fetchUser(_peerId);
-    if (mounted && fetched != null) setState(() => _peerUser = fetched);
+    final res = await Future.wait([
+      UserService.instance.fetchUser(_peerId),
+      ReelsService.instance.isFollowing(
+        currentUserId: widget.currentUser.uid,
+        targetUserId: _peerId,
+      ),
+      UserService.instance.isFollowedByUser(
+        myUid: widget.currentUser.uid,
+        targetUid: _peerId,
+      ),
+    ]);
+    if (!mounted) return;
+    final fetched = res[0] as EnnvoUser?;
+    setState(() {
+      if (fetched != null) _peerUser = fetched;
+      _followsPeer = res[1] as bool;
+      _peerFollowsMe = res[2] as bool;
+    });
   }
 
   Future<void> _loadStickers() async {
@@ -156,6 +185,17 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _handleTypingSignal(String rawText) {
+    if (!AppPrefsService.instance.typingIndicators) {
+      if (_isTypingLocal) {
+        _isTypingLocal = false;
+        ChatService.instance.setTypingStatus(
+          conversationId: _conv.id,
+          userId: widget.currentUser.uid,
+          isTyping: false,
+        );
+      }
+      return;
+    }
     final hasText = rawText.trim().isNotEmpty;
     if (!hasText) {
       _typingTimer?.cancel();
@@ -243,6 +283,39 @@ class _ChatScreenState extends State<ChatScreen> {
   }) async {
     final content = (overrideContent ?? _msgCtrl.text).trim();
     if (content.isEmpty && mediaUrl == null && albumUrls.isEmpty) return;
+
+    final livePeer = _peerUser ?? (_peerId.isNotEmpty ? UserService.instance.liveUsers.value[_peerId] : null);
+    final liveMe = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    if (livePeer != null && isUserBlockedBetween(liveMe, livePeer)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You cannot send messages to a blocked account.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+    if (!_conv.isGroup && livePeer != null) {
+      if (!canMessageWithPolicy(
+        sender: liveMe,
+        recipient: livePeer,
+        recipientMessagePolicy: livePeer.whoCanMessage,
+        senderFollowsRecipient: _followsPeer,
+        recipientFollowsSender: _peerFollowsMe,
+      )) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${livePeer.name} only accepts messages from friends right now.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+    }
 
     final replySnapshot = _replyTo;
     _typingTimer?.cancel();
@@ -1043,7 +1116,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             });
                           }
                         }
-                        if (incomingUnseen.isNotEmpty) {
+                        if (incomingUnseen.isNotEmpty && AppPrefsService.instance.readReceipts) {
                           final key = '${incomingUnseen.length}:${incomingUnseen.last.id}';
                           if (key != _lastSeenSyncKey) {
                             _lastSeenSyncKey = key;
@@ -1082,11 +1155,14 @@ class _ChatScreenState extends State<ChatScreen> {
                         );
                       }
 
-                      return ListView.builder(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                        itemCount: messages.length + (peerTyping ? 1 : 0),
-                        itemBuilder: (_, idx) {
+                      final maxBubbleW = MediaQuery.sizeOf(context).width * 0.78;
+                      return RepaintBoundary(
+                        child: ListView.builder(
+                          controller: _scrollCtrl,
+                          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                          itemCount: messages.length + (peerTyping ? 1 : 0),
+                          itemBuilder: (_, idx) {
                           if (peerTyping && idx == messages.length) {
                             return Align(
                               alignment: Alignment.centerLeft,
@@ -1140,9 +1216,24 @@ class _ChatScreenState extends State<ChatScreen> {
                               child: Align(
                                 alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                                 child: GestureDetector(
+                                  onTap: m.status == 'failed'
+                                      ? () {
+                                          setState(() => _optimistic.removeWhere((o) => o.id == m.id));
+                                          _sendMessage(
+                                            type: m.type,
+                                            overrideContent: m.content,
+                                            mediaUrl: m.mediaUrl,
+                                            albumUrls: m.albumUrls,
+                                            fileName: m.fileName,
+                                            fileSizeBytes: m.fileSizeBytes,
+                                            audioDurationSec: m.audioDurationSec,
+                                            stickerType: m.stickerType,
+                                          );
+                                        }
+                                      : null,
                                   onLongPress: () => _showBubbleMenu(m, isMe),
                                   child: ConstrainedBox(
-                                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                                    constraints: BoxConstraints(maxWidth: maxBubbleW),
                                     child: Padding(
                                       padding: EdgeInsets.only(bottom: isLastInGroup ? 10 : 2.5),
                                       child: Column(
@@ -1311,6 +1402,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           );
                         },
+                      ),
                       );
                     },
                   ),

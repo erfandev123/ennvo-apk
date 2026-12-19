@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/search_service.dart';
+import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
@@ -208,18 +210,31 @@ class _SearchScreenState extends State<SearchScreen> {
     final canPop = Navigator.of(context).canPop();
 
     final query = _queryCtrl.text;
-    final filteredUsers = filterUsersByQuery(_users, query, excludeUid: widget.currentUser.uid);
+    final liveMap = UserService.instance.liveUsers.value;
+    final allowedUsers = _users.where((u) {
+      if (u.isDeactivated) return false;
+      if (isUserBlockedBetween(widget.currentUser, u)) return false;
+      return true;
+    }).toList();
+    final filteredUsers = filterUsersByQuery(allowedUsers, query, excludeUid: widget.currentUser.uid);
     final myLat = widget.currentUser.locationLat ?? 23.8103;
     final myLng = widget.currentUser.locationLng ?? 90.4125;
     final nearbyMatches = rankNearbyUsers(
-      users: _users,
+      users: allowedUsers,
       currentUid: widget.currentUser.uid,
       myLat: myLat,
       myLng: myLng,
       maxRadiusKm: _radiusKm,
       query: query,
     );
-    final filteredPosts = rankSearchDiscoveryResults(_posts, query);
+    final allowedPosts = rankFeedPosts(
+      posts: _posts,
+      viewer: widget.currentUser,
+      followingIds: _followingIds,
+      liveUsers: liveMap,
+      filterSensitive: AppPrefsService.instance.sensitiveFilter,
+    );
+    final filteredPosts = rankSearchDiscoveryResults(allowedPosts, query);
     final onlyReels = filteredPosts.where((p) => p.type == 'reel').toList();
     final onlyFeed = filteredPosts.where((p) => p.type != 'reel').toList();
     final photoPins = onlyFeed.where((p) => p.media.isNotEmpty && !isVideoUrl(p.media.first)).toList();
@@ -435,7 +450,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     ? const EnnvoSearchSkeletonList()
                     : ListView(
                         controller: _scrollCtrl,
-                        padding: const EdgeInsets.only(top: 6, bottom: 96),
+                        padding: const EdgeInsets.only(top: 6, bottom: 108),
                         children: [
                           if (_selectedTab == 'Nearby') ...[
                             if (nearbyMatches.isEmpty)

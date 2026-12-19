@@ -17,6 +17,12 @@ class ChatService {
 
   List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
 
+  void clearSessionMemory() {
+    _cachedRecentPeerIds = const [];
+    clearedActivityIds.value = const {};
+    clearedUnreadConvIds.value = const {};
+  }
+
   void markActivityIdsCleared(Iterable<String> ids) {
     final next = Set<String>.from(clearedActivityIds.value)..addAll(ids);
     if (next.length != clearedActivityIds.value.length) {
@@ -390,6 +396,10 @@ class ChatService {
       'createdAt': FieldValue.serverTimestamp(),
     });
 
+    final effectiveRecipient = recipientId.trim().isNotEmpty
+        ? recipientId.trim()
+        : _inferDirectPeerId(conversationId, sender.uid);
+
     final preview = postId != null
         ? (type == 'reel' ? 'Sent a reel' : 'Shared a post')
         : storyReply != null
@@ -406,20 +416,49 @@ class ChatService {
                                 ? 'Sent file: ${fileName ?? 'Document'}'
                                 : clean;
 
-    await convRef.set({
+    final updateData = <String, dynamic>{
       'lastMessage': preview,
       'lastMessageType': type,
       'lastSenderId': sender.uid,
       'updatedAt': FieldValue.serverTimestamp(),
-      if (recipientId.isNotEmpty) 'unreadCount.$recipientId': FieldValue.increment(1),
-    }, SetOptions(merge: true));
+      if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid)
+        'unreadCount.$effectiveRecipient': FieldValue.increment(1),
+    };
+
+    try {
+      await convRef.update(updateData);
+    } catch (_) {
+      final participants = <String>[
+        sender.uid,
+        if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient,
+      ]..sort();
+      await convRef.set({
+        if (participants.length == 2) 'participantIds': participants,
+        'participantNames': {
+          sender.uid: sender.name,
+        },
+        'participantAvatars': {
+          sender.uid: sender.avatar,
+        },
+        'lastMessage': preview,
+        'lastMessageType': type,
+        'lastSenderId': sender.uid,
+        'isGroup': false,
+        'updatedAt': FieldValue.serverTimestamp(),
+        'createdAt': FieldValue.serverTimestamp(),
+        'unreadCount': {
+          sender.uid: 0,
+          if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient: 1,
+        },
+      }, SetOptions(merge: true));
+    }
 
     // Push real-time notification document for recipient so both in-app & push notifications fire
-    if (recipientId.isNotEmpty && recipientId != sender.uid) {
+    if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) {
       try {
         await _db
             .collection('notifications')
-            .doc(recipientId)
+            .doc(effectiveRecipient)
             .collection('items')
             .add({
           'type': 'message',
@@ -434,6 +473,22 @@ class ChatService {
         });
       } catch (_) {}
     }
+  }
+
+  String _inferDirectPeerId(String conversationId, String myUid) {
+    if (!conversationId.startsWith('direct_')) return '';
+    final rest = conversationId.substring('direct_'.length);
+    if (rest.startsWith('${myUid}_')) {
+      return rest.substring(myUid.length + 1);
+    }
+    if (rest.endsWith('_$myUid')) {
+      return rest.substring(0, rest.length - myUid.length - 1);
+    }
+    final parts = rest.split('_');
+    for (final p in parts) {
+      if (p.isNotEmpty && p != myUid) return p;
+    }
+    return '';
   }
 
   Future<void> sendPostToFriend({
@@ -462,7 +517,13 @@ class ChatService {
       await _db.collection('conversations').doc(conversationId).update({
         'unreadCount.$myUid': 0,
       });
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await _db.collection('conversations').doc(conversationId).set({
+          'unreadCount': {myUid: 0},
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    }
   }
 
   Future<void> setTypingStatus({
@@ -476,11 +537,18 @@ class ChatService {
         userId.startsWith('demo-')) {
       return;
     }
+    final val = isTyping ? DateTime.now().millisecondsSinceEpoch : 0;
     try {
       await _db.collection('conversations').doc(conversationId).update({
-        'typingBy.$userId': isTyping ? DateTime.now().millisecondsSinceEpoch : 0,
+        'typingBy.$userId': val,
       });
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await _db.collection('conversations').doc(conversationId).set({
+          'typingBy': {userId: val},
+        }, SetOptions(merge: true));
+      } catch (_) {}
+    }
   }
 
   Future<void> markMessagesDelivered({

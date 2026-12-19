@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/reels_service.dart';
@@ -198,6 +199,46 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
     String? overrideText,
   }) async {
     if (!_ensureSignedIn('post comments')) return;
+    final liveMeCheck = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    final liveAuthorCheck = UserService.instance.liveUsers.value[widget.reel.authorId];
+    if (liveAuthorCheck != null && isUserBlockedBetween(liveMeCheck, liveAuthorCheck)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Comments are unavailable for blocked accounts'), behavior: SnackBarBehavior.floating),
+        );
+      }
+      return;
+    }
+    if (!widget.reel.allowComments && widget.reel.authorId != liveMeCheck.uid) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Creator turned off comments on this post'), behavior: SnackBarBehavior.floating),
+        );
+      }
+      return;
+    }
+    if (liveAuthorCheck != null && widget.reel.authorId != liveMeCheck.uid) {
+      final authorPolicy = liveAuthorCheck.whoCanComment;
+      final viewerFollowsAuthor = authorPolicy.toLowerCase() == 'followers'
+          ? await ReelsService.instance.isFollowing(
+              currentUserId: liveMeCheck.uid,
+              targetUserId: liveAuthorCheck.uid,
+            )
+          : false;
+      if (!canCommentWithPolicy(
+        viewer: liveMeCheck,
+        author: liveAuthorCheck,
+        authorCommentPolicy: authorPolicy,
+        viewerFollowsAuthor: viewerFollowsAuthor,
+      )) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${liveAuthorCheck.name} limits who can comment'), behavior: SnackBarBehavior.floating),
+          );
+        }
+        return;
+      }
+    }
     final text = (overrideText ?? _commentCtrl.text).trim();
     if (text.isEmpty && mediaUrl == null && bigEmoji == null) return;
 
@@ -792,12 +833,9 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
     final bg = isDark ? const Color(0xFF0E121B) : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomInset = widget.embedded ? 0.0 : keyboardInset;
 
     return Container(
       height: widget.embedded ? double.infinity : MediaQuery.sizeOf(context).height * 0.78,
-      padding: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -1204,8 +1242,69 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
                                     ValueListenableBuilder<bool>(
                                       valueListenable: _composerExpanded,
                                       builder: (_, expanded, __) {
+                                        if (AppPrefsService.instance.reduceMotion) {
+                                          return expanded
+                                              ? Padding(
+                                                  padding: const EdgeInsets.only(top: 4, bottom: 3),
+                                                  child: Row(
+                                                    children: [
+                                                      GestureDetector(
+                                                        onTap: _pickAndUploadCommentPhoto,
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(Icons.photo_outlined, size: 20.5, color: muted),
+                                                        ),
+                                                      ),
+                                                      GestureDetector(
+                                                        onTap: () {
+                                                          setState(() {
+                                                            _showRichDrawer = !(_showRichDrawer && _richTab == 0);
+                                                            _richTab = 0;
+                                                          });
+                                                          _syncComposerState();
+                                                        },
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(
+                                                            Icons.sticky_note_2_outlined,
+                                                            size: 20,
+                                                            color: (_showRichDrawer && _richTab == 0)
+                                                                ? EnnvoColors.primaryBlue
+                                                                : muted,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      GestureDetector(
+                                                        onTap: () {
+                                                          setState(() {
+                                                            _showRichDrawer = !(_showRichDrawer && _richTab == 1);
+                                                            _richTab = 1;
+                                                          });
+                                                          _syncComposerState();
+                                                        },
+                                                        behavior: HitTestBehavior.opaque,
+                                                        child: Padding(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                                                          child: Icon(
+                                                            Icons.emoji_emotions_outlined,
+                                                            size: 20.5,
+                                                            color: (_showRichDrawer && _richTab == 1)
+                                                                ? EnnvoColors.primaryBlue
+                                                                : muted,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const Spacer(),
+                                                      _buildSendOrMicButton(muted),
+                                                    ],
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink();
+                                        }
                                         return AnimatedSize(
-                                          duration: const Duration(milliseconds: 140),
+                                          duration: const Duration(milliseconds: 110),
                                           curve: Curves.easeOutCubic,
                                           child: expanded
                                               ? Padding(
@@ -1396,6 +1495,13 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
               ],
             ),
           ),
+          if (!widget.embedded)
+            Builder(
+              builder: (ctx) {
+                final kb = MediaQuery.viewInsetsOf(ctx).bottom;
+                return kb > 0 ? SizedBox(height: kb) : const SizedBox.shrink();
+              },
+            ),
         ],
       ),
     );

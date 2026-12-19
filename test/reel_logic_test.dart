@@ -620,8 +620,8 @@ void main() {
       showExternalCommentBar: false,
       sysBottom: 24.0,
     );
-    expect(glassInsets.timelineBottom, 108.0);
-    expect(glassInsets.bottomClearance, 120.0);
+    expect(glassInsets.timelineBottom, 96.0);
+    expect(glassInsets.bottomClearance, 108.0);
 
     final externalInsets = computeReelGlassBottomInsets(
       hasFloatingGlassNav: false,
@@ -1055,5 +1055,153 @@ void main() {
     final songs = extractSongsFromPosts(posts);
     expect(songs.length, 1);
     expect(songs.first.previewUrl, 'https://cdn/dhaka.m4a');
+  });
+
+  test('shouldShowReelTimeline hides scrub bar for videos <= 60s and shows above 60s', () {
+    expect(shouldShowReelTimeline(Duration.zero), false);
+    expect(shouldShowReelTimeline(const Duration(seconds: 45)), false);
+    expect(shouldShowReelTimeline(const Duration(seconds: 60)), false);
+    expect(shouldShowReelTimeline(const Duration(seconds: 61)), true);
+    expect(shouldShowReelTimeline(const Duration(minutes: 2)), true);
+  });
+
+  test('autoCategorizeContent detects Tech, Music, Food, Gaming, and Lifestyle cleanly', () {
+    expect(autoCategorizeContent(text: 'Live coding a Flutter app #code'), 'Tech');
+    expect(autoCategorizeContent(text: 'Acoustic guitar cover tonight'), 'Music');
+    expect(autoCategorizeContent(text: 'Hot biryani recipe from Dhaka'), 'Food');
+    expect(autoCategorizeContent(text: 'Ranked clutch win in Valorant #gaming'), 'Gaming');
+    expect(autoCategorizeContent(text: 'Just vibes', currentCategory: 'Travel'), 'Travel');
+  });
+
+  test('block, private profile, messaging, and commenting policy helpers enforce privacy accurately', () {
+    const viewer = EnnvoUser(
+      uid: 'u1',
+      name: 'Erfan',
+      username: 'erfan',
+      email: 'e@ennvo.app',
+      avatar: '',
+      blockedUserIds: ['blocked1'],
+    );
+    const blockedTarget = EnnvoUser(
+      uid: 'blocked1',
+      name: 'Blocked',
+      username: 'blocked',
+      email: '',
+      avatar: '',
+    );
+    const privateTarget = EnnvoUser(
+      uid: 'u2',
+      name: 'Maya',
+      username: 'maya',
+      email: '',
+      avatar: '',
+      isPrivate: true,
+    );
+    const deactivatedTarget = EnnvoUser(
+      uid: 'u3',
+      name: 'Ghost',
+      username: 'ghost',
+      email: '',
+      avatar: '',
+      isDeactivated: true,
+    );
+
+    expect(isUserBlockedBetween(viewer, blockedTarget), true);
+    expect(isUserBlockedBetween(blockedTarget, viewer), true);
+    expect(isUserBlockedBetween(viewer, privateTarget), false);
+
+    expect(canViewPrivateAccount(viewer: viewer, target: privateTarget, isFollowing: false), false);
+    expect(canViewPrivateAccount(viewer: viewer, target: privateTarget, isFollowing: true), true);
+    expect(canViewPrivateAccount(viewer: privateTarget, target: privateTarget, isFollowing: false), true);
+    expect(canViewPrivateAccount(viewer: viewer, target: deactivatedTarget, isFollowing: true), false);
+
+    expect(
+      canMessageWithPolicy(
+        sender: viewer,
+        recipient: privateTarget,
+        recipientMessagePolicy: 'Followers',
+        senderFollowsRecipient: false,
+        recipientFollowsSender: false,
+      ),
+      false,
+    );
+    expect(
+      canMessageWithPolicy(
+        sender: viewer,
+        recipient: privateTarget,
+        recipientMessagePolicy: 'Followers',
+        senderFollowsRecipient: false,
+        recipientFollowsSender: true,
+      ),
+      true,
+    );
+    expect(
+      canCommentWithPolicy(
+        viewer: viewer,
+        author: privateTarget,
+        authorCommentPolicy: 'Nobody',
+        viewerFollowsAuthor: false,
+      ),
+      false,
+    );
+    expect(
+      canCommentWithPolicy(
+        viewer: privateTarget,
+        author: privateTarget,
+        authorCommentPolicy: 'Nobody',
+        viewerFollowsAuthor: false,
+      ),
+      true,
+    );
+  });
+
+  test('rankFeedPosts filters blocked/unfollowed-private/sensitive posts and prioritizes followed friends', () {
+    const me = EnnvoUser(
+      uid: 'me',
+      name: 'Me',
+      username: 'me',
+      email: 'me@ennvo.app',
+      avatar: '',
+      blockedUserIds: ['u_blocked'],
+    );
+    const friendPost = ReelPost(
+      id: 'fp1',
+      authorId: 'u_friend',
+      authorName: 'Friend',
+      authorAvatar: '',
+      text: 'Weekend coffee ☕',
+      category: 'Food',
+    );
+    const strangerPost = ReelPost(
+      id: 'sp1',
+      authorId: 'u_stranger',
+      authorName: 'Stranger',
+      authorAvatar: '',
+      text: 'Random clip',
+      likesCount: 40,
+    );
+    const blockedPost = ReelPost(
+      id: 'bp1',
+      authorId: 'u_blocked',
+      authorName: 'Bad',
+      authorAvatar: '',
+      text: 'Should be hidden',
+    );
+    const sensitivePost = ReelPost(
+      id: 'sen1',
+      authorId: 'u_stranger',
+      authorName: 'Stranger',
+      authorAvatar: '',
+      text: 'NSFW explicit leak #nsfw',
+    );
+
+    final ranked = rankFeedPosts(
+      posts: const [strangerPost, blockedPost, sensitivePost, friendPost],
+      viewer: me,
+      followingIds: const {'u_friend'},
+      moodWeights: const {'food': 3.0},
+      filterSensitive: true,
+    );
+    expect(ranked.map((p) => p.id).toList(), ['fp1', 'sp1']);
   });
 }

@@ -10,6 +10,7 @@ class StoryItem {
   final bool authorCreator;
   final String mediaUrl;
   final String mediaType;
+  final String? thumbnailUrl;
   final String text;
   final String bgColor;
   final String? songTitle;
@@ -28,6 +29,7 @@ class StoryItem {
     this.authorCreator = false,
     this.mediaUrl = '',
     this.mediaType = 'text',
+    this.thumbnailUrl,
     this.text = '',
     this.bgColor = '#2563EB',
     this.songTitle,
@@ -73,6 +75,7 @@ class StoryItem {
       authorCreator: map['authorCreator'] == true,
       mediaUrl: url,
       mediaType: (map['mediaType'] ?? inferredType).toString(),
+      thumbnailUrl: map['thumbnailUrl']?.toString(),
       text: (map['text'] ?? '').toString(),
       bgColor: (map['bgColor'] ?? '#2563EB').toString(),
       songTitle: map['songTitle']?.toString(),
@@ -107,6 +110,7 @@ class StoryItem {
         'authorCreator': authorCreator,
         'mediaUrl': mediaUrl,
         'mediaType': mediaType,
+        if (thumbnailUrl != null && thumbnailUrl!.isNotEmpty) 'thumbnailUrl': thumbnailUrl,
         'text': text,
         'bgColor': bgColor,
         if (songTitle != null) 'songTitle': songTitle,

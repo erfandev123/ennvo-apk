@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/offline_media_cache_service.dart';
 import '../../services/reels_service.dart';
@@ -191,6 +192,54 @@ class _ReelsScreenState extends State<ReelsScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant ReelsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentUser.uid != widget.currentUser.uid) {
+      _seenTimer?.cancel();
+      _reelsSub?.cancel();
+      _followingSub?.cancel();
+      setState(() {
+        _rawReels = [];
+        _orderedReels = [];
+        _followingIds = {};
+        _activeIndex = 0;
+        _anyCommentsOpen = false;
+      });
+      _bootstrapReels();
+    }
+  }
+
+  List<ReelPost> _filterAllowedReels(List<ReelPost> raw) {
+    final liveMap = UserService.instance.liveUsers.value;
+    final filterSensitive = AppPrefsService.instance.sensitiveFilter;
+    return raw.where((r) {
+      if (widget.currentUser.blockedUserIds.contains(r.authorId)) return false;
+      final author = liveMap[r.authorId];
+      if (author != null) {
+        if (author.isDeactivated) return false;
+        if (author.blockedUserIds.contains(widget.currentUser.uid)) return false;
+        if (!canViewPrivateAccount(
+          viewer: widget.currentUser,
+          target: author,
+          isFollowing: _followingIds.contains(r.authorId),
+        )) {
+          return false;
+        }
+      }
+      if (filterSensitive) {
+        final lower = r.text.toLowerCase();
+        if (lower.contains('#nsfw') ||
+            lower.contains('#18+') ||
+            lower.contains('gore') ||
+            lower.contains('explicit')) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+  }
+
+  @override
   void dispose() {
     _seenTimer?.cancel();
     _reelsSub?.cancel();
@@ -200,11 +249,12 @@ class _ReelsScreenState extends State<ReelsScreen> {
   }
 
   List<ReelPost> _computeRankedReels() {
+    final allowed = _filterAllowedReels(_rawReels);
     if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
-      return _rawReels;
+      return allowed;
     }
     return rankReelsFeed(
-      _rawReels,
+      allowed,
       seenIds: _seenIds,
       notInterestedIds: _notInterestedIds,
       followingIds: _followingIds,
@@ -220,7 +270,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
   /// while dynamically re-ranking all upcoming reels after [_activeIndex] to match live user mood.
   void _syncUpcomingWithMood({bool forceFullReset = false}) {
     if (widget.initialReels != null && widget.initialReels!.isNotEmpty) {
-      _orderedReels = _rawReels;
+      _orderedReels = _filterAllowedReels(_rawReels);
       return;
     }
     if (forceFullReset || _orderedReels.isEmpty) {
@@ -228,17 +278,19 @@ class _ReelsScreenState extends State<ReelsScreen> {
       return;
     }
     final prefixEnd = (_activeIndex + 1).clamp(0, _orderedReels.length);
-    final rawById = <String, ReelPost>{for (final r in _rawReels) r.id: r};
+    final allowedRaw = _filterAllowedReels(_rawReels);
+    final rawById = <String, ReelPost>{for (final r in allowedRaw) r.id: r};
     final keptPrefix = <ReelPost>[];
     final keptIds = <String>{};
     for (var i = 0; i < prefixEnd; i++) {
       final existing = _orderedReels[i];
       if (_notInterestedIds.contains(existing.id)) continue;
-      final updated = rawById[existing.id] ?? existing;
+      final updated = rawById[existing.id];
+      if (updated == null) continue;
       keptPrefix.add(updated);
       keptIds.add(updated.id);
     }
-    final remaining = _rawReels.where((r) => !keptIds.contains(r.id)).toList();
+    final remaining = allowedRaw.where((r) => !keptIds.contains(r.id)).toList();
     final rankedTail = rankReelsFeed(
       remaining,
       seenIds: _seenIds,
@@ -852,8 +904,12 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       await ctrl.setLooping(true);
       await ctrl.setVolume(widget.isMuted ? 0 : 1);
       if (!mounted) return;
-      setState(() => _initialized = true);
-      if (widget.isActive && !_pausedByUser) {
+      final allowAutoplay = AppPrefsService.instance.autoplayMedia;
+      setState(() {
+        _initialized = true;
+        if (!allowAutoplay) _pausedByUser = true;
+      });
+      if (widget.isActive && !_pausedByUser && allowAutoplay) {
         await ctrl.play();
         _discController.repeat();
       }
@@ -890,6 +946,18 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   @override
   void didUpdateWidget(covariant _ReelPlayerCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.reel.commentsCount != widget.reel.commentsCount) {
+      _commentsCount = widget.reel.commentsCount;
+    }
+    if (oldWidget.reel.likesCount != widget.reel.likesCount) {
+      _likesCount = widget.reel.likesCount;
+    }
+    if (oldWidget.reel.repostsCount != widget.reel.repostsCount) {
+      _repostsCount = widget.reel.repostsCount;
+    }
+    if (oldWidget.reel.favoritesCount != widget.reel.favoritesCount) {
+      _savesCount = widget.reel.favoritesCount;
+    }
     if (widget.isActive && !oldWidget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) widget.onRegisterCloseComments?.call(_closeComments);
@@ -901,7 +969,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         ctrl.setVolume(widget.isMuted ? 0 : 1);
       }
       if (oldWidget.isActive != widget.isActive) {
-        if (widget.isActive && !_pausedByUser) {
+        if (widget.isActive && !_pausedByUser && AppPrefsService.instance.autoplayMedia) {
           ctrl.play();
           _discController.repeat();
         } else {
@@ -1905,8 +1973,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                               ),
                             ),
 
-                            // Inset Slim Rounded Scrubbable Timeline (visible when paused or dragging)
-                            if (ctrl != null && _initialized)
+                            // Inset Slim Rounded Scrubbable Timeline (only for reels longer than 1 minute)
+                            if (ctrl != null && _initialized && shouldShowReelTimeline(ctrl.value.duration))
                               Positioned(
                                 left: 18,
                                 right: 18,
