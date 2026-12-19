@@ -943,6 +943,7 @@ bool canViewPrivateAccount({
   required bool isFollowing,
 }) {
   if (target.uid == viewer.uid) return true;
+  if (target.isDeactivated) return false;
   if (isUserBlockedBetween(viewer, target)) return false;
   if (!target.isPrivate) return true;
   return isFollowing;

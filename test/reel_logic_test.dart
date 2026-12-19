@@ -620,8 +620,8 @@ void main() {
       showExternalCommentBar: false,
       sysBottom: 24.0,
     );
-    expect(glassInsets.timelineBottom, 96.0);
-    expect(glassInsets.bottomClearance, 108.0);
+    expect(glassInsets.timelineBottom, 100.0);
+    expect(glassInsets.bottomClearance, 116.0);
 
     final externalInsets = computeReelGlassBottomInsets(
       hasFloatingGlassNav: false,
