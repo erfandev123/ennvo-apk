@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -118,15 +117,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
   void _seedInitialPeople() {
     final initialById = <String, EnnvoUser>{};
     final selfNorm = widget.currentUser.uid.trim().toLowerCase();
-    for (final u in SearchService.instance.cachedUsers) {
+    final cached = SearchService.instance.cachedUsersForViewer(
+      allowDemoFallback: widget.currentUser.isDemo,
+    );
+    for (final u in cached) {
       final k = u.uid.trim().toLowerCase();
-      if (k.isNotEmpty && k != selfNorm && !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u)) {
+      if (k.isEmpty || k == selfNorm || u.isDeactivated) continue;
+      if (!widget.currentUser.isDemo && (u.isDemo || k.startsWith('demo-'))) continue;
+      if (!isUserBlockedBetween(widget.currentUser, u)) {
         initialById[k] = u;
       }
     }
     for (final u in UserService.instance.liveUsers.value.values) {
       final k = u.uid.trim().toLowerCase();
-      if (k.isNotEmpty && k != selfNorm && !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u)) {
+      if (k.isEmpty || k == selfNorm || u.isDeactivated) continue;
+      if (!widget.currentUser.isDemo && (u.isDemo || k.startsWith('demo-'))) continue;
+      if (!isUserBlockedBetween(widget.currentUser, u)) {
         initialById[k] = u;
       }
     }
@@ -231,17 +237,19 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   Future<void> _loadPeople() async {
     final selfNorm = widget.currentUser.uid.trim().toLowerCase();
+    final isDemoViewer = widget.currentUser.isDemo;
     final byId = <String, EnnvoUser>{};
     void addCandidate(EnnvoUser u) {
       final k = u.uid.trim().toLowerCase();
-      if (k.isEmpty || k == selfNorm) return;
+      if (k.isEmpty || k == selfNorm || u.isDeactivated) return;
+      if (!isDemoViewer && (u.isDemo || k.startsWith('demo-'))) return;
       final existing = byId[k];
       if (existing == null || (existing.avatar.isEmpty && u.avatar.isNotEmpty) || (!existing.isOnline && u.isOnline)) {
         byId[k] = u;
       }
     }
 
-    for (final u in SearchService.instance.cachedUsers) {
+    for (final u in SearchService.instance.cachedUsersForViewer(allowDemoFallback: isDemoViewer)) {
       addCandidate(u);
     }
     for (final u in UserService.instance.liveUsers.value.values) {
@@ -256,23 +264,29 @@ class _MessagesScreenState extends State<MessagesScreen> {
     List<List<EnnvoUser>> results = const [];
     try {
       results = await Future.wait([
-        SearchService.instance.fetchUsersDirectory(limitCount: 80).catchError((_) => <EnnvoUser>[]),
+        SearchService.instance
+            .fetchUsersDirectory(limitCount: 80, allowDemoFallback: isDemoViewer)
+            .catchError((_) => <EnnvoUser>[]),
         UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: false).catchError((_) => <EnnvoUser>[]),
         UserService.instance.fetchFollowConnections(widget.currentUser.uid, followers: true).catchError((_) => <EnnvoUser>[]),
       ]).timeout(const Duration(seconds: 6));
     } catch (_) {
-      results = [SearchService.instance.cachedUsers];
+      results = [
+        SearchService.instance.cachedUsersForViewer(allowDemoFallback: isDemoViewer),
+      ];
     }
 
     final friendKeys = <String>{};
     if (results.length >= 2) {
       for (final u in results[1]) {
-        friendKeys.add(u.uid.trim().toLowerCase());
+        final k = u.uid.trim().toLowerCase();
+        if (k.isNotEmpty && k != selfNorm) friendKeys.add(k);
       }
     }
     if (results.length >= 3) {
       for (final u in results[2]) {
-        friendKeys.add(u.uid.trim().toLowerCase());
+        final k = u.uid.trim().toLowerCase();
+        if (k.isNotEmpty && k != selfNorm) friendKeys.add(k);
       }
     }
 
@@ -286,6 +300,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       final pid = c.otherParticipantId(widget.currentUser.uid).trim();
       final k = pid.toLowerCase();
       if (k.isEmpty || k == selfNorm) continue;
+      if (!isDemoViewer && k.startsWith('demo-')) continue;
       friendKeys.add(k);
       byId.putIfAbsent(
         k,
@@ -298,18 +313,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ),
       );
     }
-    if (byId.isEmpty) {
-      for (final u in SearchService.fallbackCreators) {
-        addCandidate(u);
-      }
-    }
 
     final merged = byId.values.toList();
     UserService.instance.seedUsers(merged);
     if (!mounted) return;
     setState(() {
       _activePeople = merged;
-      if (friendKeys.isNotEmpty) _friendIds = friendKeys;
+      _friendIds = friendKeys;
     });
   }
 
@@ -505,12 +515,26 @@ class _MessagesScreenState extends State<MessagesScreen> {
     var uploadingPhoto = false;
     var creating = false;
 
-    final livePeople = _buildStoryStripFriends(UserService.instance.liveUsers.value)
-        .map((e) => e.user)
-        .toList();
-    final basePeople = livePeople.isNotEmpty
-        ? livePeople
-        : _activePeople.where((u) => !_hiddenFriendIds.contains(u.uid)).toList();
+    final meLive = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    final convPeerKeys = _conversations
+        .where((c) => !c.isGroup)
+        .map((c) => c.otherParticipantId(meLive.uid).trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final classified = classifyChatContacts(
+      currentUser: meLive,
+      candidates: [
+        ..._activePeople,
+        ..._buildStoryStripFriends(UserService.instance.liveUsers.value).map((e) => e.user),
+      ],
+      friendIdsLower: _friendIds,
+      conversationPeerIdsLower: convPeerKeys,
+      hiddenIds: _hiddenFriendIds,
+    );
+    final basePeople = deduplicateFriendsByUid(
+      [...classified.friends, ...classified.creators],
+      excludeUid: meLive.uid,
+    );
 
     await showModalBottomSheet(
       context: context,
@@ -613,15 +637,34 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                 ? null
                                 : () async {
                                     setSheetState(() => creating = true);
-                                    final conv = await ChatService.instance.createGroupConversation(
-                                      currentUser: widget.currentUser,
-                                      groupName: nameCtrl.text,
-                                      groupAvatar: groupAvatarUrl,
-                                      members: selected,
-                                    );
-                                    if (!ctx.mounted) return;
-                                    Navigator.of(ctx).pop();
-                                    _openConv(conv);
+                                    try {
+                                      final conv = await ChatService.instance.createGroupConversation(
+                                        currentUser: widget.currentUser,
+                                        groupName: nameCtrl.text,
+                                        groupAvatar: groupAvatarUrl,
+                                        members: selected,
+                                      );
+                                      if (!ctx.mounted) return;
+                                      Navigator.of(ctx).pop();
+                                      _openConv(conv);
+                                    } catch (e) {
+                                      if (ctx.mounted) {
+                                        setSheetState(() => creating = false);
+                                      }
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              formatFriendlyFirestoreError(
+                                                e,
+                                                fallback: 'Could not create group. Check connection and try again.',
+                                              ),
+                                            ),
+                                            behavior: SnackBarBehavior.floating,
+                                          ),
+                                        );
+                                      }
+                                    }
                                   },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: EnnvoColors.primaryBlue,
@@ -1485,25 +1528,62 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     widget.onOpenProfile(user);
                   },
                 ),
-              ListTile(
-                leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
-                title: Text(
-                  conv != null ? 'Delete Chat & Hide' : 'Remove from List',
-                  style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                if (!user.uid.startsWith('demo-'))
+                  ListTile(
+                    leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
+                    title: Text(
+                      'Block ${user.name}',
+                      style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      try {
+                        await UserService.instance.blockUser(
+                          myUid: widget.currentUser.uid,
+                          targetUid: user.uid,
+                        );
+                        if (!mounted) return;
+                        setState(() {
+                          _hiddenFriendIds.add(user.uid);
+                          _pinnedFriendIds.remove(user.uid);
+                          _conversations.removeWhere((c) => !c.isGroup && c.otherParticipantId(widget.currentUser.uid) == user.uid);
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Blocked ${user.name}'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(formatFriendlyFirestoreError(e, fallback: 'Could not block user right now.')),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ListTile(
+                  leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
+                  title: Text(
+                    conv != null ? 'Delete Chat & Hide' : 'Remove from List',
+                    style: const TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    setState(() {
+                      _hiddenFriendIds.add(user.uid);
+                      _pinnedFriendIds.remove(user.uid);
+                      _conversations.removeWhere((c) => !c.isGroup && c.otherParticipantId(widget.currentUser.uid) == user.uid);
+                    });
+                    await _saveFriendPrefs();
+                    if (conv != null && !conv.id.startsWith('demo-')) {
+                      await ChatService.instance.deleteConversation(conv.id);
+                    }
+                  },
                 ),
-                onTap: () async {
-                  Navigator.of(ctx).pop();
-                  setState(() {
-                    _hiddenFriendIds.add(user.uid);
-                    _pinnedFriendIds.remove(user.uid);
-                    _conversations.removeWhere((c) => !c.isGroup && c.otherParticipantId(widget.currentUser.uid) == user.uid);
-                  });
-                  await _saveFriendPrefs();
-                  if (conv != null && !conv.id.startsWith('demo-')) {
-                    await ChatService.instance.deleteConversation(conv.id);
-                  }
-                },
-              ),
               const SizedBox(height: 10),
             ],
           ),
@@ -1513,8 +1593,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   List<_StoryStripFriend> _buildStoryStripFriends(Map<String, EnnvoUser> liveMap) {
-    final selfNorm = widget.currentUser.uid.trim().toLowerCase();
+    final me = liveMap[widget.currentUser.uid] ?? widget.currentUser;
+    final selfNorm = me.uid.trim().toLowerCase();
     final map = <String, _StoryStripFriend>{};
+    bool isEligible(EnnvoUser u) {
+      final k = u.uid.trim().toLowerCase();
+      if (k.isEmpty || k == selfNorm) return false;
+      if (!me.isDemo && (u.isDemo || k.startsWith('demo-'))) return false;
+      if (u.isDeactivated || _hiddenFriendIds.contains(u.uid)) return false;
+      if (isUserBlockedBetween(me, u)) return false;
+      return true;
+    }
+
     for (final s in _stories) {
       final key = s.authorId.trim().toLowerCase();
       if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(s.authorId)) {
@@ -1529,16 +1619,20 @@ class _MessagesScreenState extends State<MessagesScreen> {
             avatar: s.authorAvatar,
             isVerified: s.authorVerified,
           );
+      if (!isEligible(resolved)) continue;
       map.putIfAbsent(
         key,
         () => _StoryStripFriend(user: resolved, stories: []),
       );
       map[key]!.stories.add(s);
     }
+
+    // Only show real Friends / active chat peers in the Inbox story & active strip (never random strangers)
     for (final raw in _activePeople) {
       final key = raw.uid.trim().toLowerCase();
-      if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(raw.uid)) continue;
+      if (!_friendIds.contains(key)) continue;
       final u = liveMap[raw.uid] ?? raw;
+      if (!isEligible(u)) continue;
       if (map.containsKey(key)) {
         map[key] = _StoryStripFriend(user: u, stories: map[key]!.stories);
       } else {
@@ -1547,17 +1641,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
     for (final c in _conversations) {
       if (c.isGroup) continue;
-      final pid = c.otherParticipantId(widget.currentUser.uid).trim();
+      final pid = c.otherParticipantId(me.uid).trim();
       final key = pid.toLowerCase();
-      if (key.isEmpty || key == selfNorm || _hiddenFriendIds.contains(pid)) continue;
+      if (key.isEmpty || key == selfNorm) continue;
       final u = liveMap[pid] ??
           EnnvoUser(
             uid: pid,
-            name: c.displayTitle(widget.currentUser.uid),
-            username: sanitizeUsername(c.displayTitle(widget.currentUser.uid)),
+            name: c.displayTitle(me.uid),
+            username: sanitizeUsername(c.displayTitle(me.uid)),
             email: '',
-            avatar: c.displayAvatar(widget.currentUser.uid),
+            avatar: c.displayAvatar(me.uid),
           );
+      if (!isEligible(u)) continue;
       map.putIfAbsent(key, () => _StoryStripFriend(user: u, stories: const []));
     }
     final list = map.values.toList();
@@ -1599,12 +1694,15 @@ class _MessagesScreenState extends State<MessagesScreen> {
         final me = liveMap[widget.currentUser.uid] ?? widget.currentUser;
         final storyFriends = _buildStoryStripFriends(liveMap);
 
-        final unreadActCount = _notifications
+        final pureNotifications = _notifications
+            .where((n) => isPureActivityNotificationType(n.type))
+            .toList();
+        final unreadActCount = pureNotifications
             .where((n) => !n.isRead && !clearedActIds.contains(n.id))
             .length;
-        final latestAct = _notifications.isNotEmpty
-            ? '${liveMap[_notifications.first.actorId]?.name ?? _notifications.first.actorName} ${_notifications.first.content}'
-            : 'Notifications & alerts';
+        final latestAct = pureNotifications.isNotEmpty
+            ? '${liveMap[pureNotifications.first.actorId]?.name ?? pureNotifications.first.actorName} ${formatActivityBody(type: pureNotifications.first.type, targetType: pureNotifications.first.targetType, content: pureNotifications.first.content)}'
+            : 'Likes, comments & followers';
 
         final q = _query.trim().toLowerCase();
         final selfNorm = me.uid.trim().toLowerCase();
@@ -1660,18 +1758,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
             .map((c) => c.otherParticipantId(me.uid).trim().toLowerCase())
             .where((id) => id.isNotEmpty)
             .toSet();
-        final basePeople = deduplicateFriendsByUid(
-          [
-            ..._activePeople,
-            ...storyFriends.map((e) => e.user),
-          ],
-          excludeUid: me.uid,
-        ).where((raw) {
-          final u = liveMap[raw.uid] ?? raw;
-          if (u.isDeactivated || _hiddenFriendIds.contains(u.uid)) return false;
-          if (isUserBlockedBetween(me, u)) return false;
-          return true;
-        }).toList();
 
         final unreadByPeer = <String, int>{};
         for (final c in dedupedConvs) {
@@ -1682,23 +1768,25 @@ class _MessagesScreenState extends State<MessagesScreen> {
           if (cnt > 0) unreadByPeer[peerKey] = cnt;
         }
 
-        final visibleFriends = <EnnvoUser>[];
-        final visibleCreators = <EnnvoUser>[];
-        for (final u in basePeople) {
-          final key = u.uid.trim().toLowerCase();
-          final matchesQuery = q.isEmpty
-              ? (!convPeerKeys.contains(key) || visibleConvs.isEmpty)
-              : (u.name.toLowerCase().contains(q) || u.username.toLowerCase().contains(q));
-          if (!matchesQuery) continue;
-          final isFriend = _friendIds.contains(key) ||
-              convPeerKeys.contains(key) ||
-              unreadByPeer.containsKey(key);
-          if (isFriend) {
-            if (visibleFriends.length < 20) visibleFriends.add(u);
-          } else {
-            if (visibleCreators.length < 20) visibleCreators.add(u);
-          }
-        }
+        final classified = classifyChatContacts(
+          currentUser: me,
+          candidates: [
+            ..._activePeople,
+            ...storyFriends.map((e) => e.user),
+          ].map((u) => liveMap[u.uid] ?? u),
+          friendIdsLower: _friendIds,
+          conversationPeerIdsLower: convPeerKeys,
+          hiddenIds: _hiddenFriendIds,
+          query: q,
+        );
+        final visibleFriends = classified.friends
+            .where((u) =>
+                q.isNotEmpty ||
+                visibleConvs.isEmpty ||
+                !convPeerKeys.contains(u.uid.trim().toLowerCase()))
+            .take(20)
+            .toList();
+        final visibleCreators = classified.creators.take(20).toList();
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
@@ -1903,6 +1991,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           ? const EnnvoConversationSkeletonList(count: 6)
                           : ListView.builder(
                               controller: _convScrollCtrl,
+                              cacheExtent: 500,
                               padding: const EdgeInsets.only(bottom: 108),
                               itemCount: (q.isEmpty ? 1 : 0) +
                                   visibleConvs.length +
@@ -1915,40 +2004,35 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8.5),
                                       child: Row(
                                         children: [
-                                          ClipOval(
-                                            child: BackdropFilter(
-                                              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                                              child: Container(
-                                                width: 50,
-                                                height: 50,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  gradient: LinearGradient(
-                                                    begin: Alignment.topLeft,
-                                                    end: Alignment.bottomRight,
-                                                    colors: isDark
-                                                        ? [
-                                                            const Color(0xFFF43F5E).withValues(alpha: 0.30),
-                                                            EnnvoColors.primaryBlue.withValues(alpha: 0.34),
-                                                          ]
-                                                        : [
-                                                            const Color(0xFFF43F5E).withValues(alpha: 0.16),
-                                                            EnnvoColors.primaryBlue.withValues(alpha: 0.22),
-                                                          ],
-                                                  ),
-                                                  border: Border.all(
-                                                    color: isDark
-                                                        ? Colors.white.withValues(alpha: 0.18)
-                                                        : Colors.white.withValues(alpha: 0.78),
-                                                    width: 1.1,
-                                                  ),
-                                                ),
-                                                child: Icon(
-                                                  Icons.notifications_active_rounded,
-                                                  color: isDark ? Colors.white : EnnvoColors.primaryBlue,
-                                                  size: 23,
-                                                ),
+                                          Container(
+                                            width: 50,
+                                            height: 50,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topLeft,
+                                                end: Alignment.bottomRight,
+                                                colors: isDark
+                                                    ? [
+                                                        const Color(0xFFF43F5E).withValues(alpha: 0.30),
+                                                        EnnvoColors.primaryBlue.withValues(alpha: 0.34),
+                                                      ]
+                                                    : [
+                                                        const Color(0xFFF43F5E).withValues(alpha: 0.16),
+                                                        EnnvoColors.primaryBlue.withValues(alpha: 0.22),
+                                                      ],
                                               ),
+                                              border: Border.all(
+                                                color: isDark
+                                                    ? Colors.white.withValues(alpha: 0.18)
+                                                    : Colors.white.withValues(alpha: 0.78),
+                                                width: 1.1,
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.notifications_active_rounded,
+                                              color: isDark ? Colors.white : EnnvoColors.primaryBlue,
+                                              size: 23,
                                             ),
                                           ),
                                           const SizedBox(width: 13),
@@ -2103,7 +2187,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                         Padding(
                                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                                           child: Text(
-                                            'Creators',
+                                            'Suggested Creators',
                                             style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,

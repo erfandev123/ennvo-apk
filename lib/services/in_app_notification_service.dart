@@ -6,6 +6,7 @@ import '../utils/discovery_logic.dart';
 import 'app_prefs_service.dart';
 import 'chat_service.dart';
 import 'local_push_notification_service.dart';
+import 'user_service.dart';
 
 class EnnvoInAppBanner {
   final String id;
@@ -41,6 +42,7 @@ class InAppNotificationService {
   final ValueNotifier<CallSession?> activeIncomingCall = ValueNotifier<CallSession?>(null);
 
   String? _activeUid;
+  EnnvoUser? _activeUser;
   String? _activeConversationId;
   StreamSubscription<List<ChatConversation>>? _convSub;
   StreamSubscription<List<EnnvoActivityNotification>>? _notifSub;
@@ -50,9 +52,13 @@ class InAppNotificationService {
   bool _convBaselineReady = false;
   bool _notifBaselineReady = false;
   final Map<String, String> _lastSeenConvSig = {};
+  final Map<String, ChatConversation> _cachedConvsById = {};
   final Set<String> _seenNotifIds = {};
+  final Set<String> _announcedCallIds = {};
 
   String? get activeConversationId => _activeConversationId;
+
+  ChatConversation? conversationById(String conversationId) => _cachedConvsById[conversationId];
 
   void dismissIncomingCall(String callId) {
     if (activeIncomingCall.value?.id == callId) {
@@ -75,13 +81,19 @@ class InAppNotificationService {
       stop();
       return;
     }
-    if (_activeUid == user.uid) return;
+    if (_activeUid == user.uid) {
+      _activeUser = user;
+      return;
+    }
     stop();
     _activeUid = user.uid;
+    _activeUser = user;
     _convBaselineReady = false;
     _notifBaselineReady = false;
     _lastSeenConvSig.clear();
+    _cachedConvsById.clear();
     _seenNotifIds.clear();
+    _announcedCallIds.clear();
 
     _convSub = ChatService.instance.subscribeConversations(user.uid).listen(
       (convs) => _handleConversations(convs, user.uid),
@@ -95,29 +107,41 @@ class InAppNotificationService {
 
     _callSub = ChatService.instance.subscribeIncomingCalls(user.uid).listen(
       (call) {
-        if (call == null || call.status != 'ringing') {
+        if (call == null || !call.isRinging) {
           if (activeIncomingCall.value != null) {
             activeIncomingCall.value = null;
           }
           return;
         }
+        final me = UserService.instance.liveUsers.value[user.uid] ?? _activeUser ?? user;
+        final caller = UserService.instance.liveUsers.value[call.callerId];
+        if (me.blockedUserIds.contains(call.callerId) ||
+            (caller != null && isUserBlockedBetween(me, caller))) {
+          return;
+        }
         if (!AppPrefsService.instance.notifCalls) return;
         activeIncomingCall.value = call;
-        unawaited(
-          LocalPushNotificationService.instance.showNotification(
-            id: call.id.hashCode,
-            title: call.callerName,
-            body: call.isVideo ? 'Incoming video call...' : 'Incoming voice call...',
-            kind: 'call',
-            payload: call.conversationId,
-          ),
-        );
+        if (_announcedCallIds.add(call.id)) {
+          unawaited(
+            LocalPushNotificationService.instance.showNotification(
+              id: call.id.hashCode,
+              title: call.callerName,
+              body: call.isVideo ? 'Incoming video call...' : 'Incoming voice call...',
+              kind: 'call',
+              payload: 'call:${call.id}|${call.conversationId}',
+            ),
+          );
+        }
       },
       onError: (_) {},
     );
   }
 
   void _handleConversations(List<ChatConversation> convs, String myUid) {
+    for (final c in convs) {
+      _cachedConvsById[c.id] = c;
+    }
+
     if (!_convBaselineReady) {
       for (final c in convs) {
         _lastSeenConvSig[c.id] = _convSig(c);
@@ -129,6 +153,8 @@ class InAppNotificationService {
     final prefs = AppPrefsService.instance;
     if (!prefs.notifMessages) return;
 
+    final meLive = UserService.instance.liveUsers.value[myUid] ?? _activeUser;
+
     for (final c in convs) {
       final sig = _convSig(c);
       final prev = _lastSeenConvSig[c.id];
@@ -139,6 +165,14 @@ class InAppNotificationService {
       if (c.isMutedFor(myUid)) continue;
       if (_activeConversationId == c.id) continue;
       if (c.unreadFor(myUid) <= 0 && prev != null) continue;
+
+      if (meLive != null) {
+        final senderUser = UserService.instance.liveUsers.value[c.lastSenderId];
+        if (meLive.blockedUserIds.contains(c.lastSenderId) ||
+            (senderUser != null && isUserBlockedBetween(meLive, senderUser))) {
+          continue;
+        }
+      }
 
       final senderName = c.isGroup
           ? (c.groupName?.isNotEmpty == true ? c.groupName! : 'Group Chat')
@@ -166,7 +200,7 @@ class InAppNotificationService {
           title: senderName,
           body: msgBody,
           kind: 'message',
-          payload: c.id,
+          payload: 'msg:${c.id}',
         ),
       );
       break;
@@ -188,12 +222,16 @@ class InAppNotificationService {
     final prefs = AppPrefsService.instance;
     if (!prefs.notifSocial) return;
 
+    final meLive = _activeUid != null
+        ? (UserService.instance.liveUsers.value[_activeUid] ?? _activeUser)
+        : _activeUser;
+
     for (final n in items.take(5)) {
       if (_seenNotifIds.contains(n.id)) continue;
       _seenNotifIds.add(n.id);
       if (n.isRead) continue;
-      // Avoid double banner when conversation listener already announces message notifications
-      if (n.type == 'message') continue;
+      if (!isPureActivityNotificationType(n.type)) continue;
+      if (meLive != null && meLive.blockedUserIds.contains(n.actorId)) continue;
 
       final desc = formatActivityBody(
         type: n.type,
@@ -219,7 +257,7 @@ class InAppNotificationService {
           title: n.actorName,
           body: desc,
           kind: 'activity',
-          payload: n.postId ?? n.actorId,
+          payload: 'act:${n.postId ?? n.actorId}',
         ),
       );
       break;
@@ -244,6 +282,7 @@ class InAppNotificationService {
 
   void stop() {
     _activeUid = null;
+    _activeUser = null;
     _convSub?.cancel();
     _convSub = null;
     _notifSub?.cancel();
@@ -252,6 +291,8 @@ class InAppNotificationService {
     _callSub = null;
     _dismissTimer?.cancel();
     _dismissTimer = null;
+    _announcedCallIds.clear();
+    _cachedConvsById.clear();
     activeBanner.value = null;
     activeIncomingCall.value = null;
   }

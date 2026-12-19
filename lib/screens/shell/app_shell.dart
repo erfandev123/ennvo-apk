@@ -9,6 +9,7 @@ import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/in_app_notification_service.dart';
+import '../../services/local_push_notification_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -87,6 +88,76 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       }
     });
     InAppNotificationService.instance.startForUser(_user);
+    LocalPushNotificationService.instance.tappedPayload.addListener(_onLocalNotificationTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onLocalNotificationTapped());
+  }
+
+  Future<void> _onLocalNotificationTapped() async {
+    final raw = LocalPushNotificationService.instance.tappedPayload.value;
+    if (raw == null || raw.isEmpty || !mounted || _user.isDemo) return;
+    LocalPushNotificationService.instance.clearTappedPayload();
+
+    if (raw.startsWith('act:')) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ActivityScreen(
+            currentUser: _user,
+            onOpenProfile: _openUserProfile,
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (raw.startsWith('call:')) {
+      final incoming = InAppNotificationService.instance.activeIncomingCall.value;
+      if (incoming != null) {
+        _selectTab(2);
+        return;
+      }
+      final parts = raw.substring('call:'.length).split('|');
+      final convId = parts.length > 1 ? parts[1] : '';
+      if (convId.isEmpty) {
+        _selectTab(2);
+        return;
+      }
+      final conv = InAppNotificationService.instance.conversationById(convId) ??
+          await ChatService.instance.subscribeConversation(convId).first.catchError((_) => null);
+      if (!mounted) return;
+      if (conv != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              currentUser: _user,
+              conversation: conv,
+              onOpenProfile: _openUserProfile,
+            ),
+          ),
+        );
+      } else {
+        _selectTab(2);
+      }
+      return;
+    }
+
+    final convId = raw.startsWith('msg:') ? raw.substring('msg:'.length) : raw;
+    if (convId.isEmpty) return;
+    final conv = InAppNotificationService.instance.conversationById(convId) ??
+        await ChatService.instance.subscribeConversation(convId).first.catchError((_) => null);
+    if (!mounted) return;
+    if (conv != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            currentUser: _user,
+            conversation: conv,
+            onOpenProfile: _openUserProfile,
+          ),
+        ),
+      );
+    } else {
+      _selectTab(2);
+    }
   }
 
   @override
@@ -171,6 +242,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
 
   @override
   void dispose() {
+    LocalPushNotificationService.instance.tappedPayload.removeListener(_onLocalNotificationTapped);
     WidgetsBinding.instance.removeObserver(this);
     ennvoRouteObserver.unsubscribe(this);
     _convSub?.cancel();

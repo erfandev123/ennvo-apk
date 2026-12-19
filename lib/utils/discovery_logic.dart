@@ -958,8 +958,8 @@ bool canMessageWithPolicy({
 }) {
   if (isUserBlockedBetween(sender, recipient)) return false;
   final policy = recipientMessagePolicy.trim().toLowerCase();
-  if (policy == 'nobody') return false;
-  if (policy == 'followers') {
+  if (policy == 'nobody' || policy == 'no_one' || policy == 'none') return false;
+  if (policy == 'followers' || policy == 'friends') {
     return senderFollowsRecipient || recipientFollowsSender;
   }
   return true;
@@ -974,8 +974,8 @@ bool canCommentWithPolicy({
   if (author != null && author.uid == viewer.uid) return true;
   if (author != null && isUserBlockedBetween(viewer, author)) return false;
   final policy = authorCommentPolicy.trim().toLowerCase();
-  if (policy == 'nobody') return false;
-  if (policy == 'followers') return viewerFollowsAuthor;
+  if (policy == 'nobody' || policy == 'no_one' || policy == 'none') return false;
+  if (policy == 'followers' || policy == 'friends') return viewerFollowsAuthor;
   return true;
 }
 
@@ -1091,5 +1091,124 @@ String resolveEnnvoApiEndpoint(String baseUrl, String path) {
   return '$cleanBase$cleanPath';
 }
 
+/// Strictly separates Activity alerts (likes, comments, reposts, mentions, follows)
+/// from Chat messages and Voice/Video call events so chats/calls never leak into Activity.
+bool isPureActivityNotificationType(String? rawType) {
+  final t = (rawType ?? '').trim().toLowerCase();
+  if (t.isEmpty) return false;
+  return t != 'message' &&
+      t != 'chat' &&
+      t != 'dm' &&
+      t != 'call' &&
+      t != 'missed_call' &&
+      t != 'video_call' &&
+      t != 'audio_call';
+}
 
+/// Deduplicates group participant UIDs while ensuring [selfUid] is always included once.
+List<String> deduplicateMemberUids(String selfUid, Iterable<String> memberUids) {
+  final seen = <String>{};
+  final out = <String>[];
+  final cleanSelf = selfUid.trim();
+  if (cleanSelf.isNotEmpty && seen.add(cleanSelf)) {
+    out.add(cleanSelf);
+  }
+  for (final raw in memberUids) {
+    final clean = raw.trim();
+    if (clean.isNotEmpty && seen.add(clean)) {
+      out.add(clean);
+    }
+  }
+  return out;
+}
 
+/// Merges two Firestore call queries (`receiverId` and `recipientId`) without either query
+/// wiping the other's results, returning the most recent active ringing call within 75s.
+CallSession? mergeIncomingCallSnapshots(
+  Map<String, CallSession> byReceiverId,
+  Map<String, CallSession> byRecipientId, {
+  DateTime? now,
+  Set<String> blockedCallerIds = const {},
+}) {
+  final merged = <String, CallSession>{
+    ...byReceiverId,
+    ...byRecipientId,
+  };
+  final ref = now ?? DateTime.now();
+  final active = merged.values.where((c) {
+    if (!c.isRinging) return false;
+    if (blockedCallerIds.contains(c.callerId)) return false;
+    final ts = c.createdAt;
+    if (ts == null) return true;
+    return ref.difference(ts).inSeconds.abs() <= 75;
+  }).toList()
+    ..sort((a, b) {
+      final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return tb.compareTo(ta);
+    });
+  return active.isEmpty ? null : active.first;
+}
+
+/// Separates genuine Friends (mutual/follow connections & active chat peers) from
+/// non-friend directory Creators while hiding blocked, deactivated, hidden, and demo users.
+({List<EnnvoUser> friends, List<EnnvoUser> creators}) classifyChatContacts({
+  required EnnvoUser currentUser,
+  required Iterable<EnnvoUser> candidates,
+  required Set<String> friendIdsLower,
+  required Set<String> conversationPeerIdsLower,
+  Set<String> hiddenIds = const {},
+  String query = '',
+}) {
+  final q = query.trim().toLowerCase();
+  final selfNorm = currentUser.uid.trim().toLowerCase();
+  final deduped = deduplicateFriendsByUid(candidates.toList(), excludeUid: currentUser.uid);
+
+  final friends = <EnnvoUser>[];
+  final creators = <EnnvoUser>[];
+
+  for (final u in deduped) {
+    final uidNorm = u.uid.trim().toLowerCase();
+    if (uidNorm.isEmpty || uidNorm == selfNorm) continue;
+    if (!currentUser.isDemo && (u.isDemo || uidNorm.startsWith('demo-'))) continue;
+    if (u.isDeactivated || hiddenIds.contains(u.uid) || isUserBlockedBetween(currentUser, u)) {
+      continue;
+    }
+
+    final isFriend = friendIdsLower.contains(uidNorm) || conversationPeerIdsLower.contains(uidNorm);
+    if (q.isNotEmpty) {
+      final matches = u.name.toLowerCase().contains(q) || u.username.toLowerCase().contains(q);
+      if (!matches) continue;
+    } else if (!isFriend && conversationPeerIdsLower.contains(uidNorm)) {
+      continue;
+    }
+
+    if (isFriend) {
+      friends.add(u);
+    } else {
+      creators.add(u);
+    }
+  }
+
+  return (friends: friends, creators: creators);
+}
+
+String formatFriendlyFirestoreError(
+  Object error, {
+  String fallback = 'Could not complete action. Please check connection and try again.',
+}) {
+  final raw = error.toString().toLowerCase();
+  if (raw.contains('permission-denied') || raw.contains('permission_denied')) {
+    return 'Session permission denied. Please log out and log back in, or check account access.';
+  }
+  if (raw.contains('unavailable') || raw.contains('network') || raw.contains('socket')) {
+    return 'Network unavailable. Please check your internet connection.';
+  }
+  if (raw.contains('deadline-exceeded') || raw.contains('timeout')) {
+    return 'Connection timed out. Please try again.';
+  }
+  if (raw.contains('blocked')) {
+    return 'Action unavailable because one account is blocked.';
+  }
+  return fallback;
+}

@@ -8,17 +8,36 @@ class LocalPushNotificationService {
   static final LocalPushNotificationService instance = LocalPushNotificationService._();
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final ValueNotifier<String?> tappedPayload = ValueNotifier<String?>(null);
   bool _initialized = false;
 
   static const String _messagesChannelId = 'ennvo_messages_v2';
   static const String _activityChannelId = 'ennvo_activity_v2';
+
+  void clearTappedPayload() {
+    tappedPayload.value = null;
+  }
 
   Future<void> init() async {
     if (_initialized) return;
     try {
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
-      await _plugin.initialize(initSettings);
+      await _plugin.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: (resp) {
+          final p = resp.payload;
+          if (p != null && p.isNotEmpty) {
+            tappedPayload.value = p;
+          }
+        },
+      );
+
+      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+          (launchDetails?.notificationResponse?.payload?.isNotEmpty ?? false)) {
+        tappedPayload.value = launchDetails!.notificationResponse!.payload;
+      }
 
       final androidPlugin =
           _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();

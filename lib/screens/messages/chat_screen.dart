@@ -364,6 +364,8 @@ class _ChatScreenState extends State<ChatScreen> {
         conversationId: _conv.id,
         sender: widget.currentUser,
         recipientId: _conv.isGroup ? '' : _peerId,
+        conversation: _conv,
+        clientMessageId: temp.id,
         type: type,
         content: content,
         mediaUrl: mediaUrl,
@@ -377,7 +379,7 @@ class _ChatScreenState extends State<ChatScreen> {
         replyToSender: temp.replyToSender,
         replyToType: replySnapshot?.type,
       );
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         final idx = _optimistic.indexWhere((o) => o.id == temp.id);
@@ -404,7 +406,12 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Failed to send message. Check connection and try again.'),
+          content: Text(
+            formatFriendlyFirestoreError(
+              e,
+              fallback: 'Failed to send message. Check connection and try again.',
+            ),
+          ),
           behavior: SnackBarBehavior.floating,
           action: SnackBarAction(
             label: 'Retry',
@@ -823,32 +830,65 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _startCall({required bool isVideo}) async {
-    final peerName = _peerUser?.name ?? _conv.displayTitle(widget.currentUser.uid);
-    final peerAvatar = _peerUser?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
-    ChatService.instance.logCallAttempt(
-      caller: widget.currentUser,
-      calleeId: _peerId,
-      conversationId: _conv.id,
-      isVideo: isVideo,
-    );
-    String callId = '';
-    if (_peerId.isNotEmpty) {
-      try {
-        final recipient = _peerUser ??
-            EnnvoUser(
-              uid: _peerId,
-              name: peerName,
-              username: _peerId,
-              email: '',
-              avatar: peerAvatar,
-            );
-        callId = await ChatService.instance.startCallSession(
-          caller: widget.currentUser,
-          recipient: recipient,
-          isVideo: isVideo,
-          conversationId: _conv.id,
+    if (_conv.isGroup || _peerId.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Voice and video calls are available in 1:1 chats.'),
+            behavior: SnackBarBehavior.floating,
+          ),
         );
-      } catch (_) {}
+      }
+      return;
+    }
+
+    final liveMe = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
+    final livePeer = _peerUser ?? UserService.instance.liveUsers.value[_peerId];
+    if (livePeer != null && isUserBlockedBetween(liveMe, livePeer)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cannot call a blocked user.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final peerName = livePeer?.name ?? _conv.displayTitle(widget.currentUser.uid);
+    final peerAvatar = livePeer?.avatar ?? _conv.displayAvatar(widget.currentUser.uid);
+
+    String callId = '';
+    try {
+      final recipient = livePeer ??
+          EnnvoUser(
+            uid: _peerId,
+            name: peerName,
+            username: _peerId,
+            email: '',
+            avatar: peerAvatar,
+          );
+      callId = await ChatService.instance.startCallSession(
+        caller: widget.currentUser,
+        recipient: recipient,
+        isVideo: isVideo,
+        conversationId: _conv.id,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatFriendlyFirestoreError(
+              e,
+              fallback: 'Could not start call. Check connection and try again.',
+            ),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
     }
     if (!mounted) return;
     showDialog(
@@ -1159,6 +1199,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       return RepaintBoundary(
                         child: ListView.builder(
                           controller: _scrollCtrl,
+                          cacheExtent: 600,
+                          addAutomaticKeepAlives: false,
                           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                           padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                           itemCount: messages.length + (peerTyping ? 1 : 0),
@@ -2701,18 +2743,62 @@ class _CallingOverlay extends StatefulWidget {
 class _CallingOverlayState extends State<_CallingOverlay> {
   bool _muted = false;
   bool _speaker = false;
+  bool _connected = false;
+  int _elapsedSec = 0;
   late String _statusText;
   StreamSubscription<CallSession?>? _callSub;
+  Timer? _ringTimeoutTimer;
+  Timer? _durationTimer;
+
+  String _formatCallDuration(int sec) {
+    final m = (sec ~/ 60).toString().padLeft(2, '0');
+    final s = (sec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  void _startConnectedTimer() {
+    if (_connected && _durationTimer != null) return;
+    _connected = true;
+    _ringTimeoutTimer?.cancel();
+    _ringTimeoutTimer = null;
+    _durationTimer?.cancel();
+    _statusText = 'Connected · ${_formatCallDuration(_elapsedSec)}';
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _elapsedSec += 1;
+        _statusText = 'Connected · ${_formatCallDuration(_elapsedSec)}';
+      });
+    });
+  }
 
   @override
   void initState() {
     super.initState();
-    _statusText = widget.initiallyConnected ? 'Connected' : (widget.isVideo ? 'Video calling...' : 'Calling...');
+    _connected = widget.initiallyConnected;
+    _statusText = _connected
+        ? 'Connected · 00:00'
+        : (widget.isVideo ? 'Video calling...' : 'Calling...');
+    if (_connected) {
+      _startConnectedTimer();
+    } else if (widget.callId.isNotEmpty) {
+      _ringTimeoutTimer = Timer(const Duration(seconds: 45), () {
+        if (!mounted || _connected) return;
+        unawaited(
+          ChatService.instance.updateCallStatus(
+            callId: widget.callId,
+            calleeId: widget.calleeId,
+            status: 'ended',
+          ),
+        );
+        Navigator.of(context).maybePop();
+      });
+    }
     if (widget.callId.isNotEmpty) {
       _callSub = ChatService.instance.subscribeCallSession(widget.callId).listen((session) {
         if (!mounted || session == null) return;
         if (session.isConnected) {
-          setState(() => _statusText = 'Connected');
+          setState(_startConnectedTimer);
         } else if (session.isEnded) {
           Navigator.of(context).maybePop();
         }
@@ -2722,6 +2808,8 @@ class _CallingOverlayState extends State<_CallingOverlay> {
 
   @override
   void dispose() {
+    _ringTimeoutTimer?.cancel();
+    _durationTimer?.cancel();
     _callSub?.cancel();
     super.dispose();
   }
@@ -3057,15 +3145,24 @@ class _ChatDetailsPageState extends State<_ChatDetailsPage> {
                     leading: const Icon(Icons.block_rounded, color: EnnvoColors.danger),
                     title: const Text('Block User', style: TextStyle(color: EnnvoColors.danger, fontWeight: FontWeight.w600)),
                     onTap: () async {
-                      await UserService.instance.blockUser(
-                        myUid: widget.currentUser.uid,
-                        targetUid: widget.peerId,
-                      );
-                      if (mounted) {
+                      try {
+                        await UserService.instance.blockUser(
+                          myUid: widget.currentUser.uid,
+                          targetUid: widget.peerId,
+                        );
+                        if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text('Blocked ${widget.peerName}'), behavior: SnackBarBehavior.floating),
                         );
-                        Navigator.of(context).pop();
+                        widget.onConversationDeleted();
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(formatFriendlyFirestoreError(e, fallback: 'Could not block user right now.')),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
                       }
                     },
                   ),

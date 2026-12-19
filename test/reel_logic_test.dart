@@ -1250,4 +1250,184 @@ void main() {
       'https://ennvo.vercel.app/api/upload-r2',
     );
   });
+
+  test('isPureActivityNotificationType strictly excludes messages and calls from Activity', () {
+    expect(isPureActivityNotificationType('like'), true);
+    expect(isPureActivityNotificationType('comment'), true);
+    expect(isPureActivityNotificationType('reply'), true);
+    expect(isPureActivityNotificationType('repost'), true);
+    expect(isPureActivityNotificationType('follow'), true);
+    expect(isPureActivityNotificationType('mention'), true);
+    expect(isPureActivityNotificationType('story_like'), true);
+
+    expect(isPureActivityNotificationType('message'), false);
+    expect(isPureActivityNotificationType('CHAT'), false);
+    expect(isPureActivityNotificationType('dm'), false);
+    expect(isPureActivityNotificationType('call'), false);
+    expect(isPureActivityNotificationType('missed_call'), false);
+    expect(isPureActivityNotificationType('video_call'), false);
+    expect(isPureActivityNotificationType('audio_call'), false);
+    expect(isPureActivityNotificationType(''), false);
+    expect(isPureActivityNotificationType(null), false);
+  });
+
+  test('deduplicateMemberUids always includes self once and strips duplicates/empties', () {
+    expect(
+      deduplicateMemberUids('u1', ['u2', 'u1', ' ', 'u3', 'u2']),
+      ['u1', 'u2', 'u3'],
+    );
+  });
+
+  test('mergeIncomingCallSnapshots preserves both receiverId and recipientId queries and filters blocked/expired calls', () {
+    final now = DateTime(2026, 5, 1, 12, 0, 0);
+    final callFromReceiver = CallSession(
+      id: 'c1',
+      callerId: 'u_caller',
+      callerName: 'Caller',
+      callerAvatar: '',
+      calleeId: 'me',
+      recipientId: 'me',
+      conversationId: 'conv1',
+      isVideo: true,
+      status: 'ringing',
+      createdAt: now.subtract(const Duration(seconds: 12)),
+    );
+    final blockedCall = CallSession(
+      id: 'c2',
+      callerId: 'u_blocked',
+      callerName: 'Blocked',
+      callerAvatar: '',
+      calleeId: 'me',
+      recipientId: 'me',
+      conversationId: 'conv2',
+      isVideo: false,
+      status: 'ringing',
+      createdAt: now.subtract(const Duration(seconds: 3)),
+    );
+    final staleCall = CallSession(
+      id: 'c3',
+      callerId: 'u_old',
+      callerName: 'Old',
+      callerAvatar: '',
+      calleeId: 'me',
+      recipientId: 'me',
+      conversationId: 'conv3',
+      isVideo: false,
+      status: 'ringing',
+      createdAt: now.subtract(const Duration(seconds: 120)),
+    );
+
+    final picked = mergeIncomingCallSnapshots(
+      {'c1': callFromReceiver},
+      {'c2': blockedCall, 'c3': staleCall},
+      now: now,
+      blockedCallerIds: const {'u_blocked'},
+    );
+    expect(picked?.id, 'c1');
+  });
+
+  test('classifyChatContacts separates genuine Friends from Creators and hides blocked, deactivated, and demo accounts', () {
+    const me = EnnvoUser(
+      uid: 'u_me',
+      name: 'Me',
+      username: 'me',
+      email: 'me@ennvo.app',
+      avatar: '',
+      blockedUserIds: ['u_blocked_by_me'],
+    );
+    const friend = EnnvoUser(uid: 'u_friend', name: 'Friend One', username: 'friend1', email: '', avatar: '');
+    const peer = EnnvoUser(uid: 'u_peer', name: 'Chat Peer', username: 'peer1', email: '', avatar: '');
+    const stranger = EnnvoUser(uid: 'u_creator', name: 'Random Creator', username: 'creator', email: '', avatar: '');
+    const demoUser = EnnvoUser(uid: 'demo-creator-maya', name: 'Maya Demo', username: 'maya', email: '', avatar: '', isDemo: true);
+    const blockedByMe = EnnvoUser(uid: 'u_blocked_by_me', name: 'Blocked', username: 'blk', email: '', avatar: '');
+    const blockedMe = EnnvoUser(
+      uid: 'u_blocked_me',
+      name: 'Blocked Me',
+      username: 'blkme',
+      email: '',
+      avatar: '',
+      blockedUserIds: ['u_me'],
+    );
+    const deactivated = EnnvoUser(
+      uid: 'u_gone',
+      name: 'Gone',
+      username: 'gone',
+      email: '',
+      avatar: '',
+      isDeactivated: true,
+    );
+
+    final res = classifyChatContacts(
+      currentUser: me,
+      candidates: const [me, friend, peer, stranger, demoUser, blockedByMe, blockedMe, deactivated],
+      friendIdsLower: const {'u_friend'},
+      conversationPeerIdsLower: const {'u_peer'},
+    );
+    expect(res.friends.map((u) => u.uid).toList(), ['u_friend', 'u_peer']);
+    expect(res.creators.map((u) => u.uid).toList(), ['u_creator']);
+  });
+
+  test('canMessageWithPolicy and canCommentWithPolicy normalize Web nobody/followers and APK Nobody/Followers', () {
+    const sender = EnnvoUser(uid: 's1', name: 'S', username: 's', email: '', avatar: '');
+    const recipient = EnnvoUser(uid: 'r1', name: 'R', username: 'r', email: '', avatar: '');
+
+    expect(
+      canMessageWithPolicy(
+        sender: sender,
+        recipient: recipient,
+        recipientMessagePolicy: 'nobody',
+        senderFollowsRecipient: true,
+        recipientFollowsSender: true,
+      ),
+      false,
+    );
+    expect(
+      canMessageWithPolicy(
+        sender: sender,
+        recipient: recipient,
+        recipientMessagePolicy: 'followers',
+        senderFollowsRecipient: false,
+        recipientFollowsSender: false,
+      ),
+      false,
+    );
+    expect(
+      canMessageWithPolicy(
+        sender: sender,
+        recipient: recipient,
+        recipientMessagePolicy: 'friends',
+        senderFollowsRecipient: true,
+        recipientFollowsSender: false,
+      ),
+      true,
+    );
+    expect(
+      canCommentWithPolicy(
+        viewer: sender,
+        author: recipient,
+        authorCommentPolicy: 'no_one',
+        viewerFollowsAuthor: true,
+      ),
+      false,
+    );
+  });
+
+  test('formatFriendlyFirestoreError translates permission, network, timeout, and blocked errors', () {
+    expect(
+      formatFriendlyFirestoreError(Exception('cloud_firestore/permission-denied')).toLowerCase(),
+      contains('permission'),
+    );
+    expect(
+      formatFriendlyFirestoreError(Exception('unavailable: socket closed')).toLowerCase(),
+      contains('internet'),
+    );
+    expect(
+      formatFriendlyFirestoreError(Exception('TimeoutException after 8s')).toLowerCase(),
+      contains('timed out'),
+    );
+    expect(
+      formatFriendlyFirestoreError(Exception('Account is blocked')).toLowerCase(),
+      contains('blocked'),
+    );
+  });
 }

@@ -19,9 +19,12 @@ class UserService {
   final Map<String, EnnvoUser> _usersByUsername = {};
   final Map<String, List<ProfileViewerEntry>> _localProfileViewers = {};
 
+  final Map<String, Future<EnnvoUser?>> _inFlightUserFetches = {};
+
   void clearSessionMemory() {
     _usersByUsername.clear();
     _localProfileViewers.clear();
+    _inFlightUserFetches.clear();
     liveUsers.value = const {};
   }
 
@@ -36,9 +39,16 @@ class UserService {
         a.isCeo != b.isCeo ||
         a.isCreator != b.isCreator ||
         a.isOnline != b.isOnline ||
+        a.isPrivate != b.isPrivate ||
+        a.isDeactivated != b.isDeactivated ||
+        a.privacyMode != b.privacyMode ||
+        a.whoCanMessage != b.whoCanMessage ||
+        a.whoCanComment != b.whoCanComment ||
         a.statusNote != b.statusNote ||
         a.followersCount != b.followersCount ||
-        a.followingCount != b.followingCount;
+        a.followingCount != b.followingCount ||
+        !listEquals(a.blockedUserIds, b.blockedUserIds) ||
+        !listEquals(a.highlights, b.highlights);
   }
 
   void publishUser(EnnvoUser user) {
@@ -194,18 +204,32 @@ class UserService {
     });
   }
 
-  Future<EnnvoUser?> fetchUser(String uid) async {
-    if (uid.isEmpty || uid.startsWith('demo-')) return liveUsers.value[uid];
-    try {
-      final snap = await _db.collection('users').doc(uid).get();
-      if (!snap.exists) return null;
-      final user = EnnvoUser.fromDoc(snap);
-      publishUser(user);
-      _saveCachedUserDoc(user);
-      return user;
-    } catch (_) {
-      return liveUsers.value[uid];
+  Future<EnnvoUser?> fetchUser(String uid) {
+    if (uid.isEmpty || uid.startsWith('demo-')) {
+      return Future.value(liveUsers.value[uid]);
     }
+    final existing = _inFlightUserFetches[uid];
+    if (existing != null) return existing;
+    final fut = () async {
+      try {
+        final snap = await _db
+            .collection('users')
+            .doc(uid)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        if (!snap.exists) return null;
+        final user = EnnvoUser.fromDoc(snap);
+        publishUser(user);
+        _saveCachedUserDoc(user);
+        return user;
+      } catch (_) {
+        return liveUsers.value[uid];
+      } finally {
+        _inFlightUserFetches.remove(uid);
+      }
+    }();
+    _inFlightUserFetches[uid] = fut;
+    return fut;
   }
 
   Future<List<ReelPost>> fetchUserPosts(String uid) async {
@@ -411,13 +435,45 @@ class UserService {
     required String myUid,
     required String targetUid,
   }) async {
-    if (myUid.isEmpty || myUid.startsWith('demo-') || targetUid.isEmpty) return;
+    if (myUid.isEmpty || myUid.startsWith('demo-') || targetUid.isEmpty || myUid == targetUid) return;
+    await AuthService.instance.ensureFirebaseAuthSession();
+
     await _db.collection('users').doc(myUid).set({
       'blockedUserIds': FieldValue.arrayUnion([targetUid]),
     }, SetOptions(merge: true));
+
+    // Sync with Web followService schema (users/{uid}/blockedUsers + blockedPairs + unfollow)
+    await Future.wait([
+      _db
+          .collection('users')
+          .doc(myUid)
+          .collection('blockedUsers')
+          .doc(targetUid)
+          .set({
+        'uid': targetUid,
+        'blockedAt': FieldValue.serverTimestamp(),
+      }).catchError((_) {}),
+      _db.collection('blockedPairs').doc('${myUid}_$targetUid').set({
+        'blockerId': myUid,
+        'blockedId': targetUid,
+        'createdAt': FieldValue.serverTimestamp(),
+      }).catchError((_) {}),
+      _db.collection('users').doc(myUid).collection('following').doc(targetUid).delete().catchError((_) {}),
+      _db.collection('users').doc(targetUid).collection('followers').doc(myUid).delete().catchError((_) {}),
+      _db.collection('users').doc(targetUid).collection('following').doc(myUid).delete().catchError((_) {}),
+      _db.collection('users').doc(myUid).collection('followers').doc(targetUid).delete().catchError((_) {}),
+    ]);
+
     final cur = liveUsers.value[myUid];
-    if (cur != null && !cur.blockedUserIds.contains(targetUid)) {
-      publishUser(cur.copyWith(blockedUserIds: [...cur.blockedUserIds, targetUid]));
+    if (cur != null) {
+      final updated = cur.blockedUserIds.contains(targetUid)
+          ? cur
+          : cur.copyWith(blockedUserIds: [...cur.blockedUserIds, targetUid]);
+      publishUser(updated);
+      final cached = await AuthService.instance.getCachedUser();
+      if (cached?.uid == myUid) {
+        await AuthService.instance.saveCachedUser(updated);
+      }
     }
   }
 
@@ -426,16 +482,33 @@ class UserService {
     required String targetUid,
   }) async {
     if (myUid.isEmpty || myUid.startsWith('demo-') || targetUid.isEmpty) return;
+    await AuthService.instance.ensureFirebaseAuthSession();
+
     await _db.collection('users').doc(myUid).set({
       'blockedUserIds': FieldValue.arrayRemove([targetUid]),
     }, SetOptions(merge: true));
+
+    await Future.wait([
+      _db
+          .collection('users')
+          .doc(myUid)
+          .collection('blockedUsers')
+          .doc(targetUid)
+          .delete()
+          .catchError((_) {}),
+      _db.collection('blockedPairs').doc('${myUid}_$targetUid').delete().catchError((_) {}),
+    ]);
+
     final cur = liveUsers.value[myUid];
     if (cur != null) {
-      publishUser(
-        cur.copyWith(
-          blockedUserIds: cur.blockedUserIds.where((id) => id != targetUid).toList(),
-        ),
+      final updated = cur.copyWith(
+        blockedUserIds: cur.blockedUserIds.where((id) => id != targetUid).toList(),
       );
+      publishUser(updated);
+      final cached = await AuthService.instance.getCachedUser();
+      if (cached?.uid == myUid) {
+        await AuthService.instance.saveCachedUser(updated);
+      }
     }
   }
 
@@ -505,14 +578,28 @@ class UserService {
     }
   }
 
-  Future<List<EnnvoUser>> fetchBlockedUsers(List<String> blockedIds) async {
-    if (blockedIds.isEmpty) return const [];
-    final out = <EnnvoUser>[];
-    for (final uid in blockedIds.take(30)) {
-      final u = await fetchUser(uid);
-      if (u != null) out.add(u);
+  Future<List<EnnvoUser>> fetchBlockedUsers(
+    List<String> blockedIds, {
+    String? myUid,
+  }) async {
+    final ids = <String>{...blockedIds.where((id) => id.trim().isNotEmpty)};
+    if (myUid != null && myUid.isNotEmpty && !myUid.startsWith('demo-')) {
+      try {
+        final subSnap = await _db
+            .collection('users')
+            .doc(myUid)
+            .collection('blockedUsers')
+            .limit(40)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        for (final d in subSnap.docs) {
+          if (d.id.trim().isNotEmpty) ids.add(d.id.trim());
+        }
+      } catch (_) {}
     }
-    return out;
+    if (ids.isEmpty) return const [];
+    final fetched = await Future.wait(ids.take(40).map(fetchUser));
+    return fetched.whereType<EnnvoUser>().toList();
   }
 
   Future<void> submitVerificationRequest({
@@ -549,17 +636,29 @@ class UserService {
           .limit(80)
           .get()
           .timeout(const Duration(seconds: 4));
+      final missingIds = <String>[];
+      for (final d in snap.docs) {
+        if (resolveLiveUser(d.id) == null) {
+          missingIds.add(d.id);
+        }
+      }
+      if (missingIds.isNotEmpty) {
+        await Future.wait(missingIds.take(25).map(fetchUser));
+      }
       final list = snap.docs.map((d) {
         final data = d.data();
         final cached = resolveLiveUser(d.id);
-        return cached ??
-            EnnvoUser(
-              uid: d.id,
-              name: (data['name'] ?? 'Ennvo User').toString(),
-              username: (data['username'] ?? (data['name'] ?? 'user').toString().toLowerCase().replaceAll(' ', '')).toString(),
-              email: '',
-              avatar: (data['avatar'] ?? '').toString(),
-            );
+        if (cached != null) return cached;
+        final rawName = (data['name'] ?? data['displayName'] ?? '').toString().trim();
+        final resolvedName = rawName.isNotEmpty ? rawName : 'Ennvo User';
+        final rawUsername = (data['username'] ?? '').toString().trim();
+        return EnnvoUser(
+          uid: d.id,
+          name: resolvedName,
+          username: rawUsername.isNotEmpty ? rawUsername : sanitizeUsername(resolvedName, fallbackSeed: d.id),
+          email: '',
+          avatar: (data['avatar'] ?? data['photoURL'] ?? '').toString(),
+        );
       }).toList();
       seedUsers(list);
       return list;

@@ -290,7 +290,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openBlockedUsersPage() async {
-    final users = await UserService.instance.fetchBlockedUsers(_user.blockedUserIds);
+    final users = await UserService.instance.fetchBlockedUsers(
+      _user.blockedUserIds,
+      myUid: _user.uid,
+    );
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -453,7 +456,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'userId': _user.uid,
                           'username': _user.username,
                           'message': text,
-                          'appVersion': '2.9.2+13',
+                          'appVersion': '2.11.0+15',
                           'createdAt': FieldValue.serverTimestamp(),
                         });
                       } catch (_) {}
@@ -1499,7 +1502,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.10.0 (Build 14)',
+                      'v2.11.0 (Build 15)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),

@@ -7,6 +7,8 @@ import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
+import 'auth_service.dart';
+import 'user_service.dart';
 
 class ChatService {
   ChatService._();
@@ -259,6 +261,8 @@ class ChatService {
       );
     }
 
+    await AuthService.instance.ensureFirebaseAuthSession();
+
     final cached = await loadCachedConversations(currentUser.uid);
     for (final conv in cached) {
       if (!conv.isGroup &&
@@ -286,18 +290,26 @@ class ChatService {
     } catch (_) {}
 
     final sortedIds = [currentUser.uid, otherUser.uid]..sort();
+    final webDmId = 'dm_${sortedIds[0]}_${sortedIds[1]}';
     final deterministicId = 'direct_${sortedIds[0]}_${sortedIds[1]}';
+
+    for (final candidateId in [webDmId, deterministicId]) {
+      try {
+        final snap = await _db
+            .collection('conversations')
+            .doc(candidateId)
+            .get()
+            .timeout(const Duration(seconds: 3));
+        if (snap.exists) {
+          return ChatConversation.fromDoc(snap);
+        }
+      } catch (_) {}
+    }
+
     final detRef = _db.collection('conversations').doc(deterministicId);
-
-    try {
-      final detSnap = await detRef.get().timeout(const Duration(seconds: 4));
-      if (detSnap.exists) {
-        return ChatConversation.fromDoc(detSnap);
-      }
-    } catch (_) {}
-
     final payload = <String, dynamic>{
       'participantIds': sortedIds,
+      'participants': sortedIds,
       'participantNames': {
         currentUser.uid: currentUser.name,
         otherUser.uid: otherUser.name,
@@ -314,17 +326,12 @@ class ChatService {
         otherUser.uid: 0,
       },
       'isGroup': false,
+      'lastMessageTime': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
       'createdAt': FieldValue.serverTimestamp(),
     };
 
-    try {
-      await detRef.set(payload, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
-      final createdSnap = await detRef.get().timeout(const Duration(seconds: 3));
-      if (createdSnap.exists) {
-        return ChatConversation.fromDoc(createdSnap);
-      }
-    } catch (_) {}
+    await detRef.set(payload, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
 
     return ChatConversation(
       id: deterministicId,
@@ -350,6 +357,8 @@ class ChatService {
     required EnnvoUser sender,
     required String content,
     required String recipientId,
+    ChatConversation? conversation,
+    String? clientMessageId,
     String type = 'text',
     String? mediaUrl,
     List<String> albumUrls = const [],
@@ -370,12 +379,26 @@ class ChatService {
     final clean = content.trim();
     if (clean.isEmpty && mediaUrl == null && albumUrls.isEmpty && postId == null) return;
 
-    final convRef = _db.collection('conversations').doc(conversationId);
-    final msgRef = convRef.collection('messages').doc();
+    await AuthService.instance.ensureFirebaseAuthSession();
 
     final effectiveRecipient = recipientId.trim().isNotEmpty
         ? recipientId.trim()
-        : _inferDirectPeerId(conversationId, sender.uid);
+        : (conversation != null && !conversation.isGroup
+            ? conversation.otherParticipantId(sender.uid)
+            : _inferDirectPeerId(conversationId, sender.uid));
+
+    if (effectiveRecipient.isNotEmpty && !(conversation?.isGroup ?? false)) {
+      final livePeer = UserService.instance.liveUsers.value[effectiveRecipient];
+      final liveMe = UserService.instance.liveUsers.value[sender.uid] ?? sender;
+      if (isUserBlockedBetween(liveMe, livePeer)) {
+        throw Exception('Cannot send messages because one account is blocked.');
+      }
+    }
+
+    final convRef = _db.collection('conversations').doc(conversationId);
+    final msgRef = (clientMessageId != null && clientMessageId.trim().isNotEmpty)
+        ? convRef.collection('messages').doc(clientMessageId.trim())
+        : convRef.collection('messages').doc();
 
     final preview = postId != null
         ? (type == 'reel' ? 'Sent a reel' : 'Shared a post')
@@ -383,59 +406,81 @@ class ChatService {
             ? 'Replied to story: $clean'
             : type == 'sticker'
                 ? 'Sent a sticker'
-                : type == 'voice' || type == 'audio'
-                    ? 'Sent a voice message'
-                    : type == 'video'
-                        ? 'Sent a video'
-                        : type == 'image' || type == 'album'
-                            ? 'Sent a photo'
-                            : type == 'file'
-                                ? 'Sent file: ${fileName ?? 'Document'}'
-                                : clean;
+                : type == 'gif'
+                    ? 'Sent a GIF'
+                    : type == 'voice' || type == 'audio'
+                        ? 'Sent a voice message'
+                        : type == 'video'
+                            ? 'Sent a video'
+                            : type == 'image' || type == 'album'
+                                ? 'Sent a photo'
+                                : type == 'file'
+                                    ? 'Sent file: ${fileName ?? 'Document'}'
+                                    : clean;
+
+    final isGroup = conversation?.isGroup ?? false;
+    final recipientIdsForUnread = isGroup
+        ? (conversation?.participantIds.where((id) => id.isNotEmpty && id != sender.uid).toList() ?? const <String>[])
+        : <String>[if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient];
 
     final updateData = <String, dynamic>{
       'lastMessage': preview,
       'lastMessageType': type,
       'lastSenderId': sender.uid,
+      'lastMessageTime': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
-      if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid)
-        'unreadCount.$effectiveRecipient': FieldValue.increment(1),
+      for (final rid in recipientIdsForUnread) 'unreadCount.$rid': FieldValue.increment(1),
     };
 
-    // Ensure the parent conversation document exists BEFORE writing into messages/
-    // so Firestore security rules validating participantIds pass reliably on new threads.
     try {
-      await convRef.update(updateData);
-    } catch (_) {
-      final participants = <String>[
-        sender.uid,
-        if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient,
-      ]..sort();
+      await convRef.update(updateData).timeout(const Duration(seconds: 8));
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found') rethrow;
+      final peerUser = effectiveRecipient.isNotEmpty
+          ? UserService.instance.liveUsers.value[effectiveRecipient]
+          : null;
+      final participants = isGroup && (conversation?.participantIds.isNotEmpty ?? false)
+          ? conversation!.participantIds
+          : (<String>[
+              sender.uid,
+              if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient,
+            ]..sort());
+      final names = <String, String>{
+        if (conversation != null) ...conversation.participantNames,
+        sender.uid: sender.name,
+        if (peerUser != null) effectiveRecipient: peerUser.name,
+      };
+      final avatars = <String, String>{
+        if (conversation != null) ...conversation.participantAvatars,
+        sender.uid: sender.avatar,
+        if (peerUser != null) effectiveRecipient: peerUser.avatar,
+      };
       await convRef.set({
-        if (participants.length == 2) 'participantIds': participants,
-        'participantNames': {
-          sender.uid: sender.name,
-        },
-        'participantAvatars': {
-          sender.uid: sender.avatar,
-        },
+        if (participants.length >= 2) 'participantIds': participants,
+        if (participants.length >= 2) 'participants': participants,
+        'participantNames': names,
+        'participantAvatars': avatars,
         'lastMessage': preview,
         'lastMessageType': type,
         'lastSenderId': sender.uid,
-        'isGroup': false,
+        'isGroup': isGroup,
+        if (conversation?.groupName != null) 'groupName': conversation!.groupName,
+        'lastMessageTime': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
         'unreadCount': {
           sender.uid: 0,
-          if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) effectiveRecipient: 1,
+          for (final rid in recipientIdsForUnread) rid: 1,
         },
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
     }
 
     await msgRef.set({
       'senderId': sender.uid,
       'type': type,
       'content': clean,
+      'text': clean,
+      if (clientMessageId != null && clientMessageId.isNotEmpty) 'clientMessageId': clientMessageId,
       if (mediaUrl != null) 'mediaUrl': mediaUrl,
       if (albumUrls.isNotEmpty) 'albumUrls': albumUrls,
       if (fileName != null) 'fileName': fileName,
@@ -455,28 +500,7 @@ class ChatService {
       'seenBy': const <String>[],
       'status': 'sent',
       'createdAt': FieldValue.serverTimestamp(),
-    });
-
-    // Push real-time notification document for recipient so both in-app & push notifications fire
-    if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) {
-      try {
-        await _db
-            .collection('notifications')
-            .doc(effectiveRecipient)
-            .collection('items')
-            .add({
-          'type': 'message',
-          'targetType': 'chat',
-          'actorId': sender.uid,
-          'actorName': sender.name,
-          'actorAvatar': sender.avatar,
-          'content': preview,
-          'conversationId': conversationId,
-          'isRead': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      } catch (_) {}
-    }
+    }).timeout(const Duration(seconds: 8));
   }
 
   String _inferDirectPeerId(String conversationId, String myUid) {
@@ -759,14 +783,21 @@ class ChatService {
     required List<EnnvoUser> members,
   }) async {
     final cleanName = groupName.trim().isEmpty ? 'Ennvo Group' : groupName.trim();
-    final ids = <String>[currentUser.uid, ...members.map((m) => m.uid)];
+    final uniqueMembers = deduplicateFriendsByUid(members, excludeUid: currentUser.uid)
+        .where((m) => currentUser.isDemo || (!m.isDemo && !m.uid.startsWith('demo-')))
+        .toList();
+    final ids = deduplicateMemberUids(currentUser.uid, uniqueMembers.map((m) => m.uid));
+    if (ids.length < 2) {
+      throw Exception('Select at least 1 friend to create a group.');
+    }
+
     final names = <String, String>{
       currentUser.uid: currentUser.name,
-      for (final m in members) m.uid: m.name,
+      for (final m in uniqueMembers) m.uid: m.name,
     };
     final avatars = <String, String>{
       currentUser.uid: currentUser.avatar,
-      for (final m in members) m.uid: m.avatar,
+      for (final m in uniqueMembers) m.uid: m.avatar,
     };
     final unread = <String, int>{for (final id in ids) id: 0};
 
@@ -785,22 +816,42 @@ class ChatService {
       );
     }
 
-    final ref = await _db.collection('conversations').add({
+    await AuthService.instance.ensureFirebaseAuthSession();
+
+    final ref = _db.collection('conversations').doc();
+    final lastMsg = '${currentUser.name} created $cleanName';
+    await ref.set({
       'participantIds': ids,
+      'participants': ids,
       'participantNames': names,
       'participantAvatars': avatars,
       'groupName': cleanName,
       if (groupAvatar != null && groupAvatar.isNotEmpty) 'groupAvatar': groupAvatar,
       'isGroup': true,
-      'lastMessage': '${currentUser.name} created $cleanName',
+      'createdBy': currentUser.uid,
+      'admins': [currentUser.uid],
+      'lastMessage': lastMsg,
       'lastMessageType': 'text',
       'lastSenderId': currentUser.uid,
       'unreadCount': unread,
+      'lastMessageTime': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
       'createdAt': FieldValue.serverTimestamp(),
-    });
-    final snap = await ref.get();
-    return ChatConversation.fromDoc(snap);
+    }).timeout(const Duration(seconds: 8));
+
+    return ChatConversation(
+      id: ref.id,
+      participantIds: ids,
+      participantNames: names,
+      participantAvatars: avatars,
+      groupName: cleanName,
+      groupAvatar: groupAvatar,
+      isGroup: true,
+      lastMessage: lastMsg,
+      lastSenderId: currentUser.uid,
+      updatedAt: DateTime.now(),
+      unreadCount: unread,
+    );
   }
 
   Future<void> updateStatusNote({
@@ -885,7 +936,10 @@ class ChatService {
         .snapshots()
         .map((snap) {
       if (snap.docs.isEmpty) return const <EnnvoActivityNotification>[];
-      return snap.docs.map(EnnvoActivityNotification.fromDoc).toList();
+      return snap.docs
+          .map(EnnvoActivityNotification.fromDoc)
+          .where((n) => isPureActivityNotificationType(n.type))
+          .toList();
     });
   }
 
@@ -900,9 +954,14 @@ class ChatService {
           .limit(50)
           .get();
       if (unread.docs.isEmpty) return;
-      markActivityIdsCleared(unread.docs.map((d) => d.id));
+      final pureActivityDocs = unread.docs.where((d) {
+        final rawType = d.data()['type']?.toString();
+        return isPureActivityNotificationType(rawType);
+      }).toList();
+      if (pureActivityDocs.isEmpty) return;
+      markActivityIdsCleared(pureActivityDocs.map((d) => d.id));
       final batch = _db.batch();
-      for (final d in unread.docs) {
+      for (final d in pureActivityDocs) {
         batch.update(d.reference, {'isRead': true});
       }
       await batch.commit();
@@ -918,6 +977,16 @@ class ChatService {
     if (caller.isDemo || recipient.uid.startsWith('demo-')) {
       return 'call_${DateTime.now().millisecondsSinceEpoch}';
     }
+    if (recipient.uid.isEmpty) {
+      throw Exception('Unable to place call: recipient missing.');
+    }
+    final liveMe = UserService.instance.liveUsers.value[caller.uid] ?? caller;
+    final livePeer = UserService.instance.liveUsers.value[recipient.uid] ?? recipient;
+    if (isUserBlockedBetween(liveMe, livePeer)) {
+      throw Exception('Cannot call a blocked user.');
+    }
+    await AuthService.instance.ensureFirebaseAuthSession();
+
     final docRef = _db.collection('calls').doc();
     final call = CallSession(
       id: docRef.id,
@@ -934,24 +1003,7 @@ class ChatService {
       ...call.toMap(),
       'receiverName': recipient.name,
       'receiverAvatar': recipient.avatar,
-    });
-    if (recipient.uid.isNotEmpty && recipient.uid != caller.uid) {
-      try {
-        await _db.collection('notifications').doc(recipient.uid).collection('items').add({
-          'type': 'call',
-          'targetType': 'call',
-          'actorId': caller.uid,
-          'actorName': caller.name,
-          'actorAvatar': caller.avatar,
-          'content': isVideo ? 'Incoming video call' : 'Incoming voice call',
-          'callId': docRef.id,
-          'callType': isVideo ? 'video' : 'audio',
-          if (conversationId.isNotEmpty) 'conversationId': conversationId,
-          'isRead': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      } catch (_) {}
-    }
+    }).timeout(const Duration(seconds: 8));
     return docRef.id;
   }
 
@@ -966,6 +1018,7 @@ class ChatService {
       await _db.collection('calls').doc(callId).set({
         'status': normalized,
         if (normalized == 'accepted') 'connectedAt': FieldValue.serverTimestamp(),
+        if (normalized == 'ended' || normalized == 'rejected') 'endedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (_) {}
   }
@@ -985,25 +1038,21 @@ class ChatService {
       return Stream.value(null);
     }
     late final StreamController<CallSession?> controller;
-    final Map<String, CallSession> byId = {};
+    final Map<String, CallSession> byReceiverId = {};
+    final Map<String, CallSession> byRecipientId = {};
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subA;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subB;
 
     void emitLatest() {
       if (controller.isClosed) return;
-      final now = DateTime.now();
-      final active = byId.values.where((c) {
-        if (!c.isRinging) return false;
-        final ts = c.createdAt;
-        if (ts == null) return true;
-        return now.difference(ts).inSeconds.abs() < 60;
-      }).toList()
-        ..sort((a, b) {
-          final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          return tb.compareTo(ta);
-        });
-      controller.add(active.isEmpty ? null : active.first);
+      final blocked = UserService.instance.liveUsers.value[myUid]?.blockedUserIds.toSet() ?? const <String>{};
+      controller.add(
+        mergeIncomingCallSnapshots(
+          byReceiverId,
+          byRecipientId,
+          blockedCallerIds: blocked,
+        ),
+      );
     }
 
     controller = StreamController<CallSession?>.broadcast(
@@ -1015,9 +1064,9 @@ class ChatService {
             .limit(5)
             .snapshots()
             .listen((snap) {
-          byId.removeWhere((_, v) => true);
+          byReceiverId.clear();
           for (final d in snap.docs) {
-            byId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
+            byReceiverId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
           }
           emitLatest();
         }, onError: (_) {});
@@ -1029,8 +1078,9 @@ class ChatService {
             .limit(5)
             .snapshots()
             .listen((snap) {
+          byRecipientId.clear();
           for (final d in snap.docs) {
-            byId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
+            byRecipientId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
           }
           emitLatest();
         }, onError: (_) {});

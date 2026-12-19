@@ -24,9 +24,9 @@ Future<void> main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(ennvoSystemOverlayStyle(isDarkSurface: true));
 
-  // Keep memory footprint sleek on low-RAM Android devices so background minimization doesn't evict state
-  PaintingBinding.instance.imageCache.maximumSize = 90;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+  // Balanced memory footprint for crisp fast scrolling without eviction stutter
+  PaintingBinding.instance.imageCache.maximumSize = 140;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 96 << 20;
 
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -41,6 +41,9 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   unawaited(LocalPushNotificationService.instance.init());
   final cachedUser = await AuthService.instance.getCachedUser();
+  if (cachedUser != null && !cachedUser.isDemo) {
+    unawaited(AuthService.instance.ensureFirebaseAuthSession());
+  }
   final isDark = prefs.getBool('ennvo_dark_mode') ?? false;
   final navStyle = prefs.getString('ennvo_nav_style') ?? 'classic';
   final dataSaver = prefs.getBool('ennvo_data_saver') ?? false;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -894,34 +893,52 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               onTap: () async {
                 Navigator.of(ctx).pop();
-                if (alreadyBlocked) {
-                  await UserService.instance.unblockUser(
-                    myUid: meLive.uid,
-                    targetUid: _profile.uid,
-                  );
-                  final nextUser = meLive.copyWith(
-                    blockedUserIds: meLive.blockedUserIds.where((id) => id != _profile.uid).toList(),
-                  );
-                  await AuthService.instance.saveCachedUser(nextUser);
-                  widget.onUserUpdated?.call(nextUser);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Unblocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                try {
+                  if (alreadyBlocked) {
+                    await UserService.instance.unblockUser(
+                      myUid: meLive.uid,
+                      targetUid: _profile.uid,
                     );
+                    final nextUser = meLive.copyWith(
+                      blockedUserIds: meLive.blockedUserIds.where((id) => id != _profile.uid).toList(),
+                    );
+                    await AuthService.instance.saveCachedUser(nextUser);
+                    widget.onUserUpdated?.call(nextUser);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Unblocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                      );
+                    }
+                  } else {
+                    await UserService.instance.blockUser(
+                      myUid: meLive.uid,
+                      targetUid: _profile.uid,
+                    );
+                    final nextUser = meLive.copyWith(
+                      blockedUserIds: {...meLive.blockedUserIds, _profile.uid}.toList(),
+                    );
+                    await AuthService.instance.saveCachedUser(nextUser);
+                    widget.onUserUpdated?.call(nextUser);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Blocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                      );
+                    }
                   }
-                } else {
-                  await UserService.instance.blockUser(
-                    myUid: meLive.uid,
-                    targetUid: _profile.uid,
-                  );
-                  final nextUser = meLive.copyWith(
-                    blockedUserIds: [...meLive.blockedUserIds, _profile.uid],
-                  );
-                  await AuthService.instance.saveCachedUser(nextUser);
-                  widget.onUserUpdated?.call(nextUser);
+                } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Blocked @${_profile.username}'), behavior: SnackBarBehavior.floating),
+                      SnackBar(
+                        content: Text(
+                          formatFriendlyFirestoreError(
+                            e,
+                            fallback: alreadyBlocked
+                                ? 'Could not unblock user. Please try again.'
+                                : 'Could not block user. Please try again.',
+                          ),
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
                     );
                   }
                 }
@@ -2469,36 +2486,30 @@ class _ReelGridTile extends StatelessWidget {
                 top: 6,
                 left: 6,
                 right: 6,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.42),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.repeat_rounded, color: EnnvoColors.skyAccent, size: 11),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              repostBadgeText!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.62),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.repeat_rounded, color: EnnvoColors.skyAccent, size: 11),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          repostBadgeText!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),

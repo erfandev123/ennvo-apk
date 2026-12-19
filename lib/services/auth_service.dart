@@ -56,6 +56,17 @@ class AuthService {
     await FeedService.instance.clearSessionMemory();
   }
 
+  Future<User?> ensureFirebaseAuthSession() async {
+    final current = _auth.currentUser;
+    if (current != null) return current;
+    try {
+      final cred = await _auth.signInAnonymously().timeout(const Duration(seconds: 5));
+      return cred.user;
+    } catch (_) {
+      return _auth.currentUser;
+    }
+  }
+
   Future<EnnvoUser?> getCachedUser() async {
     final prefs = await SharedPreferences.getInstance();
     final user = EnnvoUser.fromJsonString(prefs.getString(_cachedUserKey));
@@ -79,6 +90,7 @@ class AuthService {
     await _clearAllCachesOnAccountBoundary();
     var resolved = target;
     if (!target.isDemo) {
+      await ensureFirebaseAuthSession();
       try {
         final fresh = await UserService.instance
             .fetchUser(target.uid)

@@ -11,6 +11,7 @@ import '../theme/ennvo_theme.dart';
 import '../utils/discovery_logic.dart';
 import 'ennvo_avatar.dart';
 import 'ennvo_icons.dart';
+import 'ennvo_media_image.dart';
 
 LinearGradient ennvoSheetGradient(bool isDark) {
   return LinearGradient(
@@ -433,12 +434,12 @@ class _EnnvoSongPickerSheetState extends State<_EnnvoSongPickerSheet> {
                                           ClipRRect(
                                             borderRadius: BorderRadius.circular(12),
                                             child: track.coverUrl.isNotEmpty
-                                                ? Image.network(
-                                                    track.coverUrl,
+                                                ? EnnvoMediaImage(
+                                                    source: track.coverUrl,
                                                     width: 48,
                                                     height: 48,
                                                     fit: BoxFit.cover,
-                                                    errorBuilder: (_, __, ___) => _fallbackArt(),
+                                                    memCacheWidth: 120,
                                                   )
                                                 : _fallbackArt(),
                                           ),
@@ -1087,8 +1088,10 @@ class _EnnvoMentionPickerSheetState extends State<_EnnvoMentionPickerSheet> {
   }
 
   Future<void> _loadUsers() async {
-    final cached = SearchService.instance.cachedUsers
-        .where((u) => u.uid != widget.currentUid)
+    final allowDemo = widget.currentUid.startsWith('demo-');
+    final cached = SearchService.instance
+        .cachedUsersForViewer(allowDemoFallback: allowDemo)
+        .where((u) => u.uid != widget.currentUid && !u.isDeactivated && (allowDemo || (!u.isDemo && !u.uid.startsWith('demo-'))))
         .toList();
     if (cached.isNotEmpty && mounted) {
       setState(() {
@@ -1096,10 +1099,15 @@ class _EnnvoMentionPickerSheetState extends State<_EnnvoMentionPickerSheet> {
         _loading = false;
       });
     }
-    final all = await SearchService.instance.fetchUsersDirectory(limitCount: 80);
+    final all = await SearchService.instance.fetchUsersDirectory(
+      limitCount: 80,
+      allowDemoFallback: allowDemo,
+    );
     if (!mounted) return;
     setState(() {
-      _candidates = all.where((u) => u.uid != widget.currentUid).toList();
+      _candidates = all
+          .where((u) => u.uid != widget.currentUid && !u.isDeactivated && (allowDemo || (!u.isDemo && !u.uid.startsWith('demo-'))))
+          .toList();
       _loading = false;
     });
   }
