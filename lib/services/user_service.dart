@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
+import '../utils/ennvo_formatters.dart';
 import 'auth_service.dart';
 import 'feed_service.dart';
 import 'reels_service.dart';
