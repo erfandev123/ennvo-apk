@@ -377,7 +377,9 @@ class ReelsService {
     final postRef = _db.collection('posts').doc(postId);
     if (currentlyLiked) {
       await likeRef.delete();
-      await postRef.update({'likesCount': FieldValue.increment(-1)});
+      try {
+        await postRef.update({'likesCount': FieldValue.increment(-1)});
+      } catch (_) {}
     } else {
       await likeRef.set({
         'createdAt': FieldValue.serverTimestamp(),
@@ -385,7 +387,9 @@ class ReelsService {
         'userName': user.name,
         'userAvatar': user.avatar,
       });
-      await postRef.update({'likesCount': FieldValue.increment(1)});
+      try {
+        await postRef.update({'likesCount': FieldValue.increment(1)});
+      } catch (_) {}
       unawaited(
         _emitActivityNotification(
           actor: user,
@@ -406,10 +410,14 @@ class ReelsService {
     final postRef = _db.collection('posts').doc(postId);
     if (currentlySaved) {
       await favRef.delete();
-      await postRef.update({'favoritesCount': FieldValue.increment(-1)});
+      try {
+        await postRef.update({'favoritesCount': FieldValue.increment(-1)});
+      } catch (_) {}
     } else {
       await favRef.set({'createdAt': FieldValue.serverTimestamp()});
-      await postRef.update({'favoritesCount': FieldValue.increment(1)});
+      try {
+        await postRef.update({'favoritesCount': FieldValue.increment(1)});
+      } catch (_) {}
       unawaited(
         _emitActivityNotification(
           actor: user,
@@ -434,7 +442,9 @@ class ReelsService {
     if (currentlyReposted && note == null) {
       await repostRef.delete();
       await userRepostRef.delete();
-      await postRef.update({'repostsCount': FieldValue.increment(-1)});
+      try {
+        await postRef.update({'repostsCount': FieldValue.increment(-1)});
+      } catch (_) {}
     } else {
       final cleanNote = (note ?? '').trim();
       final payload = {
@@ -447,7 +457,9 @@ class ReelsService {
       await repostRef.set(payload);
       await userRepostRef.set(payload);
       if (!currentlyReposted) {
-        await postRef.update({'repostsCount': FieldValue.increment(1)});
+        try {
+          await postRef.update({'repostsCount': FieldValue.increment(1)});
+        } catch (_) {}
         unawaited(
           _emitActivityNotification(
             actor: user,
@@ -577,9 +589,11 @@ class ReelsService {
       if (replyToName != null) 'replyToName': replyToName,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await _db.collection('posts').doc(postId).update({
-      'commentsCount': FieldValue.increment(1),
-    });
+    try {
+      await _db.collection('posts').doc(postId).update({
+        'commentsCount': FieldValue.increment(1),
+      });
+    } catch (_) {}
 
     final preview = clean.isNotEmpty ? clean : 'Sent a $mediaType';
     unawaited(() async {
@@ -654,10 +668,14 @@ class ReelsService {
     final snap = await likeRef.get();
     if (snap.exists) {
       await likeRef.delete();
-      await commentRef.update({'likesCount': FieldValue.increment(-1)});
+      try {
+        await commentRef.update({'likesCount': FieldValue.increment(-1)});
+      } catch (_) {}
     } else {
       await likeRef.set({'createdAt': FieldValue.serverTimestamp()});
-      await commentRef.update({'likesCount': FieldValue.increment(1)});
+      try {
+        await commentRef.update({'likesCount': FieldValue.increment(1)});
+      } catch (_) {}
     }
   }
 
@@ -811,10 +829,14 @@ class ReelsService {
     final likeRef = repostRef.collection('likes').doc(user.uid);
     if (currentlyLiked) {
       await likeRef.delete();
-      await repostRef.set({'likesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
+      try {
+        await repostRef.set({'likesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
+      } catch (_) {}
     } else {
       await likeRef.set({'createdAt': FieldValue.serverTimestamp(), 'userId': user.uid});
-      await repostRef.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      try {
+        await repostRef.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      } catch (_) {}
       unawaited(
         _emitActivityNotification(
           recipientUid: repostOwnerId,
@@ -871,7 +893,9 @@ class ReelsService {
       'text': clean,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    await repostRef.set({'repliesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+    try {
+      await repostRef.set({'repliesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+    } catch (_) {}
     unawaited(
       _emitActivityNotification(
         recipientUid: repostOwnerId,

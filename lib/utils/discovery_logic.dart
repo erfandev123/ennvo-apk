@@ -1043,4 +1043,53 @@ List<ReelPost> rankFeedPosts({
   return scored.map((e) => e.post).toList();
 }
 
+double clampPinchZoomScale(double scale, {double min = 1.0, double max = 3.2}) {
+  if (scale.isNaN || scale.isInfinite) return min;
+  if (scale < min) return min;
+  if (scale > max) return max;
+  return scale;
+}
+
+Offset clampPinchPanOffset({
+  required Offset pan,
+  required double scale,
+  required Size viewport,
+}) {
+  if (scale <= 1.01) return Offset.zero;
+  final maxX = ((viewport.width * (scale - 1.0)) / 2.0).clamp(0.0, viewport.width);
+  final maxY = ((viewport.height * (scale - 1.0)) / 2.0).clamp(0.0, viewport.height);
+  return Offset(
+    pan.dx.clamp(-maxX, maxX),
+    pan.dy.clamp(-maxY, maxY),
+  );
+}
+
+String normalizeCrossPlatformCallStatus(String? rawStatus) {
+  final s = (rawStatus ?? '').trim().toLowerCase();
+  switch (s) {
+    case 'connected':
+    case 'accepted':
+      return 'accepted';
+    case 'declined':
+    case 'rejected':
+      return 'rejected';
+    case 'ended':
+      return 'ended';
+    case 'calling':
+      return 'calling';
+    case 'reconnecting':
+      return 'reconnecting';
+    default:
+      return 'ringing';
+  }
+}
+
+String resolveEnnvoApiEndpoint(String baseUrl, String path) {
+  final rawBase = baseUrl.trim().isEmpty ? 'https://ennvo.vercel.app' : baseUrl.trim();
+  final cleanBase = rawBase.replaceAll(RegExp(r'/+$'), '');
+  final cleanPath = path.startsWith('/') ? path : '/$path';
+  return '$cleanBase$cleanPath';
+}
+
+
 

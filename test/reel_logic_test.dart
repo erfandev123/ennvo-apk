@@ -1208,4 +1208,46 @@ void main() {
     );
     expect(ranked.map((p) => p.id).toList(), ['fp1', 'sp1']);
   });
+
+  test('pinch zoom clamping, CallSession Web<->APK normalization, and API endpoint resolution work cleanly', () {
+    expect(clampPinchZoomScale(0.5), 1.0);
+    expect(clampPinchZoomScale(2.4), 2.4);
+    expect(clampPinchZoomScale(5.0), 3.2);
+    expect(
+      clampPinchPanOffset(pan: const Offset(500, -500), scale: 2.0, viewport: const Size(390, 844)),
+      const Offset(195, -422),
+    );
+    expect(
+      clampPinchPanOffset(pan: const Offset(50, 50), scale: 1.0, viewport: const Size(390, 844)),
+      Offset.zero,
+    );
+
+    expect(normalizeCrossPlatformCallStatus('connected'), 'accepted');
+    expect(normalizeCrossPlatformCallStatus('declined'), 'rejected');
+    expect(normalizeCrossPlatformCallStatus('accepted'), 'accepted');
+    expect(normalizeCrossPlatformCallStatus('rejected'), 'rejected');
+
+    final webCall = CallSession.fromMap({
+      'id': 'call-1',
+      'callerId': 'u1',
+      'callerName': 'Alex',
+      'receiverId': 'u2',
+      'type': 'video',
+      'status': 'connected',
+    });
+    expect(webCall.recipientId, 'u2');
+    expect(webCall.isVideo, true);
+    expect(webCall.isConnected, true);
+    expect(webCall.toMap()['receiverId'], 'u2');
+    expect(webCall.toMap()['type'], 'video');
+
+    expect(
+      resolveEnnvoApiEndpoint('https://ennvo.vercel.app/', '/api/r2-presign'),
+      'https://ennvo.vercel.app/api/r2-presign',
+    );
+    expect(
+      resolveEnnvoApiEndpoint('', 'api/upload-r2'),
+      'https://ennvo.vercel.app/api/upload-r2',
+    );
+  });
 }

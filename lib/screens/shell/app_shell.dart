@@ -361,7 +361,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       ChatService.instance.updateCallStatus(
         callId: call.id,
         calleeId: call.calleeId,
-        status: 'declined',
+        status: 'rejected',
       ),
     );
   }
@@ -372,7 +372,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       ChatService.instance.updateCallStatus(
         callId: call.id,
         calleeId: call.calleeId,
-        status: 'connected',
+        status: 'accepted',
       ),
     );
     final conv = ChatConversation(

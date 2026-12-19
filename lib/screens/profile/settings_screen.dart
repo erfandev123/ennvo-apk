@@ -1472,11 +1472,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     trailing: Icon(Icons.chevron_right_rounded, color: muted),
                     onTap: () => _openTextDocumentPage(
                       title: 'Privacy Policy',
-                      body: 'Ennvo respects your privacy.\n\n'
-                          '• Account Information: Your name, username, profile photo, and bio are displayed on your public profile unless set to Private.\n'
-                          '• Media & Content: Photos, Reels, Stories, and messages are stored securely to deliver your social experience.\n'
-                          '• Direct Messages: Conversations and voice notes are delivered only to conversation participants.\n'
-                          '• Controls: You can toggle Private Account, Activity Status, Read Receipts, and Blocked Accounts at any time in Settings.',
+                      body: 'Ennvo Privacy & Security Standard · Updated December 19, 2026\n\n'
+                          '• Data Collection & Zero Sale Promise: Ennvo collects only the account details, media uploads, and real-time interactions you submit to run your profile across Web and Android. We never sell, rent, or broker personal data or private messages to third parties.\n'
+                          '• Cloudflare R2 Media Storage & Lifecycle: Photos, Reels, Stories, and voice notes are stored in Cloudflare R2 encrypted object storage and distributed globally over TLS 1.3. When you delete a Story, Post, or Reel, Ennvo immediately removes both the database record and its R2 storage object.\n'
+                          '• WebRTC Voice & Video Calls: Peer-to-peer WebRTC calls use encrypted DTLS-SRTP media streams directly between participants and are never recorded or stored on Ennvo servers.\n'
+                          '• Account Protection & Cross-Platform Sync: Passwords are protected via salted cryptographic hashing with strict Firestore participant access rules syncing your profile across Ennvo Web and Ennvo Android.\n'
+                          '• User Rights & Controls: Toggle Private Account, Activity Status, Read Receipts, Blocked Accounts, or request account deactivation/erasure anytime in Settings.',
                     ),
                   ),
                   Divider(height: 1, color: divider),
@@ -1498,7 +1499,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.9.2 (Build 13)',
+                      'v2.10.0 (Build 14)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),

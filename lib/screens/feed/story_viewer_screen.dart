@@ -225,6 +225,13 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       if (mounted) {
         setState(() => _deleting = false);
         _progressCtrl.forward();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not delete story right now. Please try again.'),
+            backgroundColor: EnnvoColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
     }
   }

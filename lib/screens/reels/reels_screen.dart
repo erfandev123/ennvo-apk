@@ -836,6 +836,21 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   bool _pointerMoved = false;
   bool _holdTriggeredThisPress = false;
 
+  final Map<int, Offset> _pointers = {};
+  double _pinchStartDistance = 0.0;
+  double _pinchStartScale = 1.0;
+  Offset _pinchStartMidpoint = Offset.zero;
+  Offset _pinchStartPan = Offset.zero;
+  double _pinchScale = 1.0;
+  Offset _pinchPan = Offset.zero;
+  bool _wasPinchingThisGesture = false;
+  Size _viewportSize = const Size(390, 844);
+  late AnimationController _pinchResetCtrl;
+  Animation<double>? _pinchScaleAnim;
+  Animation<Offset>? _pinchPanAnim;
+
+  bool get _isPinchZooming => _pointers.length >= 2 || _pinchScale > 1.015;
+
   late AnimationController _discController;
   late AnimationController _floatCtrl;
   bool _likePop = false;
@@ -860,6 +875,16 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       vsync: this,
       duration: const Duration(milliseconds: 5400),
     )..repeat(reverse: true);
+    _pinchResetCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+    )..addListener(() {
+        if (!mounted) return;
+        setState(() {
+          if (_pinchScaleAnim != null) _pinchScale = _pinchScaleAnim!.value;
+          if (_pinchPanAnim != null) _pinchPan = _pinchPanAnim!.value;
+        });
+      });
 
     _initVideo();
     _loadUserInteractions();
@@ -982,6 +1007,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
 
   @override
   void dispose() {
+    _pinchResetCtrl.dispose();
     _floatCtrl.dispose();
     _discController.dispose();
     _controller?.dispose();
@@ -1009,9 +1035,45 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
     }
   }
 
-  /// Raw pointer tap detection inside vertical PageView so rapid multi-taps
-  /// NEVER get swallowed as micro-drags/scrolls, while real vertical swipes pass cleanly.
+  void _resetPinchSmoothly() {
+    if ((_pinchScale - 1.0).abs() < 0.005 && _pinchPan == Offset.zero) {
+      setState(() {
+        _pinchScale = 1.0;
+        _pinchPan = Offset.zero;
+      });
+      return;
+    }
+    _pinchResetCtrl.stop();
+    final curve = CurvedAnimation(parent: _pinchResetCtrl, curve: Curves.easeOutCubic);
+    _pinchScaleAnim = Tween<double>(begin: _pinchScale, end: 1.0).animate(curve);
+    _pinchPanAnim = Tween<Offset>(begin: _pinchPan, end: Offset.zero).animate(curve);
+    _pinchResetCtrl.forward(from: 0.0);
+  }
+
+  /// Raw pointer tap + 2-finger pinch detection inside vertical PageView so rapid
+  /// multi-taps AND 2-finger pinch-to-zoom both respond instantaneously.
   void _onVideoPointerDown(PointerDownEvent e) {
+    _pointers[e.pointer] = e.localPosition;
+    if (_pointers.length >= 2) {
+      _pinchResetCtrl.stop();
+      _wasPinchingThisGesture = true;
+      _pointerMoved = true;
+      if (_isSpeedBoost) {
+        final ctrl = _controller;
+        if (ctrl != null && _initialized) ctrl.setPlaybackSpeed(1.0);
+        setState(() => _isSpeedBoost = false);
+        widget.onHoldBoostChanged(false);
+      }
+      final pts = _pointers.values.take(2).toList();
+      _pinchStartDistance = (pts[0] - pts[1]).distance.clamp(12.0, double.infinity);
+      _pinchStartScale = _pinchScale;
+      _pinchStartMidpoint = (pts[0] + pts[1]) / 2.0;
+      _pinchStartPan = _pinchPan;
+      setState(() {});
+      return;
+    }
+
+    _wasPinchingThisGesture = false;
     _activePointerId = e.pointer;
     _pointerDownPos = e.localPosition;
     _pointerDownMs = DateTime.now().millisecondsSinceEpoch;
@@ -1020,6 +1082,29 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   }
 
   void _onVideoPointerMove(PointerMoveEvent e) {
+    if (_pointers.containsKey(e.pointer)) {
+      _pointers[e.pointer] = e.localPosition;
+    }
+    if (_pointers.length >= 2) {
+      final pts = _pointers.values.take(2).toList();
+      final dist = (pts[0] - pts[1]).distance;
+      final mid = (pts[0] + pts[1]) / 2.0;
+      final nextScale = clampPinchZoomScale(
+        _pinchStartScale * (dist / _pinchStartDistance),
+      );
+      final rawPan = _pinchStartPan + (mid - _pinchStartMidpoint);
+      final clampedPan = clampPinchPanOffset(
+        pan: rawPan,
+        scale: nextScale,
+        viewport: _viewportSize,
+      );
+      setState(() {
+        _pinchScale = nextScale;
+        _pinchPan = clampedPan;
+      });
+      return;
+    }
+
     if (_activePointerId != e.pointer || _pointerDownPos == null) return;
     if ((e.localPosition - _pointerDownPos!).distance > 18.0) {
       _pointerMoved = true;
@@ -1027,10 +1112,19 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   }
 
   void _onVideoPointerUp(PointerUpEvent e) {
+    _pointers.remove(e.pointer);
+    if (_pointers.length < 2 && (_wasPinchingThisGesture || _pinchScale > 1.005)) {
+      _resetPinchSmoothly();
+      if (_pointers.isEmpty) {
+        _wasPinchingThisGesture = false;
+      }
+      if (_activePointerId == e.pointer) _activePointerId = null;
+      return;
+    }
     if (_activePointerId != e.pointer) return;
     _activePointerId = null;
     final elapsed = DateTime.now().millisecondsSinceEpoch - _pointerDownMs;
-    if (_pointerMoved || _holdTriggeredThisPress || elapsed > 360) return;
+    if (_pointerMoved || _holdTriggeredThisPress || _wasPinchingThisGesture || elapsed > 360) return;
 
     if (_commentsOpen) {
       _closeComments();
@@ -1051,6 +1145,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   }
 
   void _onVideoPointerCancel(PointerCancelEvent e) {
+    _pointers.remove(e.pointer);
+    if (_pointers.length < 2 && (_wasPinchingThisGesture || _pinchScale > 1.005)) {
+      _resetPinchSmoothly();
+      if (_pointers.isEmpty) _wasPinchingThisGesture = false;
+    }
     if (_activePointerId == e.pointer) {
       _activePointerId = null;
     }
@@ -1494,6 +1593,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
           builder: (context, constraints) {
             final viewW = constraints.maxWidth;
             final viewH = constraints.maxHeight;
+            _viewportSize = Size(viewW, viewH);
             final sysBottom = MediaQuery.of(context).viewPadding.bottom;
             final glassInsets = computeReelGlassBottomInsets(
               hasFloatingGlassNav: widget.hasFloatingGlassNav,
@@ -1518,7 +1618,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Interactive video surface (proportional TikTok sizing on pure black)
+                      // Interactive video/photo surface with 2-finger pinch zoom
                       Listener(
                         behavior: HitTestBehavior.opaque,
                         onPointerDown: _onVideoPointerDown,
@@ -1528,7 +1628,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onLongPressStart: (details) {
-                            if (_commentsOpen) return;
+                            if (_commentsOpen || _isPinchZooming) return;
                             if (details.localPosition.dx >= viewW * 0.42 && ctrl != null && _initialized) {
                               _holdTriggeredThisPress = true;
                               ctrl.setPlaybackSpeed(2.0);
@@ -1545,76 +1645,85 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           },
                           child: ColoredBox(
                             color: Colors.black,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (isPhotoReel && widget.reel.media.isNotEmpty)
-                                  PageView.builder(
-                                    itemCount: widget.reel.media.length,
-                                    itemBuilder: (_, idx) => EnnvoMediaImage(
-                                      source: widget.reel.media[idx],
-                                      fit: BoxFit.contain,
-                                      errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                    ),
-                                  )
-                                else ...[
-                                  if (thumb.isNotEmpty)
-                                    Positioned.fill(
-                                      child: Center(
-                                        child: SizedBox.expand(
-                                          child: EnnvoMediaImage(
-                                            source: thumb,
-                                            fit: BoxFit.contain,
-                                            errorWidget: (_) => const ColoredBox(color: Colors.black),
-                                          ),
-                                        ),
+                            child: Transform(
+                              alignment: Alignment.center,
+                              transform: Matrix4.identity()
+                                ..translate(_pinchPan.dx, _pinchPan.dy)
+                                ..scale(_pinchScale, _pinchScale, 1.0),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  if (isPhotoReel && widget.reel.media.isNotEmpty)
+                                    PageView.builder(
+                                      physics: _isPinchZooming
+                                          ? const NeverScrollableScrollPhysics()
+                                          : null,
+                                      itemCount: widget.reel.media.length,
+                                      itemBuilder: (_, idx) => EnnvoMediaImage(
+                                        source: widget.reel.media[idx],
+                                        fit: BoxFit.contain,
+                                        errorWidget: (_) => const ColoredBox(color: Colors.black),
                                       ),
-                                    ),
-                                  if (ctrl != null)
-                                    Positioned.fill(
-                                      child: AnimatedOpacity(
-                                        opacity: _initialized ? 1.0 : 0.0,
-                                        duration: const Duration(milliseconds: 180),
-                                        curve: Curves.easeOut,
-                                        child: _initialized
-                                            ? SizedBox.expand(
-                                                child: FittedBox(
-                                                  fit: BoxFit.contain,
-                                                  child: SizedBox(
-                                                    width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                                    height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                                    child: VideoPlayer(ctrl),
-                                                  ),
-                                                ),
-                                              )
-                                            : const SizedBox.shrink(),
-                                      ),
-                                    ),
-                                  if (!_initialized && thumb.isEmpty)
-                                    const Positioned.fill(
-                                      child: ColoredBox(
-                                        color: Color(0xFF06080F),
+                                    )
+                                  else ...[
+                                    if (thumb.isNotEmpty)
+                                      Positioned.fill(
                                         child: Center(
-                                          child: SizedBox(
-                                            width: 24,
-                                            height: 24,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.0,
-                                              color: EnnvoColors.skyAccent,
+                                          child: SizedBox.expand(
+                                            child: EnnvoMediaImage(
+                                              source: thumb,
+                                              fit: BoxFit.contain,
+                                              errorWidget: (_) => const ColoredBox(color: Colors.black),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    if (ctrl != null)
+                                      Positioned.fill(
+                                        child: AnimatedOpacity(
+                                          opacity: _initialized ? 1.0 : 0.0,
+                                          duration: const Duration(milliseconds: 180),
+                                          curve: Curves.easeOut,
+                                          child: _initialized
+                                              ? SizedBox.expand(
+                                                  child: FittedBox(
+                                                    fit: BoxFit.contain,
+                                                    child: SizedBox(
+                                                      width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                                      height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                                      child: VideoPlayer(ctrl),
+                                                    ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ),
+                                    if (!_initialized && thumb.isEmpty)
+                                      const Positioned.fill(
+                                        child: ColoredBox(
+                                          color: Color(0xFF06080F),
+                                          child: Center(
+                                            child: SizedBox(
+                                              width: 24,
+                                              height: 24,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.0,
+                                                color: EnnvoColors.skyAccent,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
                       ),
 
-                  // Subtle edge scrim (hidden in 2x hold)
-                  if (!_isSpeedBoost && !_commentsOpen)
+                  // Subtle edge scrim (hidden in 2x hold or 2-finger pinch zoom)
+                  if (!_isSpeedBoost && !_isPinchZooming && !_commentsOpen)
                     IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -1672,10 +1781,10 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                   // Regular Overlays positioned strictly inside viewH (so Classic & Glass Nav NEVER cover them)
                   if (!_commentsOpen)
                     AnimatedOpacity(
-                      opacity: _isSpeedBoost ? 0.0 : 1.0,
+                      opacity: (_isSpeedBoost || _isPinchZooming) ? 0.0 : 1.0,
                       duration: const Duration(milliseconds: 130),
                       child: IgnorePointer(
-                        ignoring: _isSpeedBoost,
+                        ignoring: _isSpeedBoost || _isPinchZooming,
                         child: Stack(
                           children: [
                             // Right Action Rail (Heart, Comment, Bookmark, Repost, Share, Audio Disc — NO fullscreen)

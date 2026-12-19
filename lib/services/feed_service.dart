@@ -187,18 +187,17 @@ class FeedService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_cachedStoriesKey);
-      if (raw == null || raw.isEmpty) return fallbackStories;
+      if (raw == null || raw.isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is List && decoded.isNotEmpty) {
-        final list = decoded
+        return decoded
             .whereType<Map>()
             .map((m) => StoryItem.fromMap(Map<String, dynamic>.from(m)))
             .where((s) => !s.isExpired)
             .toList();
-        if (list.isNotEmpty) return list;
       }
     } catch (_) {}
-    return fallbackStories;
+    return const [];
   }
 
   Future<void> _saveCachedStories(List<StoryItem> stories) async {
@@ -222,7 +221,6 @@ class FeedService {
           .map(StoryItem.fromDoc)
           .where((s) => !s.isExpired)
           .toList();
-      if (active.isEmpty) return fallbackStories;
       _saveCachedStories(active);
       return active;
     });
@@ -408,8 +406,22 @@ class FeedService {
       }
     } catch (_) {}
     await docRef.delete();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedStoriesKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          final filtered = decoded
+              .whereType<Map>()
+              .where((m) => (m['id'] ?? '').toString() != storyId)
+              .toList();
+          await prefs.setString(_cachedStoriesKey, jsonEncode(filtered));
+        }
+      }
+    } catch (_) {}
     if (urlsToDelete.isNotEmpty) {
-      EnnvoMediaUploadService.instance.deleteMediaUrls(urlsToDelete);
+      await EnnvoMediaUploadService.instance.deleteMediaUrls(urlsToDelete);
     }
   }
 

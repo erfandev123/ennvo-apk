@@ -1598,11 +1598,6 @@ class _ChatScreenState extends State<ChatScreen> {
                                 decoration: BoxDecoration(
                                   color: isDark ? const Color(0xFF1A2232) : Colors.white,
                                   borderRadius: BorderRadius.circular(28),
-                                  border: Border.all(
-                                    color: isDark
-                                        ? Colors.white.withValues(alpha: 0.08)
-                                        : Colors.black.withValues(alpha: 0.06),
-                                  ),
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1719,7 +1714,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                       // Smooth Flush Attachment Menu BELOW Input Bar
                       AnimatedSize(
-                        duration: const Duration(milliseconds: 220),
+                        duration: const Duration(milliseconds: 170),
                         curve: Curves.easeOutCubic,
                         child: _showAttachMenu
                             ? Container(
@@ -1768,7 +1763,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                       // Smooth Flush Live Stickers Drawer BELOW Input Bar
                       AnimatedSize(
-                        duration: const Duration(milliseconds: 220),
+                        duration: const Duration(milliseconds: 170),
                         curve: Curves.easeOutCubic,
                         child: _showStickerDrawer
                             ? _buildStickerDrawer(isDark: isDark, fg: fg, muted: muted)
@@ -2716,9 +2711,9 @@ class _CallingOverlayState extends State<_CallingOverlay> {
     if (widget.callId.isNotEmpty) {
       _callSub = ChatService.instance.subscribeCallSession(widget.callId).listen((session) {
         if (!mounted || session == null) return;
-        if (session.status == 'connected') {
+        if (session.isConnected) {
           setState(() => _statusText = 'Connected');
-        } else if (session.status == 'declined' || session.status == 'ended') {
+        } else if (session.isEnded) {
           Navigator.of(context).maybePop();
         }
       });

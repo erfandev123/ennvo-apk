@@ -228,7 +228,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       setState(() {
         _posts = cached.where((p) => p.type != 'reel').toList();
         _hiddenIds = hidden;
-        _stories = cachedStories.isNotEmpty ? cachedStories : FeedService.fallbackStories;
+        _stories = cachedStories;
         _loading = false;
       });
       _precacheStories(_stories);

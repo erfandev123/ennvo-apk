@@ -310,7 +310,22 @@ class _ReelCommentsSheetState extends State<ReelCommentsSheet> {
         parentId: pId,
         replyToName: rName,
       );
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _optimisticComments.removeWhere((c) => c.id == pending.id);
+        if (mediaType == 'text' && _commentCtrl.text.trim().isEmpty && text.trim().isNotEmpty) {
+          _commentCtrl.text = text;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to post comment. Please check your connection and retry.'),
+          backgroundColor: EnnvoColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _pickAndUploadCommentPhoto() async {

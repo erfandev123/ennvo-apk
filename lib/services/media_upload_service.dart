@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/discovery_logic.dart';
 
 /// High-scale, multi-path media upload engine for Ennvo Android.
@@ -15,13 +17,38 @@ class EnnvoMediaUploadService {
   EnnvoMediaUploadService._();
   static final EnnvoMediaUploadService instance = EnnvoMediaUploadService._();
 
-  static const String _r2PresignEndpoint = 'https://ennvo.vercel.app/api/r2-presign';
-  static const String _r2UploadEndpoint = 'https://ennvo.vercel.app/api/upload-r2';
-  static const String _r2DeleteEndpoint = 'https://ennvo.vercel.app/api/delete-r2';
-  static const String _otpSendEndpoint = 'https://ennvo.vercel.app/api/otp/send';
-  static const String _otpVerifyEndpoint = 'https://ennvo.vercel.app/api/otp/verify';
+  static const String _defaultApiBaseUrl = 'https://ennvo.vercel.app';
+  static const String _prefApiBaseKey = 'ennvo_api_base_url_v1';
   static const String _firebaseStorageBucket = 'ennvo-6c01c.firebasestorage.app';
   static const String _publicFallbackHost = 'https://catbox.moe/user/api.php';
+
+  String _cachedBaseUrl = _defaultApiBaseUrl;
+  DateTime? _lastConfigFetch;
+
+  Future<String> _resolveEndpoint(String path) async {
+    final now = DateTime.now();
+    if (_lastConfigFetch == null || now.difference(_lastConfigFetch!).inMinutes >= 5) {
+      _lastConfigFetch = now;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final cached = prefs.getString(_prefApiBaseKey);
+        if (cached != null && cached.startsWith('http')) {
+          _cachedBaseUrl = cached;
+        }
+        final snap = await FirebaseFirestore.instance
+            .collection('appConfig')
+            .doc('android')
+            .get()
+            .timeout(const Duration(seconds: 4));
+        final remoteBase = (snap.data()?['apiBaseUrl'] ?? '').toString().trim();
+        if (remoteBase.startsWith('http')) {
+          _cachedBaseUrl = remoteBase;
+          await prefs.setString(_prefApiBaseKey, remoteBase);
+        }
+      } catch (_) {}
+    }
+    return resolveEnnvoApiEndpoint(_cachedBaseUrl, path);
+  }
 
   /// Detects AWS SDK v3's empty-body CRC32 checksum bug (`x-amz-checksum-crc32=AAAAAA==`)
   /// inside a presigned R2 URL, which causes R2 to reject any non-empty upload with HTTP 400.
@@ -49,9 +76,10 @@ class EnnvoMediaUploadService {
     required String contentType,
   }) async {
     try {
+      final presignUrl = await _resolveEndpoint('/api/r2-presign');
       final res = await http
           .post(
-            Uri.parse(_r2PresignEndpoint),
+            Uri.parse(presignUrl),
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({
               'key': key,
@@ -244,7 +272,8 @@ class EnnvoMediaUploadService {
     if (bytes.lengthInBytes <= 15 * 1024 * 1024) {
       try {
         onProgress?.call(0.55);
-        final req = http.MultipartRequest('POST', Uri.parse(_r2UploadEndpoint));
+        final uploadUrl = await _resolveEndpoint('/api/upload-r2');
+        final req = http.MultipartRequest('POST', Uri.parse(uploadUrl));
         req.fields['pathPrefix'] = pathPrefix;
         req.files.add(
           http.MultipartFile.fromBytes(
@@ -380,7 +409,8 @@ class EnnvoMediaUploadService {
     if (fileLength <= 15 * 1024 * 1024) {
       try {
         onProgress?.call(0.5);
-        final req = http.MultipartRequest('POST', Uri.parse(_r2UploadEndpoint));
+        final uploadUrl = await _resolveEndpoint('/api/upload-r2');
+        final req = http.MultipartRequest('POST', Uri.parse(uploadUrl));
         req.fields['pathPrefix'] = pathPrefix;
         req.files.add(await http.MultipartFile.fromPath('file', filePath, filename: filename));
         final streamed = await req.send().timeout(const Duration(seconds: 150));
@@ -425,9 +455,10 @@ class EnnvoMediaUploadService {
     final valid = urls.map((u) => u.trim()).where((u) => u.startsWith('http')).toList();
     if (valid.isEmpty) return;
     try {
+      final deleteUrl = await _resolveEndpoint('/api/delete-r2');
       await http
           .post(
-            Uri.parse(_r2DeleteEndpoint),
+            Uri.parse(deleteUrl),
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({'urls': valid}),
           )
@@ -440,9 +471,10 @@ class EnnvoMediaUploadService {
     required String action,
     String uid = '',
   }) async {
+    final otpSendUrl = await _resolveEndpoint('/api/otp/send');
     final res = await http
         .post(
-          Uri.parse(_otpSendEndpoint),
+          Uri.parse(otpSendUrl),
           headers: const {'Content-Type': 'application/json'},
           body: jsonEncode({
             'email': email.trim(),
@@ -464,9 +496,10 @@ class EnnvoMediaUploadService {
     required String action,
     required String code,
   }) async {
+    final otpVerifyUrl = await _resolveEndpoint('/api/otp/verify');
     final res = await http
         .post(
-          Uri.parse(_otpVerifyEndpoint),
+          Uri.parse(otpVerifyUrl),
           headers: const {'Content-Type': 'application/json'},
           body: jsonEncode({
             'email': email.trim(),

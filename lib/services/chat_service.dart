@@ -371,31 +371,6 @@ class ChatService {
     final convRef = _db.collection('conversations').doc(conversationId);
     final msgRef = convRef.collection('messages').doc();
 
-    await msgRef.set({
-      'senderId': sender.uid,
-      'type': type,
-      'content': clean,
-      if (mediaUrl != null) 'mediaUrl': mediaUrl,
-      if (albumUrls.isNotEmpty) 'albumUrls': albumUrls,
-      if (fileName != null) 'fileName': fileName,
-      if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
-      if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
-      if (stickerType != null) 'stickerType': stickerType,
-      if (postId != null) 'postId': postId,
-      if (postPreviewText != null) 'postPreviewText': postPreviewText,
-      if (postAuthorName != null) 'postAuthorName': postAuthorName,
-      if (storyReply != null) 'storyReply': storyReply.toMap(),
-      if (replyToId != null) 'replyToId': replyToId,
-      if (replyToText != null) 'replyToText': replyToText,
-      if (replyToSender != null) 'replyToSender': replyToSender,
-      if (replyToType != null) 'replyToType': replyToType,
-      'reactions': <String, String>{},
-      'deliveredTo': const <String>[],
-      'seenBy': const <String>[],
-      'status': 'sent',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-
     final effectiveRecipient = recipientId.trim().isNotEmpty
         ? recipientId.trim()
         : _inferDirectPeerId(conversationId, sender.uid);
@@ -425,6 +400,8 @@ class ChatService {
         'unreadCount.$effectiveRecipient': FieldValue.increment(1),
     };
 
+    // Ensure the parent conversation document exists BEFORE writing into messages/
+    // so Firestore security rules validating participantIds pass reliably on new threads.
     try {
       await convRef.update(updateData);
     } catch (_) {
@@ -453,6 +430,31 @@ class ChatService {
       }, SetOptions(merge: true));
     }
 
+    await msgRef.set({
+      'senderId': sender.uid,
+      'type': type,
+      'content': clean,
+      if (mediaUrl != null) 'mediaUrl': mediaUrl,
+      if (albumUrls.isNotEmpty) 'albumUrls': albumUrls,
+      if (fileName != null) 'fileName': fileName,
+      if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
+      if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+      if (stickerType != null) 'stickerType': stickerType,
+      if (postId != null) 'postId': postId,
+      if (postPreviewText != null) 'postPreviewText': postPreviewText,
+      if (postAuthorName != null) 'postAuthorName': postAuthorName,
+      if (storyReply != null) 'storyReply': storyReply.toMap(),
+      if (replyToId != null) 'replyToId': replyToId,
+      if (replyToText != null) 'replyToText': replyToText,
+      if (replyToSender != null) 'replyToSender': replyToSender,
+      if (replyToType != null) 'replyToType': replyToType,
+      'reactions': <String, String>{},
+      'deliveredTo': const <String>[],
+      'seenBy': const <String>[],
+      'status': 'sent',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
     // Push real-time notification document for recipient so both in-app & push notifications fire
     if (effectiveRecipient.isNotEmpty && effectiveRecipient != sender.uid) {
       try {
@@ -476,8 +478,11 @@ class ChatService {
   }
 
   String _inferDirectPeerId(String conversationId, String myUid) {
-    if (!conversationId.startsWith('direct_')) return '';
-    final rest = conversationId.substring('direct_'.length);
+    final prefix = conversationId.startsWith('direct_')
+        ? 'direct_'
+        : (conversationId.startsWith('dm_') ? 'dm_' : '');
+    if (prefix.isEmpty) return '';
+    final rest = conversationId.substring(prefix.length);
     if (rest.startsWith('${myUid}_')) {
       return rest.substring(myUid.length + 1);
     }
@@ -923,7 +928,28 @@ class ChatService {
       conversationId: conversationId,
       createdAt: DateTime.now(),
     );
-    await docRef.set(call.toMap());
+    await docRef.set({
+      ...call.toMap(),
+      'receiverName': recipient.name,
+      'receiverAvatar': recipient.avatar,
+    });
+    if (recipient.uid.isNotEmpty && recipient.uid != caller.uid) {
+      try {
+        await _db.collection('notifications').doc(recipient.uid).collection('items').add({
+          'type': 'call',
+          'targetType': 'call',
+          'actorId': caller.uid,
+          'actorName': caller.name,
+          'actorAvatar': caller.avatar,
+          'content': isVideo ? 'Incoming video call' : 'Incoming voice call',
+          'callId': docRef.id,
+          'callType': isVideo ? 'video' : 'audio',
+          if (conversationId.isNotEmpty) 'conversationId': conversationId,
+          'isRead': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+    }
     return docRef.id;
   }
 
@@ -933,10 +959,11 @@ class ChatService {
     required String status,
   }) async {
     if (callId.isEmpty || callId.startsWith('call_')) return;
+    final normalized = normalizeCrossPlatformCallStatus(status);
     try {
       await _db.collection('calls').doc(callId).set({
-        'status': status,
-        if (status == 'connected') 'connectedAt': FieldValue.serverTimestamp(),
+        'status': normalized,
+        if (normalized == 'accepted') 'connectedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (_) {}
   }
@@ -955,24 +982,64 @@ class ChatService {
     if (myUid.isEmpty || myUid.startsWith('demo-')) {
       return Stream.value(null);
     }
-    return _db
-        .collection('calls')
-        .where('recipientId', isEqualTo: myUid)
-        .where('status', isEqualTo: 'ringing')
-        .limit(5)
-        .snapshots()
-        .map((snap) {
-      if (snap.docs.isEmpty) return null;
-      final calls = snap.docs
-          .map((d) => CallSession.fromMap(d.data(), fallbackId: d.id))
-          .toList();
-      calls.sort((a, b) {
-        final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return tb.compareTo(ta);
-      });
-      return calls.first;
-    });
+    late final StreamController<CallSession?> controller;
+    final Map<String, CallSession> byId = {};
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subA;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subB;
+
+    void emitLatest() {
+      if (controller.isClosed) return;
+      final now = DateTime.now();
+      final active = byId.values.where((c) {
+        if (!c.isRinging) return false;
+        final ts = c.createdAt;
+        if (ts == null) return true;
+        return now.difference(ts).inSeconds.abs() < 60;
+      }).toList()
+        ..sort((a, b) {
+          final ta = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final tb = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          return tb.compareTo(ta);
+        });
+      controller.add(active.isEmpty ? null : active.first);
+    }
+
+    controller = StreamController<CallSession?>.broadcast(
+      onListen: () {
+        subA = _db
+            .collection('calls')
+            .where('receiverId', isEqualTo: myUid)
+            .where('status', isEqualTo: 'ringing')
+            .limit(5)
+            .snapshots()
+            .listen((snap) {
+          byId.removeWhere((_, v) => true);
+          for (final d in snap.docs) {
+            byId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
+          }
+          emitLatest();
+        }, onError: (_) {});
+
+        subB = _db
+            .collection('calls')
+            .where('recipientId', isEqualTo: myUid)
+            .where('status', isEqualTo: 'ringing')
+            .limit(5)
+            .snapshots()
+            .listen((snap) {
+          for (final d in snap.docs) {
+            byId[d.id] = CallSession.fromMap(d.data(), fallbackId: d.id);
+          }
+          emitLatest();
+        }, onError: (_) {});
+      },
+      onCancel: () async {
+        await subA?.cancel();
+        await subB?.cancel();
+      },
+    );
+
+    return controller.stream;
   }
 }
 

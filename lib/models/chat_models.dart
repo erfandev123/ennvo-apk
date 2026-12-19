@@ -403,7 +403,7 @@ class CallSession {
   final String callerName;
   final String callerAvatar;
   final String recipientId;
-  final String status; // 'ringing' | 'connected' | 'ended' | 'declined'
+  final String status; // 'ringing' | 'accepted' | 'ended' | 'rejected'
   final bool isVideo;
   final DateTime? createdAt;
   final String conversationId;
@@ -422,15 +422,28 @@ class CallSession {
 
   String get calleeId => recipientId;
 
+  bool get isRinging => status == 'ringing';
+  bool get isConnected => status == 'accepted' || status == 'connected';
+  bool get isEnded => status == 'ended' || status == 'rejected' || status == 'declined';
+
   factory CallSession.fromMap(Map<String, dynamic> map, {String? fallbackId}) {
+    final resolvedRecipient = (map['receiverId'] ?? map['recipientId'] ?? '').toString();
+    final resolvedType = (map['type'] ?? '').toString().toLowerCase();
+    final resolvedIsVideo = map['isVideo'] == true || resolvedType == 'video';
+    final rawStatus = (map['status'] ?? 'ringing').toString().toLowerCase();
+    final normalizedStatus = switch (rawStatus) {
+      'connected' => 'accepted',
+      'declined' => 'rejected',
+      _ => rawStatus,
+    };
     return CallSession(
       id: (map['id'] ?? fallbackId ?? '').toString(),
       callerId: (map['callerId'] ?? '').toString(),
       callerName: (map['callerName'] ?? 'Caller').toString(),
       callerAvatar: (map['callerAvatar'] ?? '').toString(),
-      recipientId: (map['recipientId'] ?? '').toString(),
-      status: (map['status'] ?? 'ringing').toString(),
-      isVideo: map['isVideo'] == true,
+      recipientId: resolvedRecipient,
+      status: normalizedStatus,
+      isVideo: resolvedIsVideo,
       createdAt: ChatConversation._parseTs(map['createdAt']),
       conversationId: (map['conversationId'] ?? '').toString(),
     );
@@ -442,8 +455,10 @@ class CallSession {
         'callerName': callerName,
         'callerAvatar': callerAvatar,
         'recipientId': recipientId,
+        'receiverId': recipientId,
         'status': status,
         'isVideo': isVideo,
+        'type': isVideo ? 'video' : 'audio',
         'createdAt': createdAt?.millisecondsSinceEpoch ?? FieldValue.serverTimestamp(),
         if (conversationId.isNotEmpty) 'conversationId': conversationId,
       };
