@@ -17,6 +17,7 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_pickers.dart';
 import '../create/reel_story_studio_screen.dart';
 
 class SongLabScreen extends StatefulWidget {
@@ -122,7 +123,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
 
   bool _requireRealAccount(String action) {
     if (!widget.currentUser.isDemo) return true;
-    widget.onRequireAccount?.call(action);
+    widget.onRequireAccount?.call();
     if (widget.onRequireAccount == null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -217,6 +218,8 @@ class _SongLabScreenState extends State<SongLabScreen> {
     await ReelsService.instance.toggleFollow(
       currentUser: widget.currentUser,
       targetUserId: song.authorId,
+      targetName: song.authorName,
+      targetAvatar: song.authorAvatar,
       currentlyFollowing: currentlyFollowing,
     );
   }
@@ -1056,9 +1059,9 @@ class _PostSongSheetState extends State<_PostSongSheet> {
   }
 
   Future<void> _pickAudio() async {
-    final res = await FilePicker.pickFiles(type: FileType.audio);
-    if (res == null || res.files.isEmpty || !mounted) return;
-    final f = res.files.first;
+    final files = await FilePicker.pickFiles(type: FileType.audio);
+    if (files.isEmpty || !mounted) return;
+    final f = files.first;
     final path = f.path;
     if (path == null || path.isEmpty) return;
     setState(() {

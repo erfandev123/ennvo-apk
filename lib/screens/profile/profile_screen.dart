@@ -1718,6 +1718,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   reel: reel,
                   isDark: isDark,
                   fg: fg,
+                  viewerUid: widget.currentUser.uid,
                   onTap: () => _openReelsViewer(publicReelPosts, idx),
                   onLongPress: _isOwn ? () => _showOwnReelOptions(reel) : null,
                 ),
@@ -1754,6 +1755,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   reel: item,
                   isDark: isDark,
                   fg: fg,
+                  viewerUid: widget.currentUser.uid,
                   repostBadgeText: (item.repostNote ?? '').trim().isNotEmpty
                       ? item.repostNote!.trim()
                       : 'Reposted',
@@ -1992,6 +1994,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   reel: reel,
                   isDark: isDark,
                   fg: fg,
+                  viewerUid: widget.currentUser.uid,
                   isPrivate: true,
                   onTap: () => _openReelsViewer(privateReels, idx),
                   onLongPress: () => _showOwnReelOptions(reel),
@@ -2241,6 +2244,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               reel: savedReels[idx],
               isDark: isDark,
               fg: fg,
+              viewerUid: widget.currentUser.uid,
               onTap: () => _openReelsViewer(savedReels, idx),
             ),
           ),
@@ -2400,6 +2404,7 @@ class _ReelGridTile extends StatelessWidget {
   final ReelPost reel;
   final bool isDark;
   final Color fg;
+  final String viewerUid;
   final String? repostBadgeText;
   final bool isPrivate;
   final VoidCallback onTap;
@@ -2409,6 +2414,7 @@ class _ReelGridTile extends StatelessWidget {
     required this.reel,
     required this.isDark,
     required this.fg,
+    this.viewerUid = '',
     this.repostBadgeText,
     this.isPrivate = false,
     required this.onTap,
@@ -2553,7 +2559,7 @@ class _ReelGridTile extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!reel.hideLikeCount || reel.authorId == UserService.instance.currentUid) ...[
+                        if (!reel.hideLikeCount || reel.authorId == viewerUid) ...[
                           const Icon(Icons.favorite_rounded, color: Colors.white, size: 11.5),
                           const SizedBox(width: 2),
                           Text(
