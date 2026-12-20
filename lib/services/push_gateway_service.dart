@@ -1,19 +1,17 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:http/http.dart' as http;
 import '../firebase_options.dart';
 import '../utils/discovery_logic.dart';
 import 'in_app_notification_service.dart';
 import 'local_push_notification_service.dart';
 
 /// Top-level FCM background isolate handler — wakes device even when app is CLOSED/KILLED
-/// and renders Ennvo's rich notification (circular PFP + Ennvo icon, Reply, Accept/Decline).
+/// and renders Ennvo's rich notification (circular PFP + Ennvo icon, Reply, Accept/Decline)
+/// strictly from Firebase Cloud Messaging without any persistent background service.
 @pragma('vm:entry-point')
 Future<void> ennvoFirebaseMessagingBackgroundHandler(RemoteMessage message) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,26 +24,18 @@ Future<void> ennvoFirebaseMessagingBackgroundHandler(RemoteMessage message) asyn
   );
 }
 
-/// Manages Firebase Cloud Messaging (FCM) tokens, closed-app push reception, and
-/// non-blocking outbound push dispatches to `https://ennvo.vercel.app/api/push`.
+/// Pure Firebase Cloud Messaging (FCM) service for Ennvo Android.
+/// Manages token registration/cleanup, foreground suppression, closed-app push display,
+/// and instant deep-link payload routing across Messages, Calls, Activity, and Song Lab.
 class PushGatewayService {
   PushGatewayService._();
   static final PushGatewayService instance = PushGatewayService._();
 
-  static const String _defaultPushApiBase = 'https://ennvo.vercel.app';
-  String _cachedBaseUrl = _defaultPushApiBase;
   String? _activeUid;
   String? _currentToken;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundMsgSub;
   bool _listenersAttached = false;
-
-  void setApiBaseUrl(String baseUrl) {
-    final trimmed = baseUrl.trim();
-    if (trimmed.startsWith('http')) {
-      _cachedBaseUrl = trimmed;
-    }
-  }
 
   Future<void> registerForUser(String uid) async {
     if (uid.isEmpty || uid.startsWith('demo-')) return;
@@ -157,6 +147,13 @@ class PushGatewayService {
       final senderId = (data['senderId'] ?? data['actorId'] ?? '').toString();
       if (convId.isNotEmpty) return 'msg:$convId|$senderId';
     }
+    if (type == 'song') {
+      final songId = (data['songId'] ?? '').toString();
+      final commentId = (data['commentId'] ?? '').toString();
+      if (songId.isNotEmpty) {
+        return encodeSongNotificationPayload(songId: songId, commentId: commentId);
+      }
+    }
     if (type == 'activity') {
       final postId = (data['postId'] ?? '').toString();
       final actorId = (data['actorId'] ?? '').toString();
@@ -167,6 +164,10 @@ class PushGatewayService {
       final postMedia = (data['postMedia'] ?? '').toString();
       final title = (data['title'] ?? '').toString();
       final avatar = (data['avatar'] ?? '').toString();
+      final songId = (data['songId'] ?? '').toString();
+      if (songId.isNotEmpty && (actType == 'song_like' || actType == 'song_comment' || targetType == 'song')) {
+        return encodeSongNotificationPayload(songId: songId, commentId: commentId);
+      }
       return encodeActivityNotificationPayload(
         type: actType,
         targetType: targetType,
@@ -204,7 +205,7 @@ class PushGatewayService {
 
     if (body.isEmpty && kind != 'call') return;
 
-    final idSeed = (data['callId'] ?? data['convId'] ?? data['postId'] ?? message.messageId ?? title);
+    final idSeed = (data['callId'] ?? data['convId'] ?? data['songId'] ?? data['postId'] ?? message.messageId ?? title);
     await LocalPushNotificationService.instance.showNotification(
       id: idSeed.hashCode,
       title: title.isNotEmpty ? title : 'Ennvo',
@@ -217,60 +218,6 @@ class PushGatewayService {
       avatarUrl: avatar.isNotEmpty ? avatar : null,
       payload: payload,
     );
-  }
-
-  /// Sends a push request to the shared Ennvo Vercel push gateway (non-blocking).
-  /// Works identically with Web's `src/services/pushGateway.ts`.
-  void notifyUser({
-    required String targetUserId,
-    required String type, // 'message' | 'call' | 'activity'
-    String? title,
-    String? body,
-    String? messageType,
-    String? avatar,
-    String? convId,
-    String? name,
-    String? callType,
-    String? callId,
-    String? url,
-  }) {
-    final target = targetUserId.trim();
-    if (target.isEmpty || target.startsWith('demo-')) return;
-    unawaited(() async {
-      try {
-        final fbUser = FirebaseAuth.instance.currentUser;
-        if (fbUser == null) return;
-        final idToken = await fbUser.getIdToken();
-        if (idToken == null || idToken.isEmpty) return;
-
-        final endpoint = resolveEnnvoApiEndpoint(_cachedBaseUrl, '/api/push');
-        final payload = <String, dynamic>{
-          'targetUserId': target,
-          'type': type,
-          if (title != null && title.isNotEmpty) 'title': title,
-          if (body != null && body.isNotEmpty) 'body': body,
-          if (messageType != null && messageType.isNotEmpty) 'messageType': messageType,
-          if (avatar != null && avatar.isNotEmpty) 'avatar': avatar,
-          if (convId != null && convId.isNotEmpty) 'convId': convId,
-          if (name != null && name.isNotEmpty) 'name': name,
-          if (callType != null && callType.isNotEmpty) 'callType': callType,
-          if (callId != null && callId.isNotEmpty) 'callId': callId,
-          if (url != null && url.isNotEmpty) 'url': url,
-        };
-        await http
-            .post(
-              Uri.parse(endpoint),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $idToken',
-              },
-              body: jsonEncode(payload),
-            )
-            .timeout(const Duration(seconds: 5));
-      } catch (_) {
-        // Non-critical background push dispatch
-      }
-    }());
   }
 
   void dispose() {

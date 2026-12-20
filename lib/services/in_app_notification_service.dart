@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
@@ -11,7 +14,7 @@ import 'user_service.dart';
 
 class EnnvoInAppBanner {
   final String id;
-  final String kind; // 'message' | 'activity'
+  final String kind; // 'message' | 'activity' | 'song'
   final String title;
   final String body;
   final String avatarUrl;
@@ -20,6 +23,8 @@ class EnnvoInAppBanner {
   final ChatConversation? conversation;
   final String? peerUid;
   final EnnvoActivityNotification? activity;
+  final String? songId;
+  final String? commentId;
   final DateTime createdAt;
 
   const EnnvoInAppBanner({
@@ -33,6 +38,8 @@ class EnnvoInAppBanner {
     this.conversation,
     this.peerUid,
     this.activity,
+    this.songId,
+    this.commentId,
     required this.createdAt,
   });
 }
@@ -62,6 +69,10 @@ class InAppNotificationService {
   final Set<String> _seenNotifIds = {};
   final Set<String> _announcedCallIds = {};
 
+  AudioPlayer? _chimePlayer;
+  Uint8List? _chimeWavBytes;
+  int _lastChimeMs = 0;
+
   String? get activeConversationId => _activeConversationId;
 
   ChatConversation? conversationById(String conversationId) => _cachedConvsById[conversationId];
@@ -84,6 +95,89 @@ class InAppNotificationService {
         conversationId != null &&
         current.conversationId == conversationId) {
       dismiss();
+    }
+  }
+
+  /// Synthesizes a gentle, crisp two-tone UI pop chime as an in-memory WAV buffer
+  /// so in-app alerts play instantaneously without network/asset I/O or external files.
+  Uint8List _getOrBuildChimeWav() {
+    final cached = _chimeWavBytes;
+    if (cached != null) return cached;
+
+    const sampleRate = 22050;
+    const durationMs = 210;
+    final numSamples = (sampleRate * durationMs / 1000).round();
+    final dataBytes = numSamples * 2;
+    final byteData = ByteData(44 + dataBytes);
+
+    void writeAscii(int offset, String s) {
+      for (var i = 0; i < s.length; i++) {
+        byteData.setUint8(offset + i, s.codeUnitAt(i));
+      }
+    }
+
+    writeAscii(0, 'RIFF');
+    byteData.setUint32(4, 36 + dataBytes, Endian.little);
+    writeAscii(8, 'WAVE');
+    writeAscii(12, 'fmt ');
+    byteData.setUint32(16, 16, Endian.little);
+    byteData.setUint16(20, 1, Endian.little); // PCM
+    byteData.setUint16(22, 1, Endian.little); // Mono
+    byteData.setUint32(24, sampleRate, Endian.little);
+    byteData.setUint32(28, sampleRate * 2, Endian.little);
+    byteData.setUint16(32, 2, Endian.little);
+    byteData.setUint16(34, 16, Endian.little);
+    writeAscii(36, 'data');
+    byteData.setUint32(40, dataBytes, Endian.little);
+
+    for (var i = 0; i < numSamples; i++) {
+      final t = i / sampleRate;
+      final inFirstNote = t < 0.085;
+      final freq = inFirstNote ? 880.0 : 1318.51; // A5 -> E6 clean harmonic chime
+      final localT = inFirstNote ? t : (t - 0.085);
+      final attack = math.min(1.0, localT / 0.008);
+      final decay = math.exp(-localT * (inFirstNote ? 24.0 : 18.0));
+      final envelope = attack * decay;
+      final wave = (math.sin(2 * math.pi * freq * t) * 0.72) +
+          (math.sin(4 * math.pi * freq * t) * 0.18);
+      final sample = (wave * envelope * 0.36 * 32767.0).round().clamp(-32767, 32767);
+      byteData.setInt16(44 + (i * 2), sample, Endian.little);
+    }
+
+    final bytes = byteData.buffer.asUint8List();
+    _chimeWavBytes = bytes;
+    return bytes;
+  }
+
+  Future<void> _playInAppChime() async {
+    if (!AppPrefsService.instance.notifSound) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastChimeMs < 450) return;
+    _lastChimeMs = nowMs;
+
+    try {
+      final player = _chimePlayer ??= AudioPlayer()
+        ..setPlayerMode(PlayerMode.lowLatency)
+        ..setAudioContext(
+          AudioContext(
+            android: const AudioContextAndroid(
+              isSpeakerphoneOn: false,
+              stayAwake: false,
+              contentType: AndroidContentType.sonification,
+              usageType: AndroidUsageType.notification,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: const {AVAudioSessionOptions.mixWithOthers},
+            ),
+          ),
+        );
+      await player.stop();
+      await player.setVolume(0.72);
+      await player.play(BytesSource(_getOrBuildChimeWav(), mimeType: 'audio/wav'));
+    } catch (_) {
+      // Never allow sound playback failures to disrupt UI alerts
     }
   }
 
@@ -291,17 +385,23 @@ class InAppNotificationService {
         targetType: n.targetType,
         content: n.content,
       );
+      final isSongEvent = n.type == 'song_like' ||
+          n.type == 'song_comment' ||
+          n.targetType == 'song';
+      final songId = isSongEvent ? (n.targetId ?? '') : '';
 
       if (display.showInAppBanner) {
         showBanner(
           EnnvoInAppBanner(
             id: 'act-${n.id}',
-            kind: 'activity',
+            kind: isSongEvent ? 'song' : 'activity',
             title: n.actorName,
             body: desc,
             avatarUrl: n.actorAvatar,
             previewUrl: n.postMedia,
             activity: n,
+            songId: songId.isNotEmpty ? songId : null,
+            commentId: n.commentId,
             createdAt: DateTime.now(),
           ),
         );
@@ -313,17 +413,22 @@ class InAppNotificationService {
             body: desc,
             kind: 'activity',
             avatarUrl: n.actorAvatar,
-            payload: encodeActivityNotificationPayload(
-              type: n.type,
-              targetType: n.targetType,
-              postId: n.postId ?? '',
-              actorId: n.actorId,
-              actorName: n.actorName,
-              actorAvatar: n.actorAvatar,
-              commentId: n.commentId ?? '',
-              parentId: n.parentId ?? '',
-              postMedia: n.postMedia ?? '',
-            ),
+            payload: (isSongEvent && songId.isNotEmpty)
+                ? encodeSongNotificationPayload(
+                    songId: songId,
+                    commentId: n.commentId ?? '',
+                  )
+                : encodeActivityNotificationPayload(
+                    type: n.type,
+                    targetType: n.targetType,
+                    postId: n.postId ?? '',
+                    actorId: n.actorId,
+                    actorName: n.actorName,
+                    actorAvatar: n.actorAvatar,
+                    commentId: n.commentId ?? '',
+                    parentId: n.parentId ?? '',
+                    postMedia: n.postMedia ?? '',
+                  ),
           ),
         );
       }
@@ -335,6 +440,7 @@ class InAppNotificationService {
     if (!AppPrefsService.instance.notifInApp || !_isAppInForeground) return;
     _dismissTimer?.cancel();
     activeBanner.value = banner;
+    unawaited(_playInAppChime());
     _dismissTimer = Timer(const Duration(seconds: 4), () {
       if (activeBanner.value?.id == banner.id) {
         activeBanner.value = null;

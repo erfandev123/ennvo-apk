@@ -17,6 +17,7 @@ import '../services/offline_media_cache_service.dart';
 import '../services/reels_service.dart';
 import '../services/user_service.dart';
 import '../theme/ennvo_theme.dart';
+import '../utils/discovery_logic.dart';
 import '../utils/ennvo_formatters.dart';
 import 'ennvo_avatar.dart';
 import 'ennvo_icons.dart';
@@ -1145,6 +1146,11 @@ class _FeedPostCardState extends State<FeedPostCard> {
         songArtist: widget.post.songArtist,
         songUrl: widget.post.songUrl,
         coverUrl: widget.post.authorAvatar,
+        allowRemix: canRemixSong(
+          allowRemix: widget.post.allowRemix,
+          ownerId: widget.post.authorId,
+          viewerId: widget.currentUser.uid,
+        ),
         onUseSong: (song) {
           if (!_ensureSignedIn('create with this song')) return;
           Navigator.of(context).push(

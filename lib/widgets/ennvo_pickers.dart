@@ -569,6 +569,7 @@ Future<void> showEnnvoSongActionSheet(
   required String songArtist,
   String? songUrl,
   String? coverUrl,
+  bool allowRemix = true,
   bool? isReelMuted,
   VoidCallback? onToggleReelMute,
   required void Function(EnnvoSongItem song) onUseSong,
@@ -587,6 +588,7 @@ Future<void> showEnnvoSongActionSheet(
     builder: (ctx) => _EnnvoSongActionSheet(
       currentUserId: currentUserId,
       song: song,
+      allowRemix: allowRemix,
       isReelMuted: isReelMuted,
       onToggleReelMute: onToggleReelMute,
       onUseSong: onUseSong,
@@ -597,6 +599,7 @@ Future<void> showEnnvoSongActionSheet(
 class _EnnvoSongActionSheet extends StatefulWidget {
   final String currentUserId;
   final EnnvoSongItem song;
+  final bool allowRemix;
   final bool? isReelMuted;
   final VoidCallback? onToggleReelMute;
   final void Function(EnnvoSongItem song) onUseSong;
@@ -604,6 +607,7 @@ class _EnnvoSongActionSheet extends StatefulWidget {
   const _EnnvoSongActionSheet({
     required this.currentUserId,
     required this.song,
+    this.allowRemix = true,
     this.isReelMuted,
     this.onToggleReelMute,
     required this.onUseSong,
@@ -753,23 +757,30 @@ class _EnnvoSongActionSheetState extends State<_EnnvoSongActionSheet> {
                 children: [
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        widget.onUseSong(widget.song);
-                      },
+                      onPressed: widget.allowRemix
+                          ? () {
+                              Navigator.of(context).pop();
+                              widget.onUseSong(widget.song);
+                            }
+                          : null,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: EnnvoColors.primaryBlue,
                         foregroundColor: Colors.white,
+                        disabledBackgroundColor: muted.withValues(alpha: 0.16),
+                        disabledForegroundColor: muted,
                         elevation: 0,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(18),
                         ),
                       ),
-                      icon: const Icon(Icons.video_call_rounded, size: 20),
-                      label: const Text(
-                        'Use this song',
-                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                      icon: Icon(
+                        widget.allowRemix ? Icons.video_call_rounded : Icons.block_rounded,
+                        size: 20,
+                      ),
+                      label: Text(
+                        widget.allowRemix ? 'Use this song' : 'Remix Off',
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ),

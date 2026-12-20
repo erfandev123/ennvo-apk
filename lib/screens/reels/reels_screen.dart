@@ -1512,6 +1512,11 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       songArtist: widget.reel.songArtist,
       songUrl: widget.reel.songUrl,
       coverUrl: widget.reel.authorAvatar,
+      allowRemix: canRemixSong(
+        allowRemix: widget.reel.allowRemix,
+        ownerId: widget.reel.authorId,
+        viewerId: widget.currentUser.uid,
+      ),
       isReelMuted: widget.isMuted,
       onToggleReelMute: widget.onToggleMute,
       onUseSong: (song) {

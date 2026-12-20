@@ -15,6 +15,7 @@ import '../../services/device_media_saver.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
+import '../../services/song_lab_service.dart';
 import '../../services/upload_progress_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
@@ -260,6 +261,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
   String _privacy = 'public';
   bool _allowComments = true;
   bool _allowReposts = true;
+  bool _allowRemix = true;
   bool _hideLikeCount = false;
   bool _showMoreOptions = false;
   bool _publishing = false;
@@ -295,6 +297,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       _privacy = draft.privacy;
       _allowComments = draft.allowComments;
       _allowReposts = draft.allowReposts;
+      _allowRemix = draft.allowRemix;
       _hideLikeCount = draft.hideLikeCount;
 
       if (_videoPath != null && _videoPath!.isNotEmpty) {
@@ -1029,6 +1032,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
       privacy: _privacy,
       allowComments: _allowComments,
       allowReposts: _allowReposts,
+      allowRemix: _allowRemix,
       hideLikeCount: _hideLikeCount,
       updatedAt: DateTime.now(),
     );
@@ -1177,6 +1181,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     final snapPrivacy = _privacy;
     final snapAllowComments = _allowComments;
     final snapAllowReposts = _allowReposts;
+    final snapAllowRemix = _allowRemix;
     final snapHideLikeCount = _hideLikeCount;
     final snapDraftId = widget.initialDraft?.id;
 
@@ -1211,6 +1216,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         privacy: snapPrivacy,
         allowComments: snapAllowComments,
         allowReposts: snapAllowReposts,
+        allowRemix: snapAllowRemix,
         hideLikeCount: snapHideLikeCount,
         draftId: snapDraftId,
       ),
@@ -1272,6 +1278,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
     required String privacy,
     required bool allowComments,
     required bool allowReposts,
+    required bool allowRemix,
     required bool hideLikeCount,
     required String? draftId,
   }) async {
@@ -1333,7 +1340,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
         }
         UploadProgressService.instance.updateProgress(uploadId, 0.9, label: 'Finishing Story...');
 
-        await FeedService.instance.createStory(
+        final createdStoryId = await FeedService.instance.createStory(
           user: user,
           text: cleanTitle.isNotEmpty ? cleanTitle : overlayText,
           mediaUrl: uploadedMedia,
@@ -1341,10 +1348,26 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           thumbnailUrl: storyThumb,
           bgColor: bgHex,
           songTitle: songTitle.isNotEmpty ? songTitle : null,
+          songArtist: songArtist.isNotEmpty ? songArtist : user.name,
           songUrl: songUrl.isNotEmpty ? songUrl : null,
           location: location,
           mentions: mentions,
+          allowRemix: allowRemix,
         );
+        if (mediaType == 'video' && uploadedMedia.isNotEmpty) {
+          unawaited(
+            SongLabService.instance.autoPublishSongFromMedia(
+              author: user,
+              audioOrVideoUrl: songUrl.isNotEmpty ? songUrl : uploadedMedia,
+              sourcePostId: createdStoryId ?? '',
+              sourcePostType: 'story',
+              songTitle: songTitle,
+              songArtist: songArtist,
+              coverUrl: storyThumb,
+              allowRemix: allowRemix,
+            ),
+          );
+        }
       } else {
         final uploadedMedia = <String>[];
         String? uploadedThumb;
@@ -1428,7 +1451,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           currentCategory: category,
         );
 
-        await FeedService.instance.createPost(
+        final createdReelId = await FeedService.instance.createPost(
           user: user,
           text: fallbackText,
           type: 'reel',
@@ -1443,8 +1466,24 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
           mentions: mentions,
           allowComments: allowComments,
           allowReposts: allowReposts,
+          allowRemix: allowRemix,
           hideLikeCount: hideLikeCount,
         );
+        final mediaAudioUrl = songUrl.isNotEmpty ? songUrl : (vUrl ?? '');
+        if (mediaAudioUrl.isNotEmpty) {
+          unawaited(
+            SongLabService.instance.autoPublishSongFromMedia(
+              author: user,
+              audioOrVideoUrl: mediaAudioUrl,
+              sourcePostId: createdReelId ?? '',
+              sourcePostType: 'reel',
+              songTitle: songTitle,
+              songArtist: songArtist,
+              coverUrl: uploadedThumb,
+              allowRemix: allowRemix,
+            ),
+          );
+        }
       }
 
       if (draftId != null) {
@@ -1480,6 +1519,7 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
               privacy: privacy,
               allowComments: allowComments,
               allowReposts: allowReposts,
+              allowRemix: allowRemix,
               hideLikeCount: hideLikeCount,
               draftId: draftId,
             ),
@@ -2914,6 +2954,16 @@ class _ReelStoryStudioScreenState extends State<ReelStoryStudioScreen> {
                                 value: !_hideLikeCount,
                                 activeColor: EnnvoColors.primaryBlue,
                                 onChanged: (v) => setState(() => _hideLikeCount = !v),
+                              ),
+                              SwitchListTile(
+                                title: const Text('Allow Song Remix', style: TextStyle(color: Colors.white, fontSize: 14)),
+                                subtitle: const Text(
+                                  'Allow others to reuse this original audio in Song Lab',
+                                  style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                                ),
+                                value: _allowRemix,
+                                activeColor: EnnvoColors.primaryBlue,
+                                onChanged: (v) => setState(() => _allowRemix = v),
                               ),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),

@@ -65,6 +65,7 @@ class EnnvoDraftItem {
   final String privacy;
   final bool allowComments;
   final bool allowReposts;
+  final bool allowRemix;
   final bool hideLikeCount;
   final DateTime updatedAt;
 
@@ -86,6 +87,7 @@ class EnnvoDraftItem {
     this.privacy = 'public',
     this.allowComments = true,
     this.allowReposts = true,
+    this.allowRemix = true,
     this.hideLikeCount = false,
     required this.updatedAt,
   });
@@ -115,6 +117,7 @@ class EnnvoDraftItem {
       privacy: (map['privacy'] ?? 'public').toString(),
       allowComments: map['allowComments'] != false,
       allowReposts: map['allowReposts'] != false,
+      allowRemix: map['allowRemix'] != false,
       hideLikeCount: map['hideLikeCount'] == true,
       updatedAt: DateTime.fromMillisecondsSinceEpoch(
         (map['updatedAt'] as num?)?.toInt() ??
@@ -141,6 +144,7 @@ class EnnvoDraftItem {
         'privacy': privacy,
         'allowComments': allowComments,
         'allowReposts': allowReposts,
+        'allowRemix': allowRemix,
         'hideLikeCount': hideLikeCount,
         'updatedAt': updatedAt.millisecondsSinceEpoch,
       };

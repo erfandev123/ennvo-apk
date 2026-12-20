@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ennvo_app/models/chat_models.dart';
 import 'package:ennvo_app/models/ennvo_user.dart';
 import 'package:ennvo_app/models/reel_post.dart';
+import 'package:ennvo_app/models/song_track.dart';
 import 'package:ennvo_app/models/story_item.dart';
 import 'package:ennvo_app/utils/discovery_logic.dart';
 import 'package:ennvo_app/utils/ennvo_formatters.dart';
@@ -1530,5 +1531,180 @@ void main() {
       }).viewsCount,
       0,
     );
+  });
+
+  test('sortChatMessagesAscending keeps local null createdAt pending writes at bottom', () {
+    final t1 = DateTime(2026, 12, 20, 10, 0, 0);
+    final t2 = DateTime(2026, 12, 20, 10, 2, 0);
+    final msgs = [
+      const ChatMessage(id: 'local_pending', senderId: 'me', content: 'Just sent', status: 'sending'),
+      ChatMessage(id: 'm2', senderId: 'peer', content: 'Second', createdAt: t2),
+      ChatMessage(id: 'm1', senderId: 'me', content: 'First', createdAt: t1),
+    ];
+    final sorted = sortChatMessagesAscending(msgs);
+    expect(sorted.map((m) => m.id).toList(), ['m1', 'm2', 'local_pending']);
+  });
+
+  test('reconcileOptimisticMessages matches by id, clientMessageId, and content sig without duplicates', () {
+    final remote = [
+      const ChatMessage(
+        id: 'fs_1',
+        clientMessageId: 'cid_1',
+        senderId: 'me',
+        content: 'Hey there',
+        status: 'sent',
+      ),
+      const ChatMessage(
+        id: 'fs_2',
+        senderId: 'me',
+        content: 'Photo caption',
+        type: 'image',
+        mediaUrl: 'https://cdn.example.com/1.jpg',
+        status: 'sent',
+      ),
+    ];
+    final optimistic = [
+      const ChatMessage(
+        id: 'local_1',
+        clientMessageId: 'cid_1',
+        senderId: 'me',
+        content: 'Hey there',
+        status: 'sending',
+      ),
+      const ChatMessage(
+        id: 'local_2',
+        senderId: 'me',
+        content: 'Photo caption',
+        type: 'image',
+        mediaUrl: 'https://cdn.example.com/1.jpg',
+        status: 'sending',
+      ),
+      const ChatMessage(
+        id: 'local_3',
+        clientMessageId: 'cid_3',
+        senderId: 'me',
+        content: 'Still uploading',
+        status: 'sending',
+      ),
+      const ChatMessage(
+        id: 'local_4',
+        senderId: 'me',
+        content: 'Hey there',
+        status: 'failed',
+      ),
+    ];
+    final reconciled = reconcileOptimisticMessages(remote: remote, optimistic: optimistic);
+    expect(reconciled.map((m) => m.id).toList(), ['fs_1', 'fs_2', 'local_3', 'local_4']);
+  });
+
+  test('encodeSongNotificationPayload and decodeSongNotificationPayload round-trip safely', () {
+    final encoded = encodeSongNotificationPayload(
+      songId: 'song_42|abc',
+      commentId: 'c_99',
+    );
+    expect(encoded.startsWith('song:'), true);
+    final decoded = decodeSongNotificationPayload(encoded);
+    expect(decoded['songId'], 'song_42|abc');
+    expect(decoded['commentId'], 'c_99');
+
+    expect(formatActivityBody(type: 'song_like'), 'liked your song');
+    expect(formatActivityBody(type: 'song_comment'), 'commented on your song');
+    expect(isPureActivityNotificationType('song_like'), true);
+    expect(isPureActivityNotificationType('song_comment'), true);
+  });
+
+  test('canRemixSong enforces allowRemix toggle for others while always allowing owner', () {
+    expect(canRemixSong(allowRemix: true, ownerId: 'u_owner', viewerId: 'u_other'), true);
+    expect(canRemixSong(allowRemix: false, ownerId: 'u_owner', viewerId: 'u_other'), false);
+    expect(canRemixSong(allowRemix: false, ownerId: 'u_owner', viewerId: 'u_owner'), true);
+  });
+
+  test('filterAndSortSongLabTracks supports trending, for_you, following, my_songs, and search', () {
+    const tFollowed = EnnvoSongTrack(
+      id: 's_follow',
+      title: 'Dhaka Rain',
+      artist: 'Maya',
+      authorId: 'u_friend',
+      authorName: 'Maya',
+      category: 'Chill',
+      likesCount: 25,
+      usesCount: 5,
+    );
+    const tViral = EnnvoSongTrack(
+      id: 's_viral',
+      title: 'Neon Drive',
+      artist: 'Rafi',
+      authorId: 'u_other',
+      authorName: 'Rafi',
+      category: 'Electronic',
+      likesCount: 90,
+      usesCount: 40,
+    );
+    const tMine = EnnvoSongTrack(
+      id: 's_mine',
+      title: 'Midnight Code',
+      artist: 'Erfan',
+      authorId: 'u_me',
+      authorName: 'Erfan',
+      category: 'Original',
+      likesCount: 10,
+      usesCount: 2,
+    );
+    final all = [tFollowed, tMine, tViral];
+
+    final trending = filterAndSortSongLabTracks(
+      tracks: all,
+      tab: 'trending',
+      viewerId: 'u_me',
+    );
+    expect(trending.first.id, 's_viral');
+
+    final following = filterAndSortSongLabTracks(
+      tracks: all,
+      tab: 'following',
+      viewerId: 'u_me',
+      followingIds: const {'u_friend'},
+    );
+    expect(following.map((s) => s.id).toSet(), {'s_follow', 's_mine'});
+
+    final mySongs = filterAndSortSongLabTracks(
+      tracks: all,
+      tab: 'my_songs',
+      viewerId: 'u_me',
+    );
+    expect(mySongs.map((s) => s.id).toList(), ['s_mine']);
+
+    final searched = filterAndSortSongLabTracks(
+      tracks: all,
+      tab: 'trending',
+      viewerId: 'u_me',
+      query: 'dhaka',
+    );
+    expect(searched.map((s) => s.id).toList(), ['s_follow']);
+  });
+
+  test('ReelPost and StoryItem preserve allowRemix across serialization and caching', () {
+    final reel = ReelPost.fromMap({
+      'id': 'r_remix',
+      'authorId': 'u1',
+      'authorName': 'Erfan',
+      'text': 'Original riff',
+      'allowRemix': false,
+    });
+    expect(reel.allowRemix, false);
+    expect(ReelPost.fromMap(reel.toCacheMap()).allowRemix, false);
+    expect(
+      ReelPost.fromMap({'id': 'r_default', 'authorId': 'u1', 'authorName': 'Erfan'}).allowRemix,
+      true,
+    );
+
+    final story = StoryItem.fromMap({
+      'id': 's_remix',
+      'authorId': 'u1',
+      'authorName': 'Erfan',
+      'allowRemix': false,
+    });
+    expect(story.allowRemix, false);
+    expect(StoryItem.fromMap(story.toCacheMap()).allowRemix, false);
   });
 }

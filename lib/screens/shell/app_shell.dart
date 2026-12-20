@@ -25,6 +25,7 @@ import '../feed/feed_screen.dart';
 import '../messages/activity_screen.dart';
 import '../messages/chat_screen.dart';
 import '../messages/messages_screen.dart';
+import '../music/song_lab_screen.dart';
 import '../profile/profile_screen.dart';
 import '../profile/settings_screen.dart';
 import '../reels/reels_screen.dart';
@@ -66,6 +67,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
   // Exact Web Ennvo mobile order:
   // 0: Home (Reels), 1: Feed, (Create button in center), 2: Inbox, 3: Profile
   late int _tabIndex;
+  final Set<int> _mountedTabs = {};
   bool _coveringRouteOpen = false;
   bool _appInBackground = false;
   bool _reelsCommentsOpen = false;
@@ -83,6 +85,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     _tabIndex = isDemoSectionAllowed(_user, _sectionForTab(widget.initialTabIndex))
         ? widget.initialTabIndex.clamp(0, 3)
         : 0;
+    _mountedTabs.add(_tabIndex);
     _convSub = ChatService.instance.subscribeConversations(_user.uid).listen((list) {
       var total = 0;
       for (final c in list) {
@@ -183,6 +186,25 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     final raw = LocalPushNotificationService.instance.tappedPayload.value;
     if (raw == null || raw.isEmpty || !mounted || _user.isDemo) return;
     LocalPushNotificationService.instance.clearTappedPayload();
+
+    if (raw.startsWith('song:')) {
+      final decoded = decodeSongNotificationPayload(raw);
+      final songId = decoded['songId'] ?? '';
+      final commentId = decoded['commentId'] ?? '';
+      if (songId.isNotEmpty) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SongLabScreen(
+              currentUser: _user,
+              onOpenProfile: _openUserProfile,
+              initialSongId: songId,
+              openComments: commentId.isNotEmpty,
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     if (raw.startsWith('act:')) {
       final decoded = decodeActivityNotificationPayload(raw);
@@ -293,6 +315,9 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       _tabIndex = isDemoSectionAllowed(_user, _sectionForTab(widget.initialTabIndex))
           ? widget.initialTabIndex.clamp(0, 3)
           : 0;
+      _mountedTabs
+        ..clear()
+        ..add(_tabIndex);
       _convSub = ChatService.instance.subscribeConversations(_user.uid).listen((list) {
         var total = 0;
         for (final c in list) {
@@ -303,6 +328,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
         }
       });
       InAppNotificationService.instance.startForUser(_user);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onLocalNotificationTapped());
     } else if (widget.currentUser != oldWidget.currentUser) {
       _user = widget.currentUser;
     }
@@ -453,7 +479,10 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       return;
     }
     if (idx != _tabIndex) {
-      setState(() => _tabIndex = idx);
+      setState(() {
+        _mountedTabs.add(idx);
+        _tabIndex = idx;
+      });
       _persistTabIndex(idx);
     }
   }
@@ -530,6 +559,19 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
 
   void _handleInAppBannerTap(EnnvoInAppBanner banner) {
     InAppNotificationService.instance.dismiss();
+    if (banner.kind == 'song' && (banner.songId ?? '').isNotEmpty) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => SongLabScreen(
+            currentUser: _user,
+            onOpenProfile: _openUserProfile,
+            initialSongId: banner.songId,
+            openComments: (banner.commentId ?? '').isNotEmpty,
+          ),
+        ),
+      );
+      return;
+    }
     if (banner.kind == 'message' && banner.conversation != null) {
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -675,81 +717,100 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
               IndexedStack(
                 index: _tabIndex,
                 children: [
-                  ReelsScreen(
-                    currentUser: _user,
-                    isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
-                    hasFloatingGlassNav: isGlass && !hideBottomNav,
-                    onOpenSearch: _openSearch,
-                    onOpenProfile: _openUserProfile,
-                    onOpenSettings: _openSettings,
-                    onRequireAccount: _showDemoCreateAccountPrompt,
-                    onCommentsSheetChanged: (open) {
-                      if (mounted && _reelsCommentsOpen != open) {
-                        setState(() => _reelsCommentsOpen = open);
-                      }
-                    },
-                    onRegisterCloseComments: (cb) => _closeReelsComments = cb,
-                  ),
-                  FeedScreen(
-                    currentUser: _user,
-                    isScreenVisible: _tabIndex == 1 && !_coveringRouteOpen && !_appInBackground,
-                    onOpenSearch: _openSearch,
-                    onOpenProfile: _openUserProfile,
-                    onOpenSettings: _openSettings,
-                    onRequireAccount: _showDemoCreateAccountPrompt,
-                  ),
-                  MessagesScreen(
-                    currentUser: _user,
-                    onOpenProfile: _openUserProfile,
-                  ),
-                  ProfileScreen(
-                    currentUser: _user,
-                    onOpenSettings: _openSettings,
-                    onUserUpdated: (updated) => setState(() => _user = updated),
-                    onAccountSwitched: (switched) {
-                      if (widget.onAccountSwitched != null) {
-                        widget.onAccountSwitched!(switched);
-                      } else {
-                        setState(() => _user = switched);
-                      }
-                    },
-                    onAddAccountRequested: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (routeCtx) => AuthScreen(
-                            allowCancel: true,
-                            onAuthenticated: (newUser) {
-                              Navigator.of(routeCtx).pop();
-                              if (widget.onAccountSwitched != null) {
-                                widget.onAccountSwitched!(newUser);
-                              } else {
-                                setState(() => _user = newUser);
-                              }
-                            },
+                  if (_mountedTabs.contains(0))
+                    ReelsScreen(
+                      currentUser: _user,
+                      isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
+                      hasFloatingGlassNav: isGlass && !hideBottomNav,
+                      onOpenSearch: _openSearch,
+                      onOpenProfile: _openUserProfile,
+                      onOpenSettings: _openSettings,
+                      onRequireAccount: _showDemoCreateAccountPrompt,
+                      onCommentsSheetChanged: (open) {
+                        if (mounted && _reelsCommentsOpen != open) {
+                          setState(() => _reelsCommentsOpen = open);
+                        }
+                      },
+                      onRegisterCloseComments: (cb) => _closeReelsComments = cb,
+                    )
+                  else
+                    const SizedBox.shrink(),
+                  if (_mountedTabs.contains(1))
+                    FeedScreen(
+                      currentUser: _user,
+                      isScreenVisible: _tabIndex == 1 && !_coveringRouteOpen && !_appInBackground,
+                      onOpenSearch: _openSearch,
+                      onOpenProfile: _openUserProfile,
+                      onOpenSettings: _openSettings,
+                      onRequireAccount: _showDemoCreateAccountPrompt,
+                    )
+                  else
+                    const SizedBox.shrink(),
+                  if (_mountedTabs.contains(2))
+                    MessagesScreen(
+                      currentUser: _user,
+                      onOpenProfile: _openUserProfile,
+                    )
+                  else
+                    const SizedBox.shrink(),
+                  if (_mountedTabs.contains(3))
+                    ProfileScreen(
+                      currentUser: _user,
+                      onOpenSettings: _openSettings,
+                      onUserUpdated: (updated) => setState(() => _user = updated),
+                      onAccountSwitched: (switched) {
+                        if (widget.onAccountSwitched != null) {
+                          widget.onAccountSwitched!(switched);
+                        } else {
+                          setState(() => _user = switched);
+                        }
+                      },
+                      onAddAccountRequested: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (routeCtx) => AuthScreen(
+                              allowCancel: true,
+                              onAuthenticated: (newUser) {
+                                Navigator.of(routeCtx).pop();
+                                if (widget.onAccountSwitched != null) {
+                                  widget.onAccountSwitched!(newUser);
+                                } else {
+                                  setState(() => _user = newUser);
+                                }
+                              },
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                      },
+                    )
+                  else
+                    const SizedBox.shrink(),
                 ],
               ),
               Positioned(
                 top: MediaQuery.of(context).padding.top + 8,
-                left: 16,
-                right: 16,
+                left: 14,
+                right: 14,
                 child: ValueListenableBuilder<EnnvoInAppBanner?>(
                   valueListenable: InAppNotificationService.instance.activeBanner,
                   builder: (context, banner, _) {
+                    final accentColor = banner == null
+                        ? EnnvoColors.skyAccent
+                        : (banner.kind == 'message'
+                            ? EnnvoColors.skyAccent
+                            : (banner.kind == 'song'
+                                ? const Color(0xFFA855F7)
+                                : const Color(0xFFF43F5E)));
                     return AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 280),
-                      switchInCurve: Curves.easeOutBack,
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
                       switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: (child, anim) {
                         return FadeTransition(
                           opacity: anim,
                           child: SlideTransition(
                             position: Tween<Offset>(
-                              begin: const Offset(0, -0.35),
+                              begin: const Offset(0, -0.25),
                               end: Offset.zero,
                             ).animate(anim),
                             child: child,
@@ -764,90 +825,122 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                               onDismissed: (_) => InAppNotificationService.instance.dismiss(),
                               child: GestureDetector(
                                 onTap: () => _handleInAppBannerTap(banner),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(24),
-                                  child: BackdropFilter(
-                                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF0E1420).withValues(alpha: 0.86),
-                                        borderRadius: BorderRadius.circular(24),
-                                        border: Border.all(
-                                          color: Colors.white.withValues(alpha: 0.16),
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(alpha: 0.28),
-                                            blurRadius: 18,
-                                            offset: const Offset(0, 8),
-                                          ),
-                                        ],
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0E1525).withValues(alpha: 0.96),
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(
+                                      color: accentColor.withValues(alpha: 0.35),
+                                      width: 1.1,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.32),
+                                        blurRadius: 16,
+                                        offset: const Offset(0, 8),
                                       ),
-                                      child: Row(
+                                    ],
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Stack(
+                                        clipBehavior: Clip.none,
                                         children: [
                                           EnnvoAvatar(
                                             imageUrl: banner.avatarUrl,
                                             fallbackName: banner.title,
                                             radius: 19,
                                           ),
-                                          const SizedBox(width: 11),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  banner.title,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 13.5,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
+                                          Positioned(
+                                            right: -2,
+                                            bottom: -2,
+                                            child: Container(
+                                              width: 15,
+                                              height: 15,
+                                              decoration: BoxDecoration(
+                                                color: accentColor,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: const Color(0xFF0E1525),
+                                                  width: 1.8,
                                                 ),
-                                                const SizedBox(height: 1),
-                                                Text(
-                                                  banner.body,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: Colors.white.withValues(alpha: 0.8),
-                                                    fontSize: 12,
-                                                  ),
-                                                ),
-                                              ],
+                                              ),
+                                              child: Icon(
+                                                banner.kind == 'message'
+                                                    ? Icons.chat_bubble_rounded
+                                                    : (banner.kind == 'song'
+                                                        ? Icons.music_note_rounded
+                                                        : Icons.favorite_rounded),
+                                                color: Colors.white,
+                                                size: 8.5,
+                                              ),
                                             ),
                                           ),
-                                          const SizedBox(width: 8),
-                                          if (banner.previewUrl != null && banner.previewUrl!.trim().isNotEmpty)
-                                            ClipRRect(
-                                              borderRadius: BorderRadius.circular(10),
-                                              child: SizedBox(
-                                                width: 40,
-                                                height: 44,
-                                                child: EnnvoMediaImage(
-                                                  source: banner.previewUrl!.trim(),
-                                                  fit: BoxFit.cover,
-                                                  memCacheWidth: 140,
-                                                ),
-                                              ),
-                                            )
-                                          else
-                                            Container(
-                                              width: 8,
-                                              height: 8,
-                                              decoration: BoxDecoration(
-                                                color: banner.kind == 'message'
-                                                    ? EnnvoColors.skyAccent
-                                                    : const Color(0xFFF43F5E),
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
                                         ],
                                       ),
-                                    ),
+                                      const SizedBox(width: 11),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              banner.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              banner.body,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: Colors.white.withValues(alpha: 0.82),
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (banner.previewUrl != null && banner.previewUrl!.trim().isNotEmpty)
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(10),
+                                          child: SizedBox(
+                                            width: 40,
+                                            height: 44,
+                                            child: EnnvoMediaImage(
+                                              source: banner.previewUrl!.trim(),
+                                              fit: BoxFit.cover,
+                                              memCacheWidth: 140,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                          decoration: BoxDecoration(
+                                            color: accentColor.withValues(alpha: 0.16),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            banner.kind == 'message'
+                                                ? 'Reply'
+                                                : (banner.kind == 'song' ? 'Listen' : 'View'),
+                                            style: TextStyle(
+                                              color: accentColor,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),

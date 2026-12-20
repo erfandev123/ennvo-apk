@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -135,9 +136,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
     final oldVideo = _videoCtrl;
     _videoCtrl = null;
     if (mounted) setState(() => _videoReady = false);
-    await oldVideo?.dispose();
+    if (oldVideo != null) {
+      unawaited(oldVideo.dispose().catchError((_) {}));
+    }
+    if (EnnvoAudioPlaybackService.instance.activeUrl.value != null) {
+      unawaited(EnnvoAudioPlaybackService.instance.stop());
+    }
 
-    await EnnvoAudioPlaybackService.instance.stop();
+    _precacheUpcomingStories();
 
     if (story.isVideo && story.mediaUrl.isNotEmpty) {
       _progressCtrl.duration = const Duration(seconds: 12);
@@ -152,6 +158,10 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       _videoCtrl = ctrl;
       try {
         await ctrl.initialize();
+        if (!mounted || _stories[_index].id != story.id) {
+          unawaited(ctrl.dispose().catchError((_) {}));
+          return;
+        }
         final dur = ctrl.value.duration;
         if (dur.inSeconds >= 2 && dur.inSeconds <= 60) {
           _progressCtrl.duration = dur;
@@ -193,6 +203,28 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
 
     if (mounted) {
       _progressCtrl.forward(from: 0);
+    }
+  }
+
+  void _precacheUpcomingStories() {
+    if (!mounted) return;
+    for (var offset = 1; offset <= 2; offset++) {
+      final nextIdx = _index + offset;
+      if (nextIdx >= _stories.length) break;
+      final upcoming = _stories[nextIdx];
+      if (upcoming.isVideo && upcoming.mediaUrl.startsWith('http')) {
+        unawaited(OfflineMediaCacheService.instance.precacheVideo(upcoming.mediaUrl));
+      } else if (!upcoming.isVideo && upcoming.mediaUrl.startsWith('http')) {
+        unawaited(
+          precacheImage(CachedNetworkImageProvider(upcoming.mediaUrl), context).catchError((_) {}),
+        );
+      }
+      final thumb = (upcoming.thumbnailUrl ?? '').trim();
+      if (thumb.startsWith('http')) {
+        unawaited(
+          precacheImage(CachedNetworkImageProvider(thumb), context).catchError((_) {}),
+        );
+      }
     }
   }
 
@@ -506,6 +538,11 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> with SingleTicker
       songArtist: artist,
       songUrl: story.songUrl,
       coverUrl: story.authorAvatar,
+      allowRemix: canRemixSong(
+        allowRemix: story.allowRemix,
+        ownerId: story.authorId,
+        viewerId: widget.currentUser.uid,
+      ),
       onUseSong: (song) {
         if (widget.currentUser.isDemo) {
           ScaffoldMessenger.of(context).showSnackBar(

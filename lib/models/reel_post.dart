@@ -34,6 +34,7 @@ class ReelPost {
   final String? repostNote;
   final bool allowComments;
   final bool allowReposts;
+  final bool allowRemix;
   final bool hideLikeCount;
   final bool bigTextBold;
   final bool bigTextItalic;
@@ -85,6 +86,7 @@ class ReelPost {
     this.repostNote,
     this.allowComments = true,
     this.allowReposts = true,
+    this.allowRemix = true,
     this.hideLikeCount = false,
     this.bigTextBold = false,
     this.bigTextItalic = false,
@@ -171,6 +173,7 @@ class ReelPost {
       repostNote: map['repostNote']?.toString(),
       allowComments: map['allowComments'] != false,
       allowReposts: map['allowReposts'] != false,
+      allowRemix: map['allowRemix'] != false,
       hideLikeCount: map['hideLikeCount'] == true,
       bigTextBold: map['bigTextBold'] == true,
       bigTextItalic: map['bigTextItalic'] == true,
@@ -229,6 +232,7 @@ class ReelPost {
       if (repostNote != null) 'repostNote': repostNote,
       'allowComments': allowComments,
       'allowReposts': allowReposts,
+      'allowRemix': allowRemix,
       'hideLikeCount': hideLikeCount,
       'bigTextBold': bigTextBold,
       'bigTextItalic': bigTextItalic,
@@ -259,6 +263,7 @@ class ReelPost {
     String? repostNote,
     bool? allowComments,
     bool? allowReposts,
+    bool? allowRemix,
   }) {
     return ReelPost(
       id: id,
@@ -294,6 +299,7 @@ class ReelPost {
       repostNote: repostNote ?? this.repostNote,
       allowComments: allowComments ?? this.allowComments,
       allowReposts: allowReposts ?? this.allowReposts,
+      allowRemix: allowRemix ?? this.allowRemix,
       hideLikeCount: hideLikeCount,
       bigTextBold: bigTextBold,
       bigTextItalic: bigTextItalic,

@@ -1708,10 +1708,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
         final selfNorm = me.uid.trim().toLowerCase();
 
         // Deduplicate 1:1 conversations strictly by peer UID (keep the most recently updated)
+        final nowFallback = DateTime.now();
         final rawSortedConvs = List<ChatConversation>.from(_conversations)
           ..sort((a, b) {
-            final ta = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+            final ta = a.updatedAt ?? nowFallback;
+            final tb = b.updatedAt ?? nowFallback;
             return tb.compareTo(ta);
           });
         final seenPeerConvKeys = <String>{};
@@ -1746,8 +1747,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
           final aPinned = aPeer.isNotEmpty && _pinnedFriendIds.contains(aPeer);
           final bPinned = bPeer.isNotEmpty && _pinnedFriendIds.contains(bPeer);
           if (aPinned != bPinned) return aPinned ? -1 : 1;
-          final ta = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final ta = a.updatedAt ?? nowFallback;
+          final tb = b.updatedAt ?? nowFallback;
           return tb.compareTo(ta);
         });
 

@@ -154,15 +154,6 @@ class AuthService {
       targetEmail = foundDoc.email.isNotEmpty
           ? foundDoc.email
           : '$cleanUser@ennvo.app';
-    } else {
-      final q = await _db
-          .collection('users')
-          .where('email', isEqualTo: trimmed.toLowerCase())
-          .limit(1)
-          .get();
-      if (q.docs.isNotEmpty) {
-        foundDoc = EnnvoUser.fromDoc(q.docs.first);
-      }
     }
 
     try {
@@ -214,6 +205,19 @@ class AuthService {
       }
       return user;
     } on FirebaseAuthException catch (e) {
+      if (foundDoc == null && trimmed.contains('@')) {
+        try {
+          final q = await _db
+              .collection('users')
+              .where('email', isEqualTo: trimmed.toLowerCase())
+              .limit(1)
+              .get()
+              .timeout(const Duration(seconds: 3));
+          if (q.docs.isNotEmpty) {
+            foundDoc = EnnvoUser.fromDoc(q.docs.first);
+          }
+        } catch (_) {}
+      }
       if (foundDoc != null && (!foundDoc.hasPassword || foundDoc.authProvider == 'google')) {
         throw Exception('This account was created with Google. Please tap "Continue with Google".');
       }

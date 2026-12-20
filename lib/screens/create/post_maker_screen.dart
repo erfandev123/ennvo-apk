@@ -11,6 +11,7 @@ import '../../services/audio_playback_service.dart';
 import '../../services/drafts_and_songs_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/media_upload_service.dart';
+import '../../services/song_lab_service.dart';
 import '../../services/upload_progress_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
@@ -89,6 +90,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
   String _privacy = 'public';
   bool _allowComments = true;
   bool _allowReposts = true;
+  bool _allowRemix = true;
   bool _hideLikeCount = false;
 
   String? _songTitle;
@@ -583,6 +585,20 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
                       setSheetState(() {});
                     },
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Allow Song Remix', style: TextStyle(color: fg, fontSize: 14)),
+                    subtitle: Text(
+                      'Let others use audio from this post in Reels & Stories',
+                      style: TextStyle(color: muted, fontSize: 11.5),
+                    ),
+                    value: _allowRemix,
+                    activeColor: EnnvoColors.primaryBlue,
+                    onChanged: (v) {
+                      setState(() => _allowRemix = v);
+                      setSheetState(() {});
+                    },
+                  ),
                 ],
               ),
             ),
@@ -626,6 +642,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     final snapFeeling = _feeling;
     final snapAllowComments = _allowComments;
     final snapAllowReposts = _allowReposts;
+    final snapAllowRemix = _allowRemix;
     final snapHideLikeCount = _hideLikeCount;
     final snapBigBold = _bigTextBold;
     final snapBigItalic = _bigTextItalic;
@@ -664,6 +681,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         feeling: snapFeeling,
         allowComments: snapAllowComments,
         allowReposts: snapAllowReposts,
+        allowRemix: snapAllowRemix,
         hideLikeCount: snapHideLikeCount,
         bigTextBold: snapBigBold,
         bigTextItalic: snapBigItalic,
@@ -724,6 +742,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
     required String? feeling,
     required bool allowComments,
     required bool allowReposts,
+    required bool allowRemix,
     required bool hideLikeCount,
     required bool bigTextBold,
     required bool bigTextItalic,
@@ -802,7 +821,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         currentCategory: category,
       );
 
-      await FeedService.instance.createPost(
+      final createdPostId = await FeedService.instance.createPost(
         user: user,
         text: text,
         type: 'post',
@@ -819,12 +838,29 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
         feeling: feeling,
         allowComments: allowComments,
         allowReposts: allowReposts,
+        allowRemix: allowRemix,
         hideLikeCount: hideLikeCount,
         bigTextBold: isBig ? bigTextBold : false,
         bigTextItalic: isBig ? bigTextItalic : false,
         bigTextAlign: isBig ? bigTextAlign : 'center',
         bigTextScale: isBig ? bigTextScale : 1.0,
       );
+
+      final autoAudioUrl = (songUrl != null && songUrl.isNotEmpty) ? songUrl : (videoUrl ?? '');
+      if (hasVideo && autoAudioUrl.isNotEmpty) {
+        unawaited(
+          SongLabService.instance.autoPublishSongFromMedia(
+            author: user,
+            audioOrVideoUrl: autoAudioUrl,
+            sourcePostId: createdPostId ?? '',
+            sourcePostType: 'post',
+            songTitle: songTitle,
+            songArtist: songArtist,
+            coverUrl: uploadedThumb,
+            allowRemix: allowRemix,
+          ),
+        );
+      }
 
       UploadProgressService.instance.complete(uploadId, label: 'Post published!');
     } catch (e) {
@@ -851,6 +887,7 @@ class _PostMakerScreenState extends State<PostMakerScreen> {
               feeling: feeling,
               allowComments: allowComments,
               allowReposts: allowReposts,
+              allowRemix: allowRemix,
               hideLikeCount: hideLikeCount,
               bigTextBold: bigTextBold,
               bigTextItalic: bigTextItalic,

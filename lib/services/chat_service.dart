@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/chat_models.dart';
@@ -8,7 +9,6 @@ import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
 import 'auth_service.dart';
-import 'push_gateway_service.dart';
 import 'user_service.dart';
 
 class ChatService {
@@ -159,9 +159,10 @@ class ChatService {
         .snapshots()
         .map((snap) {
       final list = snap.docs.map(ChatConversation.fromDoc).toList();
+      final nowFallback = DateTime.now();
       list.sort((a, b) {
-        final ta = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final tb = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final ta = a.updatedAt ?? nowFallback;
+        final tb = b.updatedAt ?? nowFallback;
         return tb.compareTo(ta);
       });
       _recordRecentPeers(list, userId);
@@ -261,11 +262,13 @@ class ChatService {
         .collection('conversations')
         .doc(conversationId)
         .collection('messages')
-        .orderBy('createdAt', descending: false)
+        .orderBy('createdAt', descending: true)
         .limit(150)
         .snapshots()
         .map((snap) {
-      final list = snap.docs.map(ChatMessage.fromDoc).toList();
+      final list = sortChatMessagesAscending(
+        snap.docs.map(ChatMessage.fromDoc).toList(),
+      );
       _saveCachedMessages(conversationId, list);
       return list;
     });
@@ -290,7 +293,9 @@ class ChatService {
       );
     }
 
-    await AuthService.instance.ensureFirebaseAuthSession();
+    if (FirebaseAuth.instance.currentUser == null) {
+      await AuthService.instance.ensureFirebaseAuthSession();
+    }
 
     final cached = await loadCachedConversations(currentUser.uid);
     for (final conv in cached) {
@@ -408,7 +413,9 @@ class ChatService {
     final clean = content.trim();
     if (clean.isEmpty && mediaUrl == null && albumUrls.isEmpty && postId == null) return;
 
-    await AuthService.instance.ensureFirebaseAuthSession();
+    if (FirebaseAuth.instance.currentUser == null) {
+      await AuthService.instance.ensureFirebaseAuthSession();
+    }
 
     final effectiveRecipient = recipientId.trim().isNotEmpty
         ? recipientId.trim()
@@ -533,24 +540,12 @@ class ChatService {
       }
     }
 
-    // Write message and update conversation preview/unread concurrently for near-zero lag
+    // Write message and update conversation preview/unread concurrently for near-zero lag;
+    // Firebase Cloud Functions triggers instant high-priority FCM push directly from Firestore.
     await Future.wait([
       msgRef.set(msgPayload).timeout(const Duration(seconds: 7)),
       upsertConvDoc(),
     ]);
-
-    // Non-blocking remote push wakeup (WhatsApp-style: body = message text only)
-    for (final rid in recipientIdsForUnread) {
-      PushGatewayService.instance.notifyUser(
-        targetUserId: rid,
-        type: 'message',
-        title: sender.name,
-        body: preview,
-        messageType: type,
-        avatar: sender.avatar,
-        convId: conversationId,
-      );
-    }
   }
 
   String _inferDirectPeerId(String conversationId, String myUid) {
@@ -866,7 +861,9 @@ class ChatService {
       );
     }
 
-    await AuthService.instance.ensureFirebaseAuthSession();
+    if (FirebaseAuth.instance.currentUser == null) {
+      await AuthService.instance.ensureFirebaseAuthSession();
+    }
 
     final ref = _db.collection('conversations').doc();
     final lastMsg = '${currentUser.name} created $cleanName';
@@ -1035,7 +1032,9 @@ class ChatService {
     if (isUserBlockedBetween(liveMe, livePeer)) {
       throw Exception('Cannot call a blocked user.');
     }
-    await AuthService.instance.ensureFirebaseAuthSession();
+    if (FirebaseAuth.instance.currentUser == null) {
+      await AuthService.instance.ensureFirebaseAuthSession();
+    }
 
     final docRef = _db.collection('calls').doc();
     final call = CallSession(
@@ -1054,18 +1053,6 @@ class ChatService {
       'receiverName': recipient.name,
       'receiverAvatar': recipient.avatar,
     }).timeout(const Duration(seconds: 8));
-
-    PushGatewayService.instance.notifyUser(
-      targetUserId: recipient.uid,
-      type: 'call',
-      name: caller.name,
-      title: caller.name,
-      body: isVideo ? 'Incoming video call...' : 'Incoming voice call...',
-      avatar: caller.avatar,
-      callType: isVideo ? 'video' : 'audio',
-      callId: docRef.id,
-      convId: conversationId,
-    );
     return docRef.id;
   }
 

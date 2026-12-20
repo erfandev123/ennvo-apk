@@ -22,6 +22,7 @@ import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../create/post_maker_screen.dart';
 import '../create/reel_story_studio_screen.dart';
+import '../music/song_lab_screen.dart';
 import '../search/search_screen.dart';
 import 'story_viewer_screen.dart';
 
@@ -64,6 +65,8 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   bool _routeVisible = true;
   String? _focusedPostId;
   Timer? _focusDebounce;
+  List<ReelPost> _rankedPostsCache = const [];
+  int _rankedCacheSig = -1;
 
   @override
   void initState() {
@@ -111,6 +114,8 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
         _stories = [];
         _followingIds = {};
         _focusedPostId = null;
+        _rankedPostsCache = const [];
+        _rankedCacheSig = -1;
         _visibleCount = 8;
         _loading = true;
       });
@@ -335,16 +340,32 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       }
       return true;
     }).toList();
-    final unhidden = _posts
-        .where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private')
-        .toList();
-    final allVisible = rankFeedPosts(
-      posts: unhidden,
-      viewer: widget.currentUser,
-      followingIds: _followingIds,
-      liveUsers: liveUsers,
-      filterSensitive: AppPrefsService.instance.sensitiveFilter,
+    final sensitiveFilter = AppPrefsService.instance.sensitiveFilter;
+    final rankSig = Object.hash(
+      identityHashCode(_posts),
+      _posts.length,
+      _followingIds.length,
+      _hiddenIds.length,
+      identityHashCode(liveUsers),
+      liveUsers.length,
+      widget.currentUser.uid,
+      widget.currentUser.blockedUserIds.length,
+      sensitiveFilter,
     );
+    if (_rankedCacheSig != rankSig) {
+      final unhidden = _posts
+          .where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private')
+          .toList();
+      _rankedPostsCache = rankFeedPosts(
+        posts: unhidden,
+        viewer: widget.currentUser,
+        followingIds: _followingIds,
+        liveUsers: liveUsers,
+        filterSensitive: sensitiveFilter,
+      );
+      _rankedCacheSig = rankSig;
+    }
+    final allVisible = _rankedPostsCache;
     final visiblePosts = allVisible.take(_visibleCount).toList();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -409,6 +430,32 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                       ),
                     ),
                     actions: [
+                      IconButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => SongLabScreen(
+                                currentUser: widget.currentUser,
+                                onOpenProfile: widget.onOpenProfile,
+                                onRequireAccount: () =>
+                                    widget.onRequireAccount?.call('upload songs and create reels'),
+                              ),
+                            ),
+                          );
+                        },
+                        tooltip: 'Song Lab',
+                        icon: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.1)
+                                : Colors.white.withValues(alpha: 0.72),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.music_note_rounded, color: fg, size: 20),
+                        ),
+                      ),
                       Padding(
                         padding: const EdgeInsets.only(right: 10),
                         child: IconButton(

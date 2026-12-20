@@ -336,8 +336,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _suggestedStickers = const [];
     });
 
+    final tempId = 'local_${DateTime.now().millisecondsSinceEpoch}';
     final temp = ChatMessage(
-      id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+      id: tempId,
+      clientMessageId: tempId,
       senderId: widget.currentUser.uid,
       type: type,
       content: content,
@@ -1119,14 +1121,22 @@ class _ChatScreenState extends State<ChatScreen> {
                           : (snapshot.connectionState == ConnectionState.waiting
                               ? _cachedMessages
                               : (snapshot.data ?? const <ChatMessage>[]));
-                      final remoteKeys = remote.map((m) => '${m.senderId}:${m.type}:${m.content}').toSet();
-                      final pending = _optimistic
-                          .where((o) => !remoteKeys.contains('${o.senderId}:${o.type}:${o.content}'))
-                          .toList();
-                      final messages = [...remote, ...pending]
-                          .where((m) => !m.deletedFor.contains(widget.currentUser.uid))
-                          .toList();
+                      final reconciled = reconcileOptimisticMessages(
+                        remote: remote,
+                        optimistic: _optimistic,
+                      );
+                      final messages = sortChatMessagesAscending(
+                        reconciled
+                            .where((m) => !m.deletedFor.contains(widget.currentUser.uid))
+                            .toList(),
+                      );
+                      final prevCount = _latestMessages.length;
                       _latestMessages = messages;
+                      if (messages.length > prevCount &&
+                          _scrollCtrl.hasClients &&
+                          (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels) < 160) {
+                        _scrollToBottom();
+                      }
 
                       if (snapshot.hasData && snapshot.data!.isNotEmpty) {
                         final liveRemote = snapshot.data!;

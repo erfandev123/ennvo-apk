@@ -4,6 +4,7 @@ import 'dart:ui';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
+import '../models/song_track.dart';
 import '../services/drafts_and_songs_service.dart';
 import '../services/reels_service.dart';
 import '../services/sticker_service.dart';
@@ -333,6 +334,12 @@ String formatActivityBody({
       return 'liked your repost';
     case 'repost_reply':
       return 'replied to your repost';
+    case 'song_like':
+      return 'liked your song';
+    case 'song_comment':
+      return content.trim().isNotEmpty
+          ? 'commented on your song: ${content.trim()}'
+          : 'commented on your song';
     case 'follow':
       return 'started following you';
     default:
@@ -1319,4 +1326,146 @@ Map<String, String> decodeActivityNotificationPayload(String raw) {
     'postMedia': safeGet(8),
   };
 }
+
+String encodeSongNotificationPayload({
+  required String songId,
+  String commentId = '',
+}) {
+  return 'song:${Uri.encodeComponent(songId.trim())}|${Uri.encodeComponent(commentId.trim())}';
+}
+
+Map<String, String> decodeSongNotificationPayload(String raw) {
+  final stripped = raw.startsWith('song:') ? raw.substring(5) : raw;
+  final parts = stripped.split('|');
+  String safeGet(int i) {
+    if (i >= parts.length) return '';
+    try {
+      return Uri.decodeComponent(parts[i]);
+    } catch (_) {
+      return parts[i];
+    }
+  }
+
+  return {
+    'songId': safeGet(0),
+    'commentId': safeGet(1),
+  };
+}
+
+/// Sorts messages oldest -> newest while keeping null serverTimestamp local pending
+/// writes strictly at the end (newest) so sent messages never jump backwards.
+List<ChatMessage> sortChatMessagesAscending(List<ChatMessage> messages) {
+  final fallbackBase = DateTime.now().millisecondsSinceEpoch;
+  final indexed = messages.asMap().entries.toList();
+  indexed.sort((a, b) {
+    final ta = a.value.createdAt?.millisecondsSinceEpoch ?? (fallbackBase + 100000 + a.key);
+    final tb = b.value.createdAt?.millisecondsSinceEpoch ?? (fallbackBase + 100000 + b.key);
+    if (ta != tb) return ta.compareTo(tb);
+    return a.key.compareTo(b.key);
+  });
+  return indexed.map((e) => e.value).toList();
+}
+
+/// Reconciles optimistic local messages against remote Firestore snapshots using both
+/// doc ID / clientMessageId and content signature fallback so sent messages never stall
+/// in "Sending" status or appear twice.
+List<ChatMessage> reconcileOptimisticMessages({
+  required List<ChatMessage> remote,
+  required List<ChatMessage> optimistic,
+}) {
+  if (optimistic.isEmpty) return remote;
+  final remoteIds = <String>{};
+  final remoteClientIds = <String>{};
+  final remoteSigs = <String>{};
+  for (final m in remote) {
+    if (m.id.isNotEmpty) remoteIds.add(m.id);
+    final cid = (m.clientMessageId ?? '').trim();
+    if (cid.isNotEmpty) remoteClientIds.add(cid);
+    remoteSigs.add('${m.senderId}:${m.type}:${m.content}:${m.mediaUrl ?? ''}');
+  }
+
+  final pending = <ChatMessage>[];
+  for (final o in optimistic) {
+    final oid = o.id.trim();
+    final ocid = (o.clientMessageId ?? '').trim();
+    final sig = '${o.senderId}:${o.type}:${o.content}:${o.mediaUrl ?? ''}';
+    final matched = (oid.isNotEmpty && (remoteIds.contains(oid) || remoteClientIds.contains(oid))) ||
+        (ocid.isNotEmpty && (remoteIds.contains(ocid) || remoteClientIds.contains(ocid))) ||
+        (o.status != 'failed' && remoteSigs.contains(sig));
+    if (!matched) {
+      pending.add(o);
+    }
+  }
+  if (pending.isEmpty) return remote;
+  return [...remote, ...pending];
+}
+
+/// Controls whether a song/video audio track can be remixed/used in Reels/Stories.
+/// Creators can restrict remixing (`allowRemix: false`), while always retaining
+/// full access to their own original track.
+bool canRemixSong({
+  required bool allowRemix,
+  required String ownerId,
+  required String viewerId,
+}) {
+  if (allowRemix) return true;
+  final owner = ownerId.trim();
+  final viewer = viewerId.trim();
+  if (owner.isNotEmpty && viewer.isNotEmpty && owner == viewer) return true;
+  return false;
+}
+
+/// Filters and ranks Song Lab tracks by tab (`trending` | `for_you` | `following` | `my_songs`)
+/// and live search query.
+List<EnnvoSongTrack> filterAndSortSongLabTracks({
+  required List<EnnvoSongTrack> tracks,
+  required String tab,
+  required String viewerId,
+  Set<String> followingIds = const {},
+  String query = '',
+}) {
+  final q = query.trim().toLowerCase();
+  final normalizedTab = tab.trim().toLowerCase();
+
+  var filtered = tracks.where((t) {
+    if (normalizedTab == 'following') {
+      if (t.authorId.isEmpty || (!followingIds.contains(t.authorId) && t.authorId != viewerId)) {
+        return false;
+      }
+    } else if (normalizedTab == 'my_songs') {
+      if (viewerId.isEmpty || t.authorId != viewerId) {
+        return false;
+      }
+    }
+    if (q.isNotEmpty) {
+      final hay = '${t.title} ${t.artist} ${t.authorName} ${t.category}'.toLowerCase();
+      if (!hay.contains(q)) return false;
+    }
+    return true;
+  }).toList();
+
+  filtered.sort((a, b) {
+    if (normalizedTab == 'my_songs') {
+      final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
+      final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
+      return tb.compareTo(ta);
+    }
+    if (normalizedTab == 'for_you') {
+      final aFollow = followingIds.contains(a.authorId) ? 180.0 : 0.0;
+      final bFollow = followingIds.contains(b.authorId) ? 180.0 : 0.0;
+      final sa = aFollow + (a.likesCount * 2.0) + (a.usesCount * 3.2) + (a.commentsCount * 1.5);
+      final sb = bFollow + (b.likesCount * 2.0) + (b.usesCount * 3.2) + (b.commentsCount * 1.5);
+      return sb.compareTo(sa);
+    }
+    final sa = (a.usesCount * 3.5) + (a.likesCount * 2.2) + (a.commentsCount * 1.4);
+    final sb = (b.usesCount * 3.5) + (b.likesCount * 2.2) + (b.commentsCount * 1.4);
+    if (sa != sb) return sb.compareTo(sa);
+    final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
+    final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
+    return tb.compareTo(ta);
+  });
+
+  return filtered;
+}
+
 

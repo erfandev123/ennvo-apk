@@ -596,9 +596,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _openReelsViewer(List<ReelPost> reels, int index) {
+  Future<void> _openReelsViewer(List<ReelPost> reels, int index) async {
     if (reels.isEmpty) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReelsScreen(
           currentUser: widget.currentUser,
@@ -609,6 +609,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ),
     );
+    if (mounted) {
+      unawaited(_load());
+    }
   }
 
   Future<void> _setPostPrivacy(ReelPost post, String privacy) async {
@@ -2524,24 +2527,56 @@ class _ReelGridTile extends StatelessWidget {
                     begin: Alignment.bottomCenter,
                     end: Alignment.topCenter,
                     colors: [
-                      Colors.black.withValues(alpha: 0.72),
+                      Colors.black.withValues(alpha: 0.78),
                       Colors.transparent,
                     ],
                   ),
                 ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Icon(Icons.play_arrow_outlined, color: Colors.white, size: 15),
-                    const SizedBox(width: 2.5),
-                    Text(
-                      formatCompactCount(reel.viewsCount),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.15,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.play_arrow_outlined, color: Colors.white, size: 13.5),
+                        const SizedBox(width: 2),
+                        Text(
+                          formatCompactCount(reel.viewsCount),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!reel.hideLikeCount || reel.authorId == UserService.instance.currentUid) ...[
+                          const Icon(Icons.favorite_rounded, color: Colors.white, size: 11.5),
+                          const SizedBox(width: 2),
+                          Text(
+                            formatCompactCount(reel.likesCount),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        const Icon(Icons.repeat_rounded, color: Colors.white, size: 12),
+                        const SizedBox(width: 2),
+                        Text(
+                          formatCompactCount(reel.repostsCount),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

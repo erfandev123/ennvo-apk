@@ -16,6 +16,7 @@ class StoryItem {
   final String? songTitle;
   final String? songArtist;
   final String? songUrl;
+  final bool allowRemix;
   final int viewsCount;
   final DateTime? createdAt;
   final DateTime? expiresAt;
@@ -36,6 +37,7 @@ class StoryItem {
     this.songTitle,
     this.songArtist,
     this.songUrl,
+    this.allowRemix = true,
     this.viewsCount = 0,
     this.createdAt,
     this.expiresAt,
@@ -89,6 +91,7 @@ class StoryItem {
       songTitle: map['songTitle']?.toString(),
       songArtist: map['songArtist']?.toString(),
       songUrl: map['songUrl']?.toString(),
+      allowRemix: map['allowRemix'] != false,
       viewsCount: _parseInt(map['viewsCount']),
       createdAt: _parseTs(map['createdAt']),
       expiresAt: _parseTs(map['expiresAt']),
@@ -125,6 +128,7 @@ class StoryItem {
         if (songTitle != null) 'songTitle': songTitle,
         if (songArtist != null) 'songArtist': songArtist,
         if (songUrl != null) 'songUrl': songUrl,
+        'allowRemix': allowRemix,
         'viewsCount': viewsCount,
         'createdAt': createdAt?.millisecondsSinceEpoch,
         'expiresAt': expiresAt?.millisecondsSinceEpoch,

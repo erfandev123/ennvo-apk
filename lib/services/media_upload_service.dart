@@ -7,7 +7,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/discovery_logic.dart';
-import 'push_gateway_service.dart';
 
 /// High-scale, multi-path media upload engine for Ennvo Android.
 /// 1. Cloudflare R2 Presigned PUT (automatically detects & skips broken empty-CRC32 URLs)
@@ -37,7 +36,6 @@ class EnnvoMediaUploadService {
         final cached = prefs.getString(_prefApiBaseKey);
         if (cached != null && cached.startsWith('http')) {
           _cachedBaseUrl = cached;
-          PushGatewayService.instance.setApiBaseUrl(cached);
         }
         final snap = await FirebaseFirestore.instance
             .collection('appConfig')
@@ -47,7 +45,6 @@ class EnnvoMediaUploadService {
         final remoteBase = (snap.data()?['apiBaseUrl'] ?? '').toString().trim();
         if (remoteBase.startsWith('http')) {
           _cachedBaseUrl = remoteBase;
-          PushGatewayService.instance.setApiBaseUrl(remoteBase);
           await prefs.setString(_prefApiBaseKey, remoteBase);
         }
       } catch (_) {

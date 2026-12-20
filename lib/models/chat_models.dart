@@ -275,6 +275,7 @@ class ChatMessage {
   final DateTime? createdAt;
   final DateTime? editedAt;
   final List<String> deletedFor;
+  final String? clientMessageId;
   final String status;
   final List<String> deliveredTo;
   final List<String> seenBy;
@@ -302,6 +303,7 @@ class ChatMessage {
     this.createdAt,
     this.editedAt,
     this.deletedFor = const [],
+    this.clientMessageId,
     this.status = 'sent',
     this.deliveredTo = const [],
     this.seenBy = const [],
@@ -358,6 +360,7 @@ class ChatMessage {
       createdAt: ChatConversation._parseTs(map['createdAt']),
       editedAt: ChatConversation._parseTs(map['editedAt']),
       deletedFor: deletedFor,
+      clientMessageId: map['clientMessageId']?.toString(),
       status: (map['status'] ?? 'sent').toString(),
       deliveredTo: deliveredTo,
       seenBy: seenBy,
@@ -391,6 +394,7 @@ class ChatMessage {
         'createdAt': createdAt?.millisecondsSinceEpoch,
         if (editedAt != null) 'editedAt': editedAt!.millisecondsSinceEpoch,
         if (deletedFor.isNotEmpty) 'deletedFor': deletedFor,
+        if (clientMessageId != null && clientMessageId!.isNotEmpty) 'clientMessageId': clientMessageId,
         'status': status,
         if (deliveredTo.isNotEmpty) 'deliveredTo': deliveredTo,
         if (seenBy.isNotEmpty) 'seenBy': seenBy,

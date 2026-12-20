@@ -116,6 +116,16 @@ class EnnvoAudioPlaybackService {
     } catch (_) {}
   }
 
+  Future<void> seek(Duration pos) async {
+    try {
+      final dur = duration.value;
+      final maxMs = dur.inMilliseconds > 0 ? dur.inMilliseconds : pos.inMilliseconds;
+      final clamped = Duration(milliseconds: pos.inMilliseconds.clamp(0, maxMs));
+      await _player.seek(clamped);
+      position.value = clamped;
+    } catch (_) {}
+  }
+
   Future<void> stopIfOwned(String ownerId) async {
     if (ownerId.isEmpty || _activeOwnerId != ownerId) return;
     await stop();

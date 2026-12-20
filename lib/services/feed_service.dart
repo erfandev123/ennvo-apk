@@ -7,7 +7,6 @@ import '../models/reel_post.dart';
 import '../models/story_item.dart';
 import '../utils/discovery_logic.dart';
 import 'media_upload_service.dart';
-import 'push_gateway_service.dart';
 
 class FeedService {
   FeedService._();
@@ -265,7 +264,7 @@ class FeedService {
     }
   }
 
-  Future<void> createPost({
+  Future<String?> createPost({
     required EnnvoUser user,
     required String text,
     required String type,
@@ -282,6 +281,7 @@ class FeedService {
     String? feeling,
     bool allowComments = true,
     bool allowReposts = true,
+    bool allowRemix = true,
     bool hideLikeCount = false,
     bool bigTextBold = false,
     bool bigTextItalic = false,
@@ -289,7 +289,7 @@ class FeedService {
     double bigTextScale = 1.0,
     double? mediaAspectRatio,
   }) async {
-    if (user.isDemo) return;
+    if (user.isDemo) return null;
     final cleanText = text.trim();
     if (cleanText.isEmpty && mediaUrls.isEmpty) {
       throw Exception('Write something or add a photo/video first');
@@ -301,7 +301,7 @@ class FeedService {
       currentCategory: category,
     );
 
-    await _db.collection('posts').add({
+    final docRef = await _db.collection('posts').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorUsername': user.username,
@@ -325,6 +325,7 @@ class FeedService {
       if (feeling != null && feeling.trim().isNotEmpty) 'feeling': feeling.trim(),
       'allowComments': allowComments,
       'allowReposts': allowReposts,
+      'allowRemix': allowRemix,
       'hideLikeCount': hideLikeCount,
       if (bigTextBold) 'bigTextBold': true,
       if (bigTextItalic) 'bigTextItalic': true,
@@ -341,9 +342,10 @@ class FeedService {
     await _db.collection('users').doc(user.uid).set({
       'postsCount': FieldValue.increment(1),
     }, SetOptions(merge: true));
+    return docRef.id;
   }
 
-  Future<void> createStory({
+  Future<String?> createStory({
     required EnnvoUser user,
     required String text,
     String mediaUrl = '',
@@ -355,8 +357,9 @@ class FeedService {
     String? songUrl,
     String? location,
     List<String> mentions = const [],
+    bool allowRemix = true,
   }) async {
-    if (user.isDemo) return;
+    if (user.isDemo) return null;
     final cleanText = text.trim();
     if (cleanText.isEmpty && mediaUrl.trim().isEmpty) {
       throw Exception('Add a photo, video, or caption for your story');
@@ -371,7 +374,7 @@ class FeedService {
                 ? 'video'
                 : 'image');
 
-    await _db.collection('stories').add({
+    final docRef = await _db.collection('stories').add({
       'authorId': user.uid,
       'authorName': user.name,
       'authorAvatar': user.avatar,
@@ -388,9 +391,11 @@ class FeedService {
       if (songUrl != null && songUrl.trim().isNotEmpty) 'songUrl': songUrl.trim(),
       if (location != null && location.trim().isNotEmpty) 'location': location.trim(),
       if (mentions.isNotEmpty) 'mentions': mentions,
+      'allowRemix': allowRemix,
       'createdAt': FieldValue.serverTimestamp(),
       'expiresAt': Timestamp.fromDate(expires),
     });
+    return docRef.id;
   }
 
   Future<void> deleteStory({required String storyId, required EnnvoUser user}) async {
@@ -534,8 +539,7 @@ class FeedService {
           ? story.thumbnailUrl!.trim()
           : story.mediaUrl.trim();
       unawaited(
-        _db.collection('notifications').add({
-          'recipientId': story.authorId,
+        _db.collection('notifications').doc(story.authorId).collection('items').add({
           'actorId': author.uid,
           'actorName': author.name,
           'actorAvatar': author.avatar,
@@ -544,18 +548,10 @@ class FeedService {
           'targetType': 'story',
           'postId': story.id,
           if (previewMedia.isNotEmpty) 'postMedia': previewMedia,
-          'message': clean,
-          'read': false,
+          'content': clean,
+          'isRead': false,
           'createdAt': FieldValue.serverTimestamp(),
         }),
-      );
-      PushGatewayService.instance.notifyUser(
-        targetUserId: story.authorId,
-        type: 'activity',
-        title: author.name,
-        body: 'replied to your story: $clean',
-        avatar: author.avatar,
-        url: '/stories',
       );
     }
   }
@@ -612,8 +608,7 @@ class FeedService {
               ? story.thumbnailUrl!.trim()
               : story.mediaUrl.trim();
           unawaited(
-            _db.collection('notifications').add({
-              'recipientId': story.authorId,
+            _db.collection('notifications').doc(story.authorId).collection('items').add({
               'actorId': user.uid,
               'actorName': user.name,
               'actorAvatar': user.avatar,
@@ -622,17 +617,10 @@ class FeedService {
               'targetType': 'story',
               'postId': story.id,
               if (previewMedia.isNotEmpty) 'postMedia': previewMedia,
-              'read': false,
+              'content': 'liked your story',
+              'isRead': false,
               'createdAt': FieldValue.serverTimestamp(),
             }),
-          );
-          PushGatewayService.instance.notifyUser(
-            targetUserId: story.authorId,
-            type: 'activity',
-            title: user.name,
-            body: 'liked your story',
-            avatar: user.avatar,
-            url: '/stories',
           );
         }
       }
