@@ -62,6 +62,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<ChatMessage> _latestMessages = const [];
 
   late ChatConversation _conv;
+  late Stream<List<ChatMessage>> _messagesStream;
   EnnvoUser? _peerUser;
   bool _followsPeer = false;
   bool _peerFollowsMe = false;
@@ -84,7 +85,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Timer? _recordTimer;
   Timer? _ampTimer;
   Timer? _typingTimer;
+  Timer? _stickerDebounce;
   bool _isTypingLocal = false;
+  int _lastTypingSentMs = 0;
   String _lastDeliveredSyncKey = '';
   String _lastSeenSyncKey = '';
   final List<double> _voiceLevels = List<double>.filled(20, 0.22);
@@ -105,6 +108,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _conv = widget.conversation;
+    _messagesStream = ChatService.instance.subscribeMessages(_conv.id);
     InAppNotificationService.instance.setActiveConversation(_conv.id);
     ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
     _hydrateCachedMessages();
@@ -171,23 +175,27 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onTextChanged() {
     final text = _msgCtrl.text;
     _handleTypingSignal(text);
-    final catalog = _allStickers.isNotEmpty ? _allStickers : EnnvoStickerService.builtInStickers;
-    final suggestions = text.trim().isEmpty
-        ? const <EnnvoStickerItem>[]
-        : matchStickersForInput(text, catalog, maxResults: 8);
-    if (!mounted) return;
-    if (suggestions.length != _suggestedStickers.length ||
-        (suggestions.isNotEmpty && _suggestedStickers.isNotEmpty && suggestions.first.id != _suggestedStickers.first.id)) {
-      setState(() => _suggestedStickers = suggestions);
-    } else if (suggestions.isEmpty && _suggestedStickers.isNotEmpty) {
-      setState(() => _suggestedStickers = const []);
-    }
+    _stickerDebounce?.cancel();
+    _stickerDebounce = Timer(const Duration(milliseconds: 75), () {
+      if (!mounted) return;
+      final catalog = _allStickers.isNotEmpty ? _allStickers : EnnvoStickerService.builtInStickers;
+      final suggestions = text.trim().isEmpty
+          ? const <EnnvoStickerItem>[]
+          : matchStickersForInput(text, catalog, maxResults: 8);
+      if (suggestions.length != _suggestedStickers.length ||
+          (suggestions.isNotEmpty && _suggestedStickers.isNotEmpty && suggestions.first.id != _suggestedStickers.first.id)) {
+        setState(() => _suggestedStickers = suggestions);
+      } else if (suggestions.isEmpty && _suggestedStickers.isNotEmpty) {
+        setState(() => _suggestedStickers = const []);
+      }
+    });
   }
 
   void _handleTypingSignal(String rawText) {
     if (!AppPrefsService.instance.typingIndicators) {
       if (_isTypingLocal) {
         _isTypingLocal = false;
+        _lastTypingSentMs = 0;
         ChatService.instance.setTypingStatus(
           conversationId: _conv.id,
           userId: widget.currentUser.uid,
@@ -201,6 +209,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _typingTimer?.cancel();
       if (_isTypingLocal) {
         _isTypingLocal = false;
+        _lastTypingSentMs = 0;
         ChatService.instance.setTypingStatus(
           conversationId: _conv.id,
           userId: widget.currentUser.uid,
@@ -209,8 +218,11 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       return;
     }
-    if (!_isTypingLocal) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!_isTypingLocal ||
+        shouldRefreshTypingHeartbeat(lastSentMs: _lastTypingSentMs, nowMs: nowMs)) {
       _isTypingLocal = true;
+      _lastTypingSentMs = nowMs;
       ChatService.instance.setTypingStatus(
         conversationId: _conv.id,
         userId: widget.currentUser.uid,
@@ -218,9 +230,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
     _typingTimer?.cancel();
-    _typingTimer = Timer(const Duration(milliseconds: 2400), () {
+    _typingTimer = Timer(const Duration(milliseconds: 1800), () {
       if (_isTypingLocal) {
         _isTypingLocal = false;
+        _lastTypingSentMs = 0;
         ChatService.instance.setTypingStatus(
           conversationId: _conv.id,
           userId: widget.currentUser.uid,
@@ -234,8 +247,10 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     InAppNotificationService.instance.setActiveConversation(null);
     _typingTimer?.cancel();
+    _stickerDebounce?.cancel();
     if (_isTypingLocal) {
       _isTypingLocal = false;
+      _lastTypingSentMs = 0;
       ChatService.instance.setTypingStatus(
         conversationId: _conv.id,
         userId: widget.currentUser.uid,
@@ -336,7 +351,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _suggestedStickers = const [];
     });
 
-    final tempId = 'local_${DateTime.now().millisecondsSinceEpoch}';
+    final tempId = 'msg_${DateTime.now().microsecondsSinceEpoch}_${widget.currentUser.uid.hashCode.abs().toRadixString(36)}';
     final temp = ChatMessage(
       id: tempId,
       clientMessageId: tempId,
@@ -358,6 +373,7 @@ class _ChatScreenState extends State<ChatScreen> {
       createdAt: DateTime.now(),
       status: 'sending',
     );
+    _lastTypingSentMs = 0;
     setState(() => _optimistic.add(temp));
     _scrollToBottom();
 
@@ -381,6 +397,32 @@ class _ChatScreenState extends State<ChatScreen> {
         replyToSender: temp.replyToSender,
         replyToType: replySnapshot?.type,
       );
+      if (mounted) {
+        setState(() {
+          final idx = _optimistic.indexWhere((o) => o.id == temp.id);
+          if (idx >= 0) {
+            _optimistic[idx] = ChatMessage(
+              id: temp.id,
+              clientMessageId: temp.clientMessageId,
+              senderId: temp.senderId,
+              type: temp.type,
+              content: temp.content,
+              mediaUrl: temp.mediaUrl,
+              albumUrls: temp.albumUrls,
+              fileName: temp.fileName,
+              fileSizeBytes: temp.fileSizeBytes,
+              audioDurationSec: temp.audioDurationSec,
+              stickerType: temp.stickerType,
+              replyToId: temp.replyToId,
+              replyToText: temp.replyToText,
+              replyToSender: temp.replyToSender,
+              replyToType: temp.replyToType,
+              createdAt: temp.createdAt,
+              status: 'sent',
+            );
+          }
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -388,6 +430,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (idx >= 0) {
           _optimistic[idx] = ChatMessage(
             id: temp.id,
+            clientMessageId: temp.clientMessageId,
             senderId: temp.senderId,
             type: temp.type,
             content: temp.content,
@@ -744,7 +787,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               if (isMe &&
                   msg.type == 'text' &&
-                  !msg.id.startsWith('local_') &&
+                  msg.status != 'sending' &&
+                  msg.status != 'failed' &&
                   !_conv.id.startsWith('demo-'))
                 ListTile(
                   leading: const Icon(Icons.edit_outlined, color: EnnvoColors.primaryBlue),
@@ -754,7 +798,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     _openEditMessageDialog(msg);
                   },
                 ),
-              if (!msg.id.startsWith('local_') && !_conv.id.startsWith('demo-'))
+              if (msg.status != 'sending' && msg.status != 'failed' && !_conv.id.startsWith('demo-'))
                 ListTile(
                   leading: const Icon(Icons.visibility_off_outlined, color: EnnvoColors.danger),
                   title: const Text('Delete for me', style: TextStyle(color: EnnvoColors.danger)),
@@ -767,7 +811,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     );
                   },
                 ),
-              if (isMe && !msg.id.startsWith('local_') && !_conv.id.startsWith('demo-'))
+              if (isMe && msg.status != 'sending' && msg.status != 'failed' && !_conv.id.startsWith('demo-'))
                 ListTile(
                   leading: const EnnvoDeleteIcon(size: 20, color: EnnvoColors.danger),
                   title: const Text('Unsend for everyone', style: TextStyle(color: EnnvoColors.danger)),
@@ -1114,7 +1158,7 @@ class _ChatScreenState extends State<ChatScreen> {
               children: [
                 Expanded(
                   child: StreamBuilder<List<ChatMessage>>(
-                    stream: ChatService.instance.subscribeMessages(_conv.id),
+                    stream: _messagesStream,
                     builder: (context, snapshot) {
                       final remote = (snapshot.hasData && snapshot.data!.isNotEmpty)
                           ? snapshot.data!
@@ -1134,42 +1178,24 @@ class _ChatScreenState extends State<ChatScreen> {
                       _latestMessages = messages;
                       if (messages.length > prevCount &&
                           _scrollCtrl.hasClients &&
-                          (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels) < 160) {
+                          (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels) < 180) {
                         _scrollToBottom();
                       }
 
                       if (snapshot.hasData && snapshot.data!.isNotEmpty) {
                         final liveRemote = snapshot.data!;
-                        final incomingUndelivered = liveRemote
-                            .where((m) =>
-                                m.senderId != widget.currentUser.uid &&
-                                !m.id.startsWith('local_') &&
-                                !m.deliveredTo.contains(widget.currentUser.uid))
-                            .toList();
                         final incomingUnseen = liveRemote
                             .where((m) =>
                                 m.senderId != widget.currentUser.uid &&
-                                !m.id.startsWith('local_') &&
+                                m.status != 'sending' &&
+                                m.status != 'failed' &&
                                 !m.seenBy.contains(widget.currentUser.uid))
                             .toList();
-                        if (incomingUndelivered.isNotEmpty) {
-                          final key = '${incomingUndelivered.length}:${incomingUndelivered.last.id}';
-                          if (key != _lastDeliveredSyncKey) {
-                            _lastDeliveredSyncKey = key;
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (!mounted) return;
-                              ChatService.instance.markMessagesDelivered(
-                                conversationId: _conv.id,
-                                myUid: widget.currentUser.uid,
-                                messages: liveRemote,
-                              );
-                            });
-                          }
-                        }
                         if (incomingUnseen.isNotEmpty && AppPrefsService.instance.readReceipts) {
                           final key = '${incomingUnseen.length}:${incomingUnseen.last.id}';
                           if (key != _lastSeenSyncKey) {
                             _lastSeenSyncKey = key;
+                            _lastDeliveredSyncKey = key;
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               if (!mounted) return;
                               ChatService.instance.markMessagesSeen(
@@ -1178,6 +1204,28 @@ class _ChatScreenState extends State<ChatScreen> {
                                 messages: liveRemote,
                               );
                             });
+                          }
+                        } else if (!AppPrefsService.instance.readReceipts) {
+                          final incomingUndelivered = liveRemote
+                              .where((m) =>
+                                  m.senderId != widget.currentUser.uid &&
+                                  m.status != 'sending' &&
+                                  m.status != 'failed' &&
+                                  !m.deliveredTo.contains(widget.currentUser.uid))
+                              .toList();
+                          if (incomingUndelivered.isNotEmpty) {
+                            final key = '${incomingUndelivered.length}:${incomingUndelivered.last.id}';
+                            if (key != _lastDeliveredSyncKey) {
+                              _lastDeliveredSyncKey = key;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted) return;
+                                ChatService.instance.markMessagesDelivered(
+                                  conversationId: _conv.id,
+                                  myUid: widget.currentUser.uid,
+                                  messages: liveRemote,
+                                );
+                              });
+                            }
                           }
                         }
                       }
@@ -1645,11 +1693,20 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ],
                               )
                             : Container(
-                                constraints: const BoxConstraints(minHeight: 46),
+                                constraints: const BoxConstraints(minHeight: 44),
                                 padding: const EdgeInsets.fromLTRB(5, 3, 5, 3),
                                 decoration: BoxDecoration(
                                   color: isDark ? const Color(0xFF1A2232) : Colors.white,
-                                  borderRadius: BorderRadius.circular(28),
+                                  borderRadius: BorderRadius.circular(26),
+                                  boxShadow: isDark
+                                      ? null
+                                      : [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.05),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ],
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1658,22 +1715,22 @@ class _ChatScreenState extends State<ChatScreen> {
                                     GestureDetector(
                                       onTap: _captureCameraPhoto,
                                       child: Container(
-                                        width: 36,
-                                        height: 36,
+                                        width: 34,
+                                        height: 34,
                                         decoration: const BoxDecoration(
                                           color: EnnvoColors.primaryBlue,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 18),
+                                        child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 17),
                                       ),
                                     ),
                                     const SizedBox(width: 9),
-                                    // Ultra-lightweight text input
+                                    // Ultra-lightweight borderless text input
                                     Expanded(
                                       child: TextField(
                                         controller: _msgCtrl,
                                         focusNode: _focusNode,
-                                        style: TextStyle(fontSize: 14.5, color: fg),
+                                        style: TextStyle(fontSize: 14.5, color: fg, height: 1.25),
                                         maxLines: 4,
                                         minLines: 1,
                                         textInputAction: TextInputAction.send,
@@ -1694,7 +1751,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                           enabledBorder: InputBorder.none,
                                           focusedBorder: InputBorder.none,
                                           isDense: true,
-                                          contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                          contentPadding: const EdgeInsets.symmetric(vertical: 8),
                                         ),
                                       ),
                                     ),
@@ -1702,7 +1759,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     IconButton(
                                       visualDensity: VisualDensity.compact,
                                       padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                       onPressed: () {
                                         FocusScope.of(context).unfocus();
                                         setState(() {
@@ -1713,14 +1770,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                       icon: Icon(
                                         _showAttachMenu ? Icons.close_rounded : Icons.attach_file_rounded,
                                         color: _showAttachMenu ? EnnvoColors.primaryBlue : muted,
-                                        size: 20,
+                                        size: 19,
                                       ),
                                     ),
                                     // Sticker icon inside composer
                                     IconButton(
                                       visualDensity: VisualDensity.compact,
                                       padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                       onPressed: () {
                                         FocusScope.of(context).unfocus();
                                         setState(() {
@@ -1731,11 +1788,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                       icon: Icon(
                                         Icons.emoji_emotions_outlined,
                                         color: _showStickerDrawer ? EnnvoColors.primaryBlue : muted,
-                                        size: 21,
+                                        size: 20,
                                       ),
                                     ),
                                     const SizedBox(width: 2),
-                                    // Voice / Send button INSIDE composer pill
+                                    // Smooth animated Voice / Send button inside composer pill
                                     ValueListenableBuilder<TextEditingValue>(
                                       valueListenable: _msgCtrl,
                                       builder: (_, val, __) {
@@ -1745,16 +1802,30 @@ class _ChatScreenState extends State<ChatScreen> {
                                           onLongPressStart: hasText ? null : (_) => _startVoiceHold(),
                                           onLongPressEnd: hasText ? null : (_) => _finishVoiceHold(),
                                           child: Container(
-                                            width: 36,
-                                            height: 36,
+                                            width: 34,
+                                            height: 34,
                                             decoration: const BoxDecoration(
                                               color: EnnvoColors.primaryBlue,
                                               shape: BoxShape.circle,
                                             ),
                                             alignment: Alignment.center,
-                                            child: hasText
-                                                ? const EnnvoSendIcon(size: 16, color: Colors.white)
-                                                : const Icon(Icons.mic_none_rounded, color: Colors.white, size: 20),
+                                            child: AnimatedSwitcher(
+                                              duration: const Duration(milliseconds: 140),
+                                              transitionBuilder: (child, anim) =>
+                                                  ScaleTransition(scale: anim, child: child),
+                                              child: hasText
+                                                  ? const EnnvoSendIcon(
+                                                      key: ValueKey('send'),
+                                                      size: 15.5,
+                                                      color: Colors.white,
+                                                    )
+                                                  : const Icon(
+                                                      Icons.mic_none_rounded,
+                                                      key: ValueKey('mic'),
+                                                      color: Colors.white,
+                                                      size: 19,
+                                                    ),
+                                            ),
                                           ),
                                         );
                                       },

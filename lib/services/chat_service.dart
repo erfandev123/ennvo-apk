@@ -156,7 +156,7 @@ class ChatService {
     return _db
         .collection('conversations')
         .where('participantIds', arrayContains: userId)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snap) {
       final list = snap.docs.map(ChatConversation.fromDoc).toList();
       final nowFallback = DateTime.now();
@@ -264,7 +264,7 @@ class ChatService {
         .collection('messages')
         .orderBy('createdAt', descending: true)
         .limit(150)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snap) {
       final list = sortChatMessagesAscending(
         snap.docs.map(ChatMessage.fromDoc).toList(),
@@ -492,6 +492,7 @@ class ChatService {
       'deliveredTo': const <String>[],
       'seenBy': const <String>[],
       'status': 'sent',
+      'clientCreatedAtMs': DateTime.now().millisecondsSinceEpoch,
       'createdAt': FieldValue.serverTimestamp(),
     };
 
@@ -540,12 +541,10 @@ class ChatService {
       }
     }
 
-    // Write message and update conversation preview/unread concurrently for near-zero lag;
-    // Firebase Cloud Functions triggers instant high-priority FCM push directly from Firestore.
-    await Future.wait([
-      msgRef.set(msgPayload).timeout(const Duration(seconds: 7)),
-      upsertConvDoc(),
-    ]);
+    // Kick off conversation preview/unread update concurrently so message bubble
+    // marks "Sent" immediately once the message doc itself commits/queues locally.
+    unawaited(upsertConvDoc().catchError((_) {}));
+    await msgRef.set(msgPayload).timeout(const Duration(seconds: 7));
   }
 
   String _inferDirectPeerId(String conversationId, String myUid) {
@@ -642,7 +641,8 @@ class ChatService {
         .where(
           (m) =>
               m.senderId != myUid &&
-              !m.id.startsWith('local_') &&
+              m.status != 'sending' &&
+              m.status != 'failed' &&
               !m.deliveredTo.contains(myUid),
         )
         .toList();
@@ -674,7 +674,8 @@ class ChatService {
         .where(
           (m) =>
               m.senderId != myUid &&
-              !m.id.startsWith('local_') &&
+              m.status != 'sending' &&
+              m.status != 'failed' &&
               !m.seenBy.contains(myUid),
         )
         .toList();
@@ -714,7 +715,7 @@ class ChatService {
     required String newText,
   }) async {
     final clean = newText.trim();
-    if (clean.isEmpty || conversationId.startsWith('demo-') || messageId.startsWith('local_')) return;
+    if (clean.isEmpty || conversationId.startsWith('demo-') || messageId.isEmpty) return;
     await _db
         .collection('conversations')
         .doc(conversationId)
@@ -813,6 +814,8 @@ class ChatService {
         'callerName': caller.name,
         'callerAvatar': caller.avatar,
         'calleeId': calleeId,
+        'receiverId': calleeId,
+        'recipientId': calleeId,
         'conversationId': conversationId,
         'type': isVideo ? 'video' : 'audio',
         'status': 'ringing',

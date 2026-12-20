@@ -7,6 +7,7 @@ import '../../models/ennvo_user.dart';
 import '../../services/app_prefs_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/media_upload_service.dart';
+import '../../services/push_gateway_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_avatar.dart';
@@ -1273,6 +1274,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _saveBoolPref(_prefNotifSound, v);
                     },
                   ),
+                  Divider(height: 1, color: divider),
+                  ValueListenableBuilder<String>(
+                    valueListenable: PushGatewayService.instance.statusNotifier,
+                    builder: (_, status, __) {
+                      return ListTile(
+                        leading: const Icon(Icons.bolt_rounded, color: EnnvoColors.primaryBlue, size: 22),
+                        title: Text('Send Test Notification', style: TextStyle(fontSize: 14.5, color: fg, fontWeight: FontWeight.w600)),
+                        subtitle: Text('FCM Status: $status', style: TextStyle(fontSize: 12, color: muted)),
+                        trailing: Text(
+                          'Test',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: EnnvoColors.primaryBlue,
+                          ),
+                        ),
+                        onTap: () async {
+                          final msg = await PushGatewayService.instance.sendLocalTestNotification(_user);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(msg),
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 4),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -1502,7 +1533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.13.0 (Build 17)',
+                      'v2.14.0 (Build 18)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),

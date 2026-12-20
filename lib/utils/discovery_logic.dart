@@ -775,7 +775,7 @@ List<SavedAccountEntry> removeSavedAccount(
 }
 
 String formatChatReceiptStatus(ChatMessage message, {String peerId = ''}) {
-  if (message.id.startsWith('local_') || message.status == 'sending') {
+  if (message.status == 'sending') {
     return 'Sending';
   }
   if (message.status == 'failed') return 'Failed';
@@ -791,6 +791,16 @@ String formatChatReceiptStatus(ChatMessage message, {String peerId = ''}) {
           : message.deliveredTo.contains(target));
   if (isDelivered) return 'Delivered';
   return 'Sent';
+}
+
+/// Returns true when an active typing signal should be refreshed so it never expires (>6s) mid-sentence.
+bool shouldRefreshTypingHeartbeat({
+  required int lastSentMs,
+  required int nowMs,
+  int intervalMs = 3500,
+}) {
+  if (lastSentMs <= 0) return true;
+  return (nowMs - lastSentMs) >= intervalMs;
 }
 
 ({String text, bool truncated}) formatReelCaptionPreview(

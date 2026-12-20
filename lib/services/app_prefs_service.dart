@@ -58,6 +58,31 @@ class AppPrefsService {
     sensitiveFilter = true;
   }
 
+  bool _prefsLoaded = false;
+
+  /// Lightweight loader safe for background FCM isolates where no EnnvoUser is loaded.
+  Future<void> ensureLoadedFromPrefs() async {
+    if (_prefsLoaded) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      readReceipts = prefs.getBool(prefReadReceipts) ?? true;
+      typingIndicators = prefs.getBool(prefTypingIndicators) ?? true;
+      autoplayMedia = prefs.getBool(prefAutoplay) ?? true;
+      highQualityUploads = prefs.getBool(prefHighQualityUploads) ?? true;
+      whoCanMessage = prefs.getString(prefWhoMessage) ?? 'Everyone';
+      whoCanComment = prefs.getString(prefWhoComment) ?? 'Everyone';
+      notifMessages = prefs.getBool(prefNotifMessages) ?? true;
+      notifCalls = prefs.getBool(prefNotifCalls) ?? true;
+      notifSocial = prefs.getBool(prefNotifSocial) ?? true;
+      notifInApp = prefs.getBool(prefNotifInApp) ?? true;
+      notifSound = prefs.getBool(prefNotifSound) ?? true;
+      language = prefs.getString(prefLanguage) ?? 'English';
+      reduceMotion = prefs.getBool(prefReduceMotion) ?? false;
+      sensitiveFilter = prefs.getBool(prefSensitiveFilter) ?? true;
+      _prefsLoaded = true;
+    } catch (_) {}
+  }
+
   Future<void> loadForUser(EnnvoUser user) async {
     if (user.uid.isEmpty) {
       _activeUid = '';

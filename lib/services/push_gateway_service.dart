@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import '../firebase_options.dart';
+import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
+import 'app_prefs_service.dart';
+import 'auth_service.dart';
 import 'in_app_notification_service.dart';
 import 'local_push_notification_service.dart';
 
@@ -18,6 +22,7 @@ Future<void> ennvoFirebaseMessagingBackgroundHandler(RemoteMessage message) asyn
   try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   } catch (_) {}
+  await AppPrefsService.instance.ensureLoadedFromPrefs();
   await PushGatewayService.instance.displayRemoteMessage(
     message,
     forceSystemPush: true,
@@ -31,18 +36,68 @@ class PushGatewayService {
   PushGatewayService._();
   static final PushGatewayService instance = PushGatewayService._();
 
+  final ValueNotifier<String> statusNotifier = ValueNotifier<String>('Checking...');
   String? _activeUid;
   String? _currentToken;
+  String? get currentToken => _currentToken;
+
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundMsgSub;
+  StreamSubscription<RemoteMessage>? _openedAppSub;
   bool _listenersAttached = false;
+  bool _registerInFlight = false;
 
   Future<void> registerForUser(String uid) async {
-    if (uid.isEmpty || uid.startsWith('demo-')) return;
+    if (uid.isEmpty || uid.startsWith('demo-')) {
+      statusNotifier.value = 'Demo mode (push disabled)';
+      return;
+    }
     _activeUid = uid;
 
+    final messaging = FirebaseMessaging.instance;
+
+    // 1. Always attach listeners BEFORE requesting token so deep links & refreshes never drop.
+    if (!_listenersAttached) {
+      _listenersAttached = true;
+      _tokenRefreshSub = messaging.onTokenRefresh.listen((nextToken) {
+        if (nextToken.isEmpty) return;
+        _currentToken = nextToken;
+        statusNotifier.value = 'FCM token synced';
+        final target = _activeUid;
+        if (target != null && target.isNotEmpty && !target.startsWith('demo-')) {
+          unawaited(_persistFcmToken(target, nextToken));
+        }
+      }, onError: (_) {});
+
+      _foregroundMsgSub = FirebaseMessaging.onMessage.listen((message) {
+        // While app is OPEN, InAppNotificationService renders the sleek in-app banner;
+        // suppress duplicate Android status-bar push notifications.
+        if (InAppNotificationService.instance.isAppInForeground) return;
+        unawaited(displayRemoteMessage(message, forceSystemPush: true));
+      }, onError: (_) {});
+
+      _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        final payload = _buildPayloadFromRemoteData(message.data);
+        if (payload != null && payload.isNotEmpty) {
+          LocalPushNotificationService.instance.tappedPayload.value = payload;
+        }
+      }, onError: (_) {});
+
+      try {
+        final initialMessage = await messaging.getInitialMessage();
+        if (initialMessage != null) {
+          final payload = _buildPayloadFromRemoteData(initialMessage.data);
+          if (payload != null && payload.isNotEmpty) {
+            LocalPushNotificationService.instance.tappedPayload.value = payload;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (_registerInFlight) return;
+    _registerInFlight = true;
+
     try {
-      final messaging = FirebaseMessaging.instance;
       await messaging.setForegroundNotificationPresentationOptions(
         alert: false,
         badge: true,
@@ -50,7 +105,7 @@ class PushGatewayService {
       );
 
       // Ask notification permission strictly AFTER login (never on initial launch)
-      await LocalPushNotificationService.instance.requestPermissionAfterLogin();
+      final localGranted = await LocalPushNotificationService.instance.requestPermissionAfterLogin();
       try {
         await messaging.requestPermission(
           alert: true,
@@ -59,46 +114,38 @@ class PushGatewayService {
         );
       } catch (_) {}
 
-      final token = await messaging.getToken().timeout(const Duration(seconds: 6));
-      if (token != null && token.isNotEmpty) {
-        _currentToken = token;
-        await _persistFcmToken(uid, token);
+      if (!localGranted) {
+        statusNotifier.value = 'Permission denied in Android Settings';
       }
 
-      if (!_listenersAttached) {
-        _listenersAttached = true;
-        _tokenRefreshSub = messaging.onTokenRefresh.listen((nextToken) {
-          _currentToken = nextToken;
-          final target = _activeUid;
-          if (target != null && target.isNotEmpty && !target.startsWith('demo-')) {
-            unawaited(_persistFcmToken(target, nextToken));
-          }
-        }, onError: (_) {});
-
-        _foregroundMsgSub = FirebaseMessaging.onMessage.listen((message) {
-          // While app is OPEN, InAppNotificationService renders the sleek in-app banner;
-          // suppress duplicate Android status-bar push notifications.
-          if (InAppNotificationService.instance.isAppInForeground) return;
-          unawaited(displayRemoteMessage(message, forceSystemPush: true));
-        }, onError: (_) {});
-
-        FirebaseMessaging.onMessageOpenedApp.listen((message) {
-          final payload = _buildPayloadFromRemoteData(message.data);
-          if (payload != null && payload.isNotEmpty) {
-            LocalPushNotificationService.instance.tappedPayload.value = payload;
-          }
-        }, onError: (_) {});
-
-        final initialMessage = await messaging.getInitialMessage();
-        if (initialMessage != null) {
-          final payload = _buildPayloadFromRemoteData(initialMessage.data);
-          if (payload != null && payload.isNotEmpty) {
-            LocalPushNotificationService.instance.tappedPayload.value = payload;
+      // Retry token fetch up to 3 times in case Play Services is still warming up.
+      String? token;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          token = await messaging.getToken().timeout(const Duration(seconds: 7));
+          if (token != null && token.isNotEmpty) break;
+        } catch (e) {
+          debugPrint('[Ennvo] FCM token attempt ${attempt + 1} notice: $e');
+          if (attempt < 2) {
+            await Future<void>.delayed(Duration(milliseconds: 900 * (attempt + 1)));
           }
         }
       }
+
+      if (token != null && token.isNotEmpty) {
+        _currentToken = token;
+        final saved = await _persistFcmToken(uid, token);
+        statusNotifier.value = saved
+            ? 'Ready (FCM token synced)'
+            : 'Token ready (Firestore write pending)';
+      } else {
+        statusNotifier.value = 'Could not fetch FCM token';
+      }
     } catch (e) {
+      statusNotifier.value = 'FCM setup issue';
       debugPrint('[Ennvo] FCM register notice: $e');
+    } finally {
+      _registerInFlight = false;
     }
   }
 
@@ -112,16 +159,48 @@ class PushGatewayService {
         }, SetOptions(merge: true));
       } catch (_) {}
     }
+    _currentToken = null;
   }
 
-  Future<void> _persistFcmToken(String uid, String token) async {
+  Future<bool> _persistFcmToken(String uid, String token) async {
     try {
+      if (FirebaseAuth.instance.currentUser == null) {
+        await AuthService.instance.ensureFirebaseAuthSession();
+      }
       await FirebaseFirestore.instance.collection('users').doc(uid).set({
         'fcmToken': token,
         'fcmTokens': FieldValue.arrayUnion([token]),
+        'fcmPlatform': 'android',
         'fcmUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      debugPrint('[Ennvo] FCM token persist error: $e');
+      return false;
+    }
+  }
+
+  /// Sends a rich local test push notification to verify permission, sound, icon & Reply action on device.
+  Future<String> sendLocalTestNotification(EnnvoUser user) async {
+    final granted = await LocalPushNotificationService.instance.requestPermissionAfterLogin();
+    if (!granted) {
+      return 'Android notification permission is turned off. Please enable it in App Settings.';
+    }
+    await registerForUser(user.uid);
+    await LocalPushNotificationService.instance.showNotification(
+      id: DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF,
+      title: user.name.isNotEmpty ? user.name : 'Ennvo',
+      body: 'Push notifications are active on this device!',
+      kind: 'message',
+      avatarUrl: user.avatar,
+      payload: 'msg:test|${user.uid}',
+      ignoreKindPref: true,
+    );
+    final tok = _currentToken;
+    if (tok == null || tok.isEmpty) {
+      return 'Local alert sent. FCM token is still unavailable — check internet/Play Services.';
+    }
+    return 'Test notification sent! Note: closed-app pushes also require Firebase Cloud Functions deployed.';
   }
 
   String? _buildPayloadFromRemoteData(Map<String, dynamic> data) {
@@ -190,6 +269,7 @@ class PushGatewayService {
     if (!forceSystemPush && InAppNotificationService.instance.isAppInForeground) {
       return;
     }
+    await AppPrefsService.instance.ensureLoadedFromPrefs();
     final data = message.data;
     final rawType = (data['type'] ?? '').toString().trim().toLowerCase();
     final kind = rawType == 'call'
@@ -225,6 +305,8 @@ class PushGatewayService {
     _tokenRefreshSub = null;
     _foregroundMsgSub?.cancel();
     _foregroundMsgSub = null;
+    _openedAppSub?.cancel();
+    _openedAppSub = null;
     _listenersAttached = false;
   }
 }

@@ -357,7 +357,7 @@ class ChatMessage {
       replyToSender: map['replyToSender']?.toString(),
       replyToType: map['replyToType']?.toString(),
       reactions: reactionsMap,
-      createdAt: ChatConversation._parseTs(map['createdAt']),
+      createdAt: ChatConversation._parseTs(map['createdAt'] ?? map['clientCreatedAtMs']),
       editedAt: ChatConversation._parseTs(map['editedAt']),
       deletedFor: deletedFor,
       clientMessageId: map['clientMessageId']?.toString(),

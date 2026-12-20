@@ -235,7 +235,7 @@ class LocalPushNotificationService {
     if (cached != null) return cached;
 
     try {
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(milliseconds: 2500));
+      final res = await http.get(Uri.parse(url)).timeout(const Duration(milliseconds: 1500));
       if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
         return null;
       }
@@ -296,11 +296,15 @@ class LocalPushNotificationService {
     required String kind, // 'message' | 'call' | 'activity'
     String? avatarUrl,
     String? payload,
+    bool ignoreKindPref = false,
   }) async {
+    await AppPrefsService.instance.ensureLoadedFromPrefs();
     final prefs = AppPrefsService.instance;
-    if (kind == 'message' && !prefs.notifMessages) return;
-    if (kind == 'call' && !prefs.notifCalls) return;
-    if (kind == 'activity' && !prefs.notifSocial) return;
+    if (!ignoreKindPref) {
+      if (kind == 'message' && !prefs.notifMessages) return;
+      if (kind == 'call' && !prefs.notifCalls) return;
+      if (kind == 'activity' && !prefs.notifSocial) return;
+    }
 
     if (!_initialized) {
       await init();

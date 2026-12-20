@@ -1707,4 +1707,57 @@ void main() {
     expect(story.allowRemix, false);
     expect(StoryItem.fromMap(story.toCacheMap()).allowRemix, false);
   });
+
+  test('formatChatReceiptStatus never sticks legacy local_ Firestore doc IDs on Sending', () {
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(id: 'local_173456789', senderId: 'u1', content: 'Hi', status: 'sent'),
+        peerId: 'u2',
+      ),
+      'Sent',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(
+          id: 'local_173456789',
+          senderId: 'u1',
+          content: 'Hi',
+          status: 'sent',
+          seenBy: ['u2'],
+        ),
+        peerId: 'u2',
+      ),
+      'Seen',
+    );
+    expect(
+      formatChatReceiptStatus(
+        const ChatMessage(
+          id: 'msg_173456789_ab',
+          senderId: 'u1',
+          content: 'Hi',
+          status: 'sending',
+        ),
+        peerId: 'u2',
+      ),
+      'Sending',
+    );
+  });
+
+  test('shouldRefreshTypingHeartbeat triggers initial and periodic updates cleanly', () {
+    expect(shouldRefreshTypingHeartbeat(lastSentMs: 0, nowMs: 1000), true);
+    expect(shouldRefreshTypingHeartbeat(lastSentMs: 1000, nowMs: 2500), false);
+    expect(shouldRefreshTypingHeartbeat(lastSentMs: 1000, nowMs: 4500), true);
+    expect(shouldRefreshTypingHeartbeat(lastSentMs: 1000, nowMs: 7000, intervalMs: 5000), true);
+  });
+
+  test('ChatMessage.fromMap falls back to clientCreatedAtMs when serverTimestamp is pending', () {
+    final msg = ChatMessage.fromMap({
+      'id': 'msg_pending_1',
+      'senderId': 'u1',
+      'content': 'Ultra fast!',
+      'status': 'sent',
+      'clientCreatedAtMs': 1766000000000,
+    });
+    expect(msg.createdAt?.millisecondsSinceEpoch, 1766000000000);
+  });
 }

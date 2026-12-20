@@ -453,11 +453,11 @@ class InAppNotificationService {
     activeBanner.value = null;
   }
 
-  void stop() {
+  void stop({bool clearPushToken = false}) {
     final prevUid = _activeUid;
     _activeUid = null;
     _activeUser = null;
-    if (prevUid != null && prevUid.isNotEmpty) {
+    if (clearPushToken && prevUid != null && prevUid.isNotEmpty) {
       unawaited(PushGatewayService.instance.unregisterOnSignOut(prevUid));
     }
     _convSub?.cancel();

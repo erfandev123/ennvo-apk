@@ -86,6 +86,9 @@ async function sendHighPriorityDataPush(uid, dataPayload) {
     },
   });
 
+  console.log(
+    `[FCM] uid=${uid} type=${stringData.type || 'unknown'} tokens=${tokens.length} ok=${res.successCount} fail=${res.failureCount}`,
+  );
   await cleanupInvalidTokens(uid, tokens, res);
 }
 
@@ -236,7 +239,7 @@ exports.onCallCreated = onDocumentCreated('calls/{callId}', async (event) => {
   const call = snap.data();
   if (String(call.status || 'ringing').toLowerCase() !== 'ringing') return;
 
-  const recipientId = String(call.receiverId || call.recipientId || '').trim();
+  const recipientId = String(call.receiverId || call.recipientId || call.calleeId || '').trim();
   const callerId = String(call.callerId || '').trim();
   if (!recipientId || !callerId || recipientId === callerId) return;
 

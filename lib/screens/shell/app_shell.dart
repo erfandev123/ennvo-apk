@@ -548,7 +548,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
             InAppNotificationService.instance.startForUser(updated);
           },
           onSignOut: () async {
-            InAppNotificationService.instance.stop();
+            InAppNotificationService.instance.stop(clearPushToken: true);
             await AuthService.instance.signOut();
             widget.onSignedOut();
           },
@@ -794,6 +794,15 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                 child: ValueListenableBuilder<EnnvoInAppBanner?>(
                   valueListenable: InAppNotificationService.instance.activeBanner,
                   builder: (context, banner, _) {
+                    final isDark = Theme.of(context).brightness == Brightness.dark;
+                    final bannerBg = isDark
+                        ? const Color(0xFF0E1525).withValues(alpha: 0.96)
+                        : Colors.white.withValues(alpha: 0.98);
+                    final badgeRingColor = isDark ? const Color(0xFF0E1525) : Colors.white;
+                    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+                    final bodyColor = isDark
+                        ? Colors.white.withValues(alpha: 0.82)
+                        : const Color(0xFF475569);
                     final accentColor = banner == null
                         ? EnnvoColors.skyAccent
                         : (banner.kind == 'message'
@@ -828,17 +837,19 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF0E1525).withValues(alpha: 0.96),
+                                    color: bannerBg,
                                     borderRadius: BorderRadius.circular(22),
                                     border: Border.all(
-                                      color: accentColor.withValues(alpha: 0.35),
-                                      width: 1.1,
+                                      color: isDark
+                                          ? accentColor.withValues(alpha: 0.35)
+                                          : accentColor.withValues(alpha: 0.24),
+                                      width: 1.0,
                                     ),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.32),
+                                        color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
                                         blurRadius: 16,
-                                        offset: const Offset(0, 8),
+                                        offset: const Offset(0, 6),
                                       ),
                                     ],
                                   ),
@@ -862,7 +873,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                                 color: accentColor,
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
-                                                  color: const Color(0xFF0E1525),
+                                                  color: badgeRingColor,
                                                   width: 1.8,
                                                 ),
                                               ),
@@ -889,8 +900,8 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                               banner.title,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white,
+                                              style: TextStyle(
+                                                color: titleColor,
                                                 fontSize: 13.5,
                                                 fontWeight: FontWeight.w700,
                                               ),
@@ -901,7 +912,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
-                                                color: Colors.white.withValues(alpha: 0.82),
+                                                color: bodyColor,
                                                 fontSize: 12,
                                               ),
                                             ),
@@ -926,7 +937,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                                           decoration: BoxDecoration(
-                                            color: accentColor.withValues(alpha: 0.16),
+                                            color: accentColor.withValues(alpha: isDark ? 0.18 : 0.12),
                                             borderRadius: BorderRadius.circular(999),
                                           ),
                                           child: Text(
