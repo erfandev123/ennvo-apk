@@ -1,0 +1,46 @@
+name: Deploy Firebase Cloud Functions
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-functions:
+    name: Deploy Ennvo FCM Push Functions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Validate Cloud Functions syntax
+        working-directory: firebase_functions
+        run: node --check index.js
+
+      - name: Install Cloud Functions dependencies
+        working-directory: firebase_functions
+        run: npm install --no-audit --no-fund
+
+      - name: Check FIREBASE_SERVICE_ACCOUNT secret
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "ERROR: Missing GitHub repository secret FIREBASE_SERVICE_ACCOUNT."
+            echo "Add your Firebase service account JSON (Project Settings -> Service accounts -> Generate new private key) under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
+
+      - name: Deploy functions to Firebase (ennvo-6c01c)
+        working-directory: firebase_functions
+        run: npx --yes firebase-tools deploy --only functions --project ennvo-6c01c --non-interactive --force
+
+      - name: Clean up credentials file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"

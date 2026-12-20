@@ -2021,7 +2021,22 @@ class _SongCommentsSheet extends StatefulWidget {
 
 class _SongCommentsSheetState extends State<_SongCommentsSheet> {
   final TextEditingController _ctrl = TextEditingController();
+  late Stream<List<EnnvoSongComment>> _commentsStream;
   bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _commentsStream = SongLabService.instance.subscribeComments(widget.song.id);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SongCommentsSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id) {
+      _commentsStream = SongLabService.instance.subscribeComments(widget.song.id);
+    }
+  }
 
   @override
   void dispose() {
@@ -2097,7 +2112,7 @@ class _SongCommentsSheetState extends State<_SongCommentsSheet> {
             ),
             Expanded(
               child: StreamBuilder<List<EnnvoSongComment>>(
-                stream: SongLabService.instance.subscribeComments(widget.song.id),
+                stream: _commentsStream,
                 builder: (_, snap) {
                   final list = snap.data ?? const <EnnvoSongComment>[];
                   if (list.isEmpty) {

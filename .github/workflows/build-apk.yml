@@ -249,6 +249,29 @@ jobs:
             }
             fs.writeFileSync(appGradlePath, appGradle);
 
+            // 2b. Write R8/ProGuard keep rules for notification actions (Quick Reply, Call Decline) & FCM
+            const proguardPath = "android/app/proguard-rules.pro";
+            const proguardRules = [
+              "-keep class com.dexterous.** { *; }",
+              "-dontwarn com.dexterous.**",
+              "-keep class com.google.firebase.messaging.** { *; }",
+              "-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod"
+            ].join("\n") + "\n";
+            fs.writeFileSync(proguardPath, proguardRules);
+
+            if (!appGradle.includes("proguard-rules.pro")) {
+              const pgLine = isKts
+                ? "            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")"
+                : "            proguardFiles getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\"";
+              if (/getByName\("release"\)\s*\{/.test(appGradle)) {
+                appGradle = appGradle.replace(/getByName\("release"\)\s*\{/, (m) => `${m}\n${pgLine}`);
+                fs.writeFileSync(appGradlePath, appGradle);
+              } else if (/buildTypes\s*\{[\s\S]*?release\s*\{/.test(appGradle)) {
+                appGradle = appGradle.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, (m) => `${m}\n${pgLine}`);
+                fs.writeFileSync(appGradlePath, appGradle);
+              }
+            }
+
             // 3. Patch AndroidManifest.xml
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
@@ -270,6 +293,7 @@ jobs:
               "<uses-permission android:name=\"android.permission.VIBRATE\"/>",
               "<uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\"/>",
               "<uses-permission android:name=\"android.permission.WAKE_LOCK\"/>",
+              "<uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\"/>",
               "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>",

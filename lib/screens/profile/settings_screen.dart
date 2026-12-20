@@ -457,7 +457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'userId': _user.uid,
                           'username': _user.username,
                           'message': text,
-                          'appVersion': '2.12.0+16',
+                          'appVersion': '2.14.1+19',
                           'createdAt': FieldValue.serverTimestamp(),
                         });
                       } catch (_) {}
@@ -1533,7 +1533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.14.0 (Build 18)',
+                      'v2.14.1 (Build 19)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),

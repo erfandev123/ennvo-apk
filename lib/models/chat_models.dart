@@ -460,6 +460,7 @@ class CallSession {
         'callerAvatar': callerAvatar,
         'recipientId': recipientId,
         'receiverId': recipientId,
+        'calleeId': recipientId,
         'status': status,
         'isVideo': isVideo,
         'type': isVideo ? 'video' : 'audio',
