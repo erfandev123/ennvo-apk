@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../models/chat_models.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
@@ -149,16 +150,20 @@ class InAppNotificationService {
     return bytes;
   }
 
+  bool _chimeConfigured = false;
+
   Future<void> _playInAppChime() async {
     if (!AppPrefsService.instance.notifSound) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (nowMs - _lastChimeMs < 450) return;
     _lastChimeMs = nowMs;
 
+    unawaited(HapticFeedback.lightImpact());
     try {
-      final player = _chimePlayer ??= AudioPlayer()
-        ..setPlayerMode(PlayerMode.lowLatency)
-        ..setAudioContext(
+      final player = _chimePlayer ??= AudioPlayer();
+      if (!_chimeConfigured) {
+        await player.setPlayerMode(PlayerMode.lowLatency);
+        await player.setAudioContext(
           AudioContext(
             android: const AudioContextAndroid(
               isSpeakerphoneOn: false,
@@ -173,11 +178,15 @@ class InAppNotificationService {
             ),
           ),
         );
+        _chimeConfigured = true;
+      }
       await player.stop();
-      await player.setVolume(0.72);
+      await player.setVolume(0.85);
       await player.play(BytesSource(_getOrBuildChimeWav(), mimeType: 'audio/wav'));
     } catch (_) {
-      // Never allow sound playback failures to disrupt UI alerts
+      try {
+        await SystemSound.play(SystemSoundType.alert);
+      } catch (_) {}
     }
   }
 
@@ -441,7 +450,7 @@ class InAppNotificationService {
     _dismissTimer?.cancel();
     activeBanner.value = banner;
     unawaited(_playInAppChime());
-    _dismissTimer = Timer(const Duration(seconds: 4), () {
+    _dismissTimer = Timer(const Duration(milliseconds: 5800), () {
       if (activeBanner.value?.id == banner.id) {
         activeBanner.value = null;
       }

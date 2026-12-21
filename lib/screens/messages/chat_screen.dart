@@ -90,7 +90,8 @@ class _ChatScreenState extends State<ChatScreen> {
   int _lastTypingSentMs = 0;
   String _lastDeliveredSyncKey = '';
   String _lastSeenSyncKey = '';
-  final List<double> _voiceLevels = List<double>.filled(20, 0.22);
+  final List<double> _voiceLevels = List<double>.filled(24, 0.18);
+  final List<double> _recordedWave = <double>[];
 
   String get _peerId {
     final direct = _conv.otherParticipantId(widget.currentUser.uid);
@@ -273,9 +274,9 @@ class _ChatScreenState extends State<ChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent + 90,
+          0.0,
           duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
+          curve: Curves.easeOutCubic,
         );
       }
     });
@@ -295,6 +296,7 @@ class _ChatScreenState extends State<ChatScreen> {
     int? fileSizeBytes,
     int? audioDurationSec,
     String? stickerType,
+    List<double> waveform = const [],
   }) async {
     final content = (overrideContent ?? _msgCtrl.text).trim();
     if (content.isEmpty && mediaUrl == null && albumUrls.isEmpty) return;
@@ -364,6 +366,7 @@ class _ChatScreenState extends State<ChatScreen> {
       fileSizeBytes: fileSizeBytes,
       audioDurationSec: audioDurationSec,
       stickerType: stickerType,
+      waveform: waveform,
       replyToId: replySnapshot?.id,
       replyToText: replySnapshot != null
           ? (replySnapshot.content.isNotEmpty ? replySnapshot.content : '[${replySnapshot.type}]')
@@ -392,6 +395,7 @@ class _ChatScreenState extends State<ChatScreen> {
         fileSizeBytes: fileSizeBytes,
         audioDurationSec: audioDurationSec,
         stickerType: stickerType,
+        waveform: waveform,
         replyToId: replySnapshot?.id,
         replyToText: temp.replyToText,
         replyToSender: temp.replyToSender,
@@ -413,6 +417,7 @@ class _ChatScreenState extends State<ChatScreen> {
               fileSizeBytes: temp.fileSizeBytes,
               audioDurationSec: temp.audioDurationSec,
               stickerType: temp.stickerType,
+              waveform: temp.waveform,
               replyToId: temp.replyToId,
               replyToText: temp.replyToText,
               replyToSender: temp.replyToSender,
@@ -471,6 +476,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 fileSizeBytes: fileSizeBytes,
                 audioDurationSec: audioDurationSec,
                 stickerType: stickerType,
+                waveform: waveform,
               );
             },
           ),
@@ -624,12 +630,16 @@ class _ChatScreenState extends State<ChatScreen> {
       final outPath = '${dir.path}/ennvo_chat_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
       await _audioRecorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: outPath);
       if (!mounted) return;
+      _recordedWave.clear();
       setState(() {
         _isRecordingVoice = true;
         _holdRecordingActive = fromHold;
         _recordSec = 0;
         _showAttachMenu = false;
         _showStickerDrawer = false;
+        for (var i = 0; i < _voiceLevels.length; i++) {
+          _voiceLevels[i] = 0.16;
+        }
       });
       _recordTimer?.cancel();
       _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -640,11 +650,12 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       });
       _ampTimer?.cancel();
-      _ampTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
+      _ampTimer = Timer.periodic(const Duration(milliseconds: 75), (_) async {
         if (!mounted || !_isRecordingVoice) return;
         try {
           final amp = await _audioRecorder.getAmplitude();
-          final norm = ((amp.current + 52.0) / 52.0).clamp(0.16, 1.0);
+          final norm = ((amp.current + 52.0) / 52.0).clamp(0.12, 1.0);
+          _recordedWave.add(double.parse(norm.toStringAsFixed(2)));
           if (!mounted) return;
           setState(() {
             _voiceLevels.removeAt(0);
@@ -676,36 +687,98 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() => _isRecordingVoice = false);
   }
 
+  List<double> _downsampleWaveform(List<double> raw, {int target = 24}) {
+    if (raw.isEmpty) {
+      return List<double>.generate(
+        target,
+        (i) => (0.28 + 0.52 * math.sin((i / (target - 1)) * math.pi).clamp(0.1, 1.0)),
+      );
+    }
+    if (raw.length <= target) return List<double>.from(raw);
+    final result = <double>[];
+    final step = raw.length / target;
+    for (var i = 0; i < target; i++) {
+      final start = (i * step).floor();
+      final end = math.min(raw.length, ((i + 1) * step).ceil());
+      double peak = 0.14;
+      for (var j = start; j < end; j++) {
+        if (raw[j] > peak) peak = raw[j];
+      }
+      result.add(double.parse(peak.clamp(0.14, 1.0).toStringAsFixed(2)));
+    }
+    return result;
+  }
+
   Future<void> _stopAndSendVoice() async {
     _recordTimer?.cancel();
     _ampTimer?.cancel();
     _holdRecordingActive = false;
     final dur = _recordSec < 1 ? 1 : _recordSec;
+    final waveSnapshot = _downsampleWaveform(_recordedWave, target: 24);
+    _recordedWave.clear();
+    final tempId = 'voice_${DateTime.now().microsecondsSinceEpoch}_${widget.currentUser.uid.hashCode.abs().toRadixString(36)}';
+
     setState(() {
       _isRecordingVoice = false;
-      _uploadingMedia = true;
     });
+
     try {
       final path = await _audioRecorder.stop();
-      if (path == null || path.isEmpty) {
-        if (mounted) setState(() => _uploadingMedia = false);
-        return;
+      if (path == null || path.isEmpty) return;
+
+      // Immediately show optimistic voice bubble with real recorded waveform
+      final temp = ChatMessage(
+        id: tempId,
+        clientMessageId: tempId,
+        senderId: widget.currentUser.uid,
+        type: 'voice',
+        content: 'Voice message (${dur}s)',
+        mediaUrl: path,
+        audioDurationSec: dur,
+        waveform: waveSnapshot,
+        createdAt: DateTime.now(),
+        status: 'sending',
+      );
+      if (mounted) {
+        setState(() => _optimistic.add(temp));
+        _scrollToBottom();
       }
+
       final url = await EnnvoMediaUploadService.instance.uploadFilePath(
         filePath: path,
         filename: 'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
         pathPrefix: 'chats/voice',
         mimeTypeHint: 'audio/mp4',
       );
-      if (mounted) setState(() => _uploadingMedia = false);
+      if (mounted) {
+        setState(() => _optimistic.removeWhere((o) => o.id == tempId));
+      }
       await _sendMessage(
         type: 'voice',
         overrideContent: 'Voice message (${dur}s)',
         mediaUrl: url,
         audioDurationSec: dur,
+        waveform: waveSnapshot,
       );
     } catch (_) {
-      if (mounted) setState(() => _uploadingMedia = false);
+      if (mounted) {
+        setState(() {
+          final idx = _optimistic.indexWhere((o) => o.id == tempId);
+          if (idx >= 0) {
+            _optimistic[idx] = ChatMessage(
+              id: tempId,
+              clientMessageId: tempId,
+              senderId: widget.currentUser.uid,
+              type: 'voice',
+              content: 'Voice message (${dur}s)',
+              audioDurationSec: dur,
+              waveform: waveSnapshot,
+              createdAt: DateTime.now(),
+              status: 'failed',
+            );
+          }
+        });
+      }
     }
   }
 
@@ -1178,7 +1251,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       _latestMessages = messages;
                       if (messages.length > prevCount &&
                           _scrollCtrl.hasClients &&
-                          (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels) < 180) {
+                          _scrollCtrl.position.pixels < 180) {
                         _scrollToBottom();
                       }
 
@@ -1257,21 +1330,23 @@ class _ChatScreenState extends State<ChatScreen> {
                       return RepaintBoundary(
                         child: ListView.builder(
                           controller: _scrollCtrl,
+                          reverse: true,
                           cacheExtent: 600,
                           addAutomaticKeepAlives: false,
                           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
                           itemCount: messages.length + (peerTyping ? 1 : 0),
                           itemBuilder: (_, idx) {
-                          if (peerTyping && idx == messages.length) {
+                          if (peerTyping && idx == 0) {
                             return Align(
                               alignment: Alignment.centerLeft,
                               child: _TypingIndicatorBubble(isDark: isDark),
                             );
                           }
-                          final m = messages[idx];
-                          final prev = idx > 0 ? messages[idx - 1] : null;
-                          final next = idx + 1 < messages.length ? messages[idx + 1] : null;
+                          final msgIdx = messages.length - 1 - (peerTyping ? idx - 1 : idx);
+                          final m = messages[msgIdx];
+                          final prev = msgIdx > 0 ? messages[msgIdx - 1] : null;
+                          final next = msgIdx + 1 < messages.length ? messages[msgIdx + 1] : null;
                           final groupedWithPrev = areMessagesInSameGroup(prev, m);
                           final groupedWithNext = areMessagesInSameGroup(m, next);
                           final isFirstInGroup = !groupedWithPrev;
@@ -1696,17 +1771,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                 constraints: const BoxConstraints(minHeight: 44),
                                 padding: const EdgeInsets.fromLTRB(5, 3, 5, 3),
                                 decoration: BoxDecoration(
-                                  color: isDark ? const Color(0xFF1A2232) : Colors.white,
-                                  borderRadius: BorderRadius.circular(26),
-                                  boxShadow: isDark
-                                      ? null
-                                      : [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(alpha: 0.05),
-                                            blurRadius: 10,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ],
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : const Color(0xFFF3F5F8),
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -2556,6 +2624,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
                             active: active,
                             progress: progress,
                             seed: m.id.hashCode,
+                            waveform: m.waveform,
                             color: isMe ? Colors.white : EnnvoColors.primaryBlue,
                           ),
                           const SizedBox(width: 8),
@@ -2631,11 +2700,13 @@ class _VoiceEqualizerBars extends StatefulWidget {
   final bool active;
   final double progress;
   final int seed;
+  final List<double> waveform;
   final Color color;
   const _VoiceEqualizerBars({
     required this.active,
     this.progress = 0.0,
     this.seed = 0,
+    this.waveform = const [],
     required this.color,
   });
 
@@ -2645,23 +2716,37 @@ class _VoiceEqualizerBars extends StatefulWidget {
 
 class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
-  late final List<double> _heights;
+  late List<double> _heights;
 
   @override
   void initState() {
     super.initState();
-    final rng = math.Random(widget.seed);
-    _heights = List<double>.generate(18, (i) {
-      final envelope = math.sin((i / 17.0) * math.pi).clamp(0.35, 1.0);
-      return (6.0 + rng.nextDouble() * 14.0 * envelope).clamp(5.0, 20.0);
-    });
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+    _heights = _computeHeights();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 680));
     if (widget.active) _ctrl.repeat();
+  }
+
+  List<double> _computeHeights() {
+    if (widget.waveform.isNotEmpty) {
+      return widget.waveform
+          .take(24)
+          .map((v) => (5.0 + v.clamp(0.12, 1.0) * 19.0).clamp(5.0, 24.0))
+          .toList();
+    }
+    final rng = math.Random(widget.seed);
+    return List<double>.generate(22, (i) {
+      final envelope = math.sin((i / 21.0) * math.pi).clamp(0.32, 1.0);
+      return (5.5 + rng.nextDouble() * 15.5 * envelope).clamp(5.0, 22.0);
+    });
   }
 
   @override
   void didUpdateWidget(covariant _VoiceEqualizerBars oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.waveform.length != widget.waveform.length ||
+        oldWidget.seed != widget.seed) {
+      _heights = _computeHeights();
+    }
     if (widget.active && !_ctrl.isAnimating) {
       _ctrl.repeat();
     } else if (!widget.active && _ctrl.isAnimating) {
@@ -2686,14 +2771,19 @@ class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTic
         children: [
           for (var i = 0; i < _heights.length; i++)
             Container(
-              width: 2.3,
+              width: 2.6,
               height: widget.active
-                  ? (_heights[i] * (0.65 + 0.55 * ((math.sin((_ctrl.value * math.pi * 2) + i * 0.65) + 1) * 0.5))).clamp(4.5, 22.0)
+                  ? (_heights[i] *
+                          (0.72 +
+                              0.42 *
+                                  ((math.sin((_ctrl.value * math.pi * 2) + i * 0.55) + 1) *
+                                      0.5)))
+                      .clamp(4.5, 25.0)
                   : _heights[i],
-              margin: const EdgeInsets.symmetric(horizontal: 1.25),
+              margin: const EdgeInsets.symmetric(horizontal: 1.15),
               decoration: BoxDecoration(
                 color: widget.color.withValues(
-                  alpha: (widget.active && i <= playedCount) || i < playedCount ? 1.0 : 0.44,
+                  alpha: (widget.active && i <= playedCount) || i < playedCount ? 1.0 : 0.36,
                 ),
                 borderRadius: BorderRadius.circular(3),
               ),

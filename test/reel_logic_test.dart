@@ -1760,4 +1760,32 @@ void main() {
     });
     expect(msg.createdAt?.millisecondsSinceEpoch, 1766000000000);
   });
+
+  test('ChatMessage.waveform clamps values to 0.1..1.0, caps at 36 bars, and round-trips cache', () {
+    final raw = <double>[
+      -0.5,
+      0.0,
+      0.42,
+      1.8,
+      for (var i = 0; i < 40; i++) 0.55,
+    ];
+    final parsed = ChatMessage.fromMap({
+      'id': 'msg_wave_1',
+      'senderId': 'u1',
+      'type': 'audio',
+      'content': 'Voice message',
+      'waveform': raw,
+      'status': 'sent',
+    });
+    expect(parsed.waveform.length, 36);
+    expect(parsed.waveform[0], 0.1);
+    expect(parsed.waveform[1], 0.1);
+    expect(parsed.waveform[2], closeTo(0.42, 0.0001));
+    expect(parsed.waveform[3], 1.0);
+
+    final cached = ChatMessage.fromMap(parsed.toCacheMap());
+    expect(cached.waveform.length, 36);
+    expect(cached.waveform[2], closeTo(0.42, 0.0001));
+    expect(cached.waveform[3], 1.0);
+  });
 }

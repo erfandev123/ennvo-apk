@@ -480,14 +480,18 @@ class _ReelsScreenState extends State<ReelsScreen> {
             ),
 
           // Top Compact "For You" & "Following" tabs + Search icon on Right (or Back button on left when opened from Search/Profile/Activity)
-          AnimatedOpacity(
-            opacity: hideTopTabs ? 0.0 : 1.0,
-            duration: const Duration(milliseconds: 140),
-            child: IgnorePointer(
-              ignoring: hideTopTabs,
-              child: Padding(
-                padding: EdgeInsets.only(top: topPad + 10, left: 16, right: 16),
-                child: Row(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: AnimatedOpacity(
+              opacity: hideTopTabs ? 0.0 : 1.0,
+              duration: const Duration(milliseconds: 140),
+              child: IgnorePointer(
+                ignoring: hideTopTabs,
+                child: Padding(
+                  padding: EdgeInsets.only(top: topPad + 10, left: 16, right: 16),
+                  child: Row(
                   children: [
                     if (widget.showBackButton)
                       GestureDetector(
@@ -813,6 +817,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   bool _commentsOpen = false;
   bool _autoFocusComments = false;
   double _scrubRatio = 0.0;
+  int _photoSlideIndex = 0;
 
   late bool _liked;
   late int _likesCount;
@@ -1605,11 +1610,12 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               showExternalCommentBar: widget.showExternalCommentBar,
               sysBottom: sysBottom,
             );
-            final bottomClearance = glassInsets.bottomClearance;
-            final timelineBottom = glassInsets.timelineBottom;
+            final bottomClearance = glassInsets.bottomClearance + 16.0;
+            final timelineBottom = glassInsets.timelineBottom + 16.0;
             final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
             final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
-                (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty);
+                (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty) ||
+                (widget.reel.media.length > 1 && widget.reel.media.every((u) => !isVideoUrl(u)));
             final thumb = widget.reel.thumbnailUrl?.trim() ?? '';
 
             return Column(
@@ -1662,8 +1668,13 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                     PageView.builder(
                                       physics: _isPinchZooming
                                           ? const NeverScrollableScrollPhysics()
-                                          : null,
+                                          : const BouncingScrollPhysics(),
                                       itemCount: widget.reel.media.length,
+                                      onPageChanged: (idx) {
+                                        if (mounted && idx != _photoSlideIndex) {
+                                          setState(() => _photoSlideIndex = idx);
+                                        }
+                                      },
                                       itemBuilder: (_, idx) => EnnvoMediaImage(
                                         source: widget.reel.media[idx],
                                         fit: BoxFit.contain,
@@ -1778,6 +1789,56 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                         ),
                       ),
                     ),
+
+                  // Multi-photo slide counter + dot indicators
+                  if (isPhotoReel && widget.reel.media.length > 1 && !_commentsOpen && !_isPinchZooming) ...[
+                    Positioned(
+                      top: topPad + 56,
+                      right: 14,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.52),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${_photoSlideIndex + 1}/${widget.reel.media.length}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: bottomClearance + 78,
+                      child: IgnorePointer(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(
+                            widget.reel.media.length.clamp(0, 12),
+                            (i) => AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                              width: i == _photoSlideIndex ? 16 : 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: i == _photoSlideIndex
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.42),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
 
                   // Multi-color floating animated hearts on rapid taps
                   for (final p in _heartParticles)

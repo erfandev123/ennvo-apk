@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -199,9 +200,9 @@ class AuthService {
 
       await _clearAllCachesOnAccountBoundary();
       await saveCachedUser(user);
-      await AppPrefsService.instance.loadForUser(user);
+      unawaited(AppPrefsService.instance.loadForUser(user));
       if (rememberMe) {
-        await saveRememberedIdentifier(trimmed);
+        unawaited(saveRememberedIdentifier(trimmed));
       }
       return user;
     } on FirebaseAuthException catch (e) {

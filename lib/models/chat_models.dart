@@ -262,6 +262,7 @@ class ChatMessage {
   final String? fileName;
   final int? fileSizeBytes;
   final int? audioDurationSec;
+  final List<double> waveform;
   final String? stickerType;
   final String? postId;
   final String? postPreviewText;
@@ -290,6 +291,7 @@ class ChatMessage {
     this.fileName,
     this.fileSizeBytes,
     this.audioDurationSec,
+    this.waveform = const [],
     this.stickerType,
     this.postId,
     this.postPreviewText,
@@ -347,6 +349,12 @@ class ChatMessage {
       fileName: map['fileName']?.toString(),
       fileSizeBytes: (map['fileSizeBytes'] as num?)?.toInt(),
       audioDurationSec: (map['audioDurationSec'] as num?)?.toInt(),
+      waveform: map['waveform'] is List
+          ? (map['waveform'] as List)
+              .map((e) => (e is num ? e.toDouble() : double.tryParse(e.toString()) ?? 0.25).clamp(0.1, 1.0))
+              .take(36)
+              .toList()
+          : const <double>[],
       stickerType: map['stickerType']?.toString(),
       postId: map['postId']?.toString(),
       postPreviewText: map['postPreviewText']?.toString(),
@@ -381,6 +389,7 @@ class ChatMessage {
         if (fileName != null) 'fileName': fileName,
         if (fileSizeBytes != null) 'fileSizeBytes': fileSizeBytes,
         if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+        if (waveform.isNotEmpty) 'waveform': waveform,
         if (stickerType != null) 'stickerType': stickerType,
         if (postId != null) 'postId': postId,
         if (postPreviewText != null) 'postPreviewText': postPreviewText,

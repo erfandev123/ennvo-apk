@@ -1,0 +1,12 @@
+{
+  "name": "ennvo-vercel-push-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Serverless FCM HTTP v1 push notification relay for Ennvo Android & Web on Vercel.",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  }
+}

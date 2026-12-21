@@ -21,6 +21,7 @@ import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
+import '../../widgets/feed_post_full_screen.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../messages/chat_screen.dart';
 import '../reels/reels_screen.dart';
@@ -1666,7 +1667,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required List<ReelPost> publicReelPosts,
     required List<ReelPost> privatePosts,
   }) {
-    // Tab 0: Feed posts rendered natively like Home Feed (privacy inside 3-dot menu)
+    // Tab 0: Clean 2-column Reel-box-style cards with visible captions (matches Search discovery feel)
     if (activeTab == 0) {
       if (publicFeedPosts.isEmpty) {
         return [_EmptySliver(icon: Icons.dynamic_feed_rounded, message: 'No feed posts yet', muted: muted)];
@@ -1674,20 +1675,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final visibleFeed = publicFeedPosts.take(_visibleFeedCount).toList();
       return [
         SliverPadding(
-          padding: const EdgeInsets.only(bottom: 108),
-          sliver: SliverList.builder(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 108),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 12,
+              childAspectRatio: 0.72,
+            ),
             itemCount: visibleFeed.length,
             itemBuilder: (_, idx) {
               final post = visibleFeed[idx];
-              return FeedPostCard(
-                post: post,
-                currentUser: widget.currentUser,
-                isFollowingAuthor: _following,
-                onOpenProfile: _openUserProfile,
-                onOpenSettings: widget.onOpenSettings,
-                onHashtagTap: _openHashtagSearch,
-                onPrivacyChanged: _isOwn ? (next) => _setPostPrivacy(post, next) : null,
-                onDeleted: () => setState(() => _posts.removeWhere((p) => p.id == post.id)),
+              return RepaintBoundary(
+                child: _ProfileFeedGridCard(
+                  post: post,
+                  isDark: isDark,
+                  fg: fg,
+                  muted: muted,
+                  isOwn: _isOwn,
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FeedPostFullScreenPage(
+                          post: post,
+                          currentUser: widget.currentUser,
+                          followingIds: _following ? {post.authorId} : const {},
+                          onOpenProfile: _openUserProfile,
+                          similarPosts: visibleFeed.where((p) => p.id != post.id).take(8).toList(),
+                          onHashtagTap: _openHashtagSearch,
+                        ),
+                      ),
+                    );
+                  },
+                  onLongPress: _isOwn ? () => _showOwnReelOptions(post) : null,
+                ),
               );
             },
           ),
@@ -2523,66 +2544,34 @@ class _ReelGridTile extends StatelessWidget {
                 ),
               ),
             Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
+              left: 6,
+              bottom: 6,
               child: Container(
-                padding: const EdgeInsets.fromLTRB(6, 18, 6, 5),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.bottomCenter,
-                    end: Alignment.topCenter,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.78),
-                      Colors.transparent,
-                    ],
-                  ),
+                  color: Colors.black.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.play_arrow_outlined, color: Colors.white, size: 13.5),
-                        const SizedBox(width: 2),
-                        Text(
-                          formatCompactCount(reel.viewsCount),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    Container(
+                      width: 15,
+                      height: 15,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 11.5),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!reel.hideLikeCount || reel.authorId == viewerUid) ...[
-                          const Icon(Icons.favorite_rounded, color: Colors.white, size: 11.5),
-                          const SizedBox(width: 2),
-                          Text(
-                            formatCompactCount(reel.likesCount),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        const Icon(Icons.repeat_rounded, color: Colors.white, size: 12),
-                        const SizedBox(width: 2),
-                        Text(
-                          formatCompactCount(reel.repostsCount),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(width: 4),
+                    Text(
+                      formatCompactCount(reel.viewsCount),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
@@ -2590,6 +2579,164 @@ class _ReelGridTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ProfileFeedGridCard extends StatelessWidget {
+  final ReelPost post;
+  final bool isDark;
+  final Color fg;
+  final Color muted;
+  final bool isOwn;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  const _ProfileFeedGridCard({
+    required this.post,
+    required this.isDark,
+    required this.fg,
+    required this.muted,
+    required this.isOwn,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPhoto = post.media.isNotEmpty && !isVideoUrl(post.media.first);
+    final isVideo = post.media.isNotEmpty && isVideoUrl(post.media.first);
+    final thumb = post.thumbnailUrl?.trim().isNotEmpty == true
+        ? post.thumbnailUrl!.trim()
+        : (hasPhoto ? post.media.first : '');
+    final cardBg = isDark ? EnnvoColors.darkSurface : const Color(0xFFF3F6FA);
+    final caption = post.text.trim();
+
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (thumb.isNotEmpty)
+                    EnnvoMediaImage(
+                      source: thumb,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 480,
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? const [Color(0xFF151C2B), Color(0xFF0E1420)]
+                              : const [Color(0xFFF1F5F9), Color(0xFFE6EEF9)],
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          caption.isNotEmpty ? caption : 'Post',
+                          maxLines: 6,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: fg,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (post.media.length > 1)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.56),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '1/${post.media.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (isVideo)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.52),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 15),
+                      ),
+                    ),
+                  if (post.privacy == 'private' || post.privacy == 'only_me')
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.all(4.5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.54),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.lock_rounded, color: Colors.white, size: 12),
+                      ),
+                    ),
+                  if (thumb.isEmpty && post.text.trim().isEmpty)
+                    Container(color: cardBg),
+                ],
+              ),
+            ),
+          ),
+          if (caption.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                caption,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  color: fg,
+                  height: 1.25,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 2),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(
+              formatRelativeTime(post.createdAt),
+              style: TextStyle(fontSize: 10.5, color: muted),
+            ),
+          ),
+        ],
       ),
     );
   }
