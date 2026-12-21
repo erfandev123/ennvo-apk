@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:http/http.dart' as http;
 import '../firebase_options.dart';
 import '../models/ennvo_user.dart';
 import '../utils/discovery_logic.dart';
@@ -298,6 +300,70 @@ class PushGatewayService {
       avatarUrl: avatar.isNotEmpty ? avatar : null,
       payload: payload,
     );
+  }
+
+  static const String _envPushUrl = String.fromEnvironment('VERCEL_PUSH_URL', defaultValue: '');
+
+  /// Sends a high-priority FCM HTTP v1 push via Web Ennvo's `/api/push` endpoint
+  /// using the signed-in user's Firebase ID token so closed-app pushes arrive instantaneously.
+  Future<void> dispatchRemotePush({
+    required String recipientUid,
+    required String type,
+    required String title,
+    required String body,
+    String avatar = '',
+    String convId = '',
+    String callId = '',
+    String callType = '',
+    String postId = '',
+    String songId = '',
+    String commentId = '',
+    String parentId = '',
+    String activityType = '',
+    String targetType = '',
+    String postMedia = '',
+  }) async {
+    final target = recipientUid.trim();
+    if (target.isEmpty || target.startsWith('demo-')) return;
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null || me.uid == target) return;
+
+    final endpoint = _envPushUrl.trim().isNotEmpty
+        ? _envPushUrl.trim()
+        : resolveEnnvoApiEndpoint('', '/api/push');
+    try {
+      final idToken = await me.getIdToken();
+      if (idToken == null || idToken.isEmpty) return;
+      await http
+          .post(
+            Uri.parse(endpoint),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({
+              'recipientUid': target,
+              'targetUserId': target,
+              'type': type,
+              'title': title,
+              'body': body,
+              if (avatar.isNotEmpty) 'avatar': avatar,
+              if (convId.isNotEmpty) 'convId': convId,
+              if (callId.isNotEmpty) 'callId': callId,
+              if (callType.isNotEmpty) 'callType': callType,
+              if (postId.isNotEmpty) 'postId': postId,
+              if (songId.isNotEmpty) 'songId': songId,
+              if (commentId.isNotEmpty) 'commentId': commentId,
+              if (parentId.isNotEmpty) 'parentId': parentId,
+              if (activityType.isNotEmpty) 'activityType': activityType,
+              if (targetType.isNotEmpty) 'targetType': targetType,
+              if (postMedia.isNotEmpty) 'postMedia': postMedia,
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Non-critical background push relay
+    }
   }
 
   void dispose() {

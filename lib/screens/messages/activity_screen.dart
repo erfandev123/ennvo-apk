@@ -53,13 +53,12 @@ class _ActivityScreenState extends State<ActivityScreen> {
     _notifSub = ChatService.instance
         .subscribeNotifications(widget.currentUser.uid)
         .listen((items) {
-      final pure = items.where((n) => isPureActivityNotificationType(n.type)).toList();
-      if (pure.isNotEmpty) {
-        ChatService.instance.markActivityIdsCleared(pure.map((e) => e.id));
+      if (items.isNotEmpty) {
+        ChatService.instance.markActivityIdsCleared(items.map((e) => e.id));
       }
       if (mounted) {
         setState(() {
-          _notifications = pure;
+          _notifications = items;
           _loading = false;
         });
       }
@@ -94,22 +93,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
   }
 
   Future<void> _loadDirectory() async {
-    final isDemoViewer = widget.currentUser.isDemo;
-    bool isVisibleUser(EnnvoUser u) {
-      if (u.uid == widget.currentUser.uid || u.isDeactivated) return false;
-      if (!isDemoViewer && (u.isDemo || u.uid.startsWith('demo-'))) return false;
-      if (isUserBlockedBetween(widget.currentUser, u)) return false;
-      return true;
-    }
-
-    final cached = SearchService.instance.cachedUsersForViewer(allowDemoFallback: isDemoViewer);
+    final cached = SearchService.instance.cachedUsers;
     if (cached.isNotEmpty && mounted) {
       setState(() {
-        _directory = cached.where(isVisibleUser).toList();
+        _directory = cached.where((u) => u.uid != widget.currentUser.uid).toList();
       });
     }
     final res = await Future.wait([
-      SearchService.instance.fetchUsersDirectory(limitCount: 80, allowDemoFallback: isDemoViewer),
+      SearchService.instance.fetchUsersDirectory(limitCount: 80),
       UserService.instance.fetchFollowerIds(widget.currentUser.uid),
     ]);
     final all = res[0] as List<EnnvoUser>;
@@ -117,7 +108,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
     UserService.instance.seedUsers(all);
     if (!mounted) return;
     setState(() {
-      _directory = all.where(isVisibleUser).toList();
+      _directory = all.where((u) => u.uid != widget.currentUser.uid).toList();
       _followerIds = followers;
     });
   }
@@ -273,21 +264,9 @@ class _ActivityScreenState extends State<ActivityScreen> {
     return ValueListenableBuilder<Map<String, EnnvoUser>>(
       valueListenable: UserService.instance.liveUsers,
       builder: (context, liveMap, _) {
-        final me = liveMap[widget.currentUser.uid] ?? widget.currentUser;
-        final visibleNotifications = _notifications
-            .where((n) =>
-                isPureActivityNotificationType(n.type) &&
-                !me.blockedUserIds.contains(n.actorId))
-            .toList();
-        final followItems = visibleNotifications
+        final followItems = _notifications
             .where((n) => n.type.toLowerCase() == 'follow')
             .toList();
-        final visibleDirectory = _directory.where((raw) {
-          final u = liveMap[raw.uid] ?? raw;
-          if (u.isDeactivated) return false;
-          if (!me.isDemo && (u.isDemo || u.uid.startsWith('demo-'))) return false;
-          return !isUserBlockedBetween(me, u);
-        }).toList();
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
@@ -316,7 +295,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       if (mounted) setState(() => _mode = idx);
                     },
                     children: [
-                      visibleNotifications.isEmpty
+                      _notifications.isEmpty
                           ? Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -336,10 +315,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
                             )
                           : ListView.separated(
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 108),
-                              itemCount: visibleNotifications.length,
+                              itemCount: _notifications.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 1),
                               itemBuilder: (_, idx) {
-                                final item = visibleNotifications[idx];
+                                final item = _notifications[idx];
                                 final liveActor = liveMap[item.actorId];
                                 final actorName = liveActor?.name ?? item.actorName;
                                 final actorAvatar = liveActor?.avatar ?? item.actorAvatar;
@@ -531,7 +510,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg),
                             ),
                           ),
-                          for (final rawUser in visibleDirectory)
+                          for (final rawUser in _directory)
                             Builder(
                               builder: (_) {
                                 final user = liveMap[rawUser.uid] ?? rawUser;

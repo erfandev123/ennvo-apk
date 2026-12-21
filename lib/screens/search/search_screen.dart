@@ -70,9 +70,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (widget.initialTab != null && _tabs.contains(widget.initialTab)) {
       _selectedTab = widget.initialTab!;
     }
-    final warmUsers = SearchService.instance.cachedUsersForViewer(
-      allowDemoFallback: widget.currentUser.isDemo,
-    );
+    final warmUsers = SearchService.instance.cachedUsers;
     if (warmUsers.isNotEmpty) {
       _users = warmUsers;
     }
@@ -118,9 +116,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _load() async {
     final cachedResults = await Future.wait([
-      SearchService.instance.loadCachedUsersDirectory(
-        allowDemoFallback: widget.currentUser.isDemo,
-      ),
+      SearchService.instance.loadCachedUsersDirectory(),
       SearchService.instance.loadCachedDiscoverPosts(),
     ]);
     final cachedUsers = cachedResults[0] as List<EnnvoUser>;
@@ -138,9 +134,7 @@ class _SearchScreenState extends State<SearchScreen> {
     List<ReelPost> fetchedPosts = const [];
     try {
       final results = await Future.wait([
-        SearchService.instance.fetchUsersDirectory(
-          allowDemoFallback: widget.currentUser.isDemo,
-        ),
+        SearchService.instance.fetchUsersDirectory(),
         SearchService.instance.fetchDiscoverPosts(),
       ]).timeout(const Duration(seconds: 5));
       fetchedUsers = results[0] as List<EnnvoUser>;

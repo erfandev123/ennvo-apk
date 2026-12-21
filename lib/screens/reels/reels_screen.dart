@@ -1611,8 +1611,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               showExternalCommentBar: widget.showExternalCommentBar,
               sysBottom: sysBottom,
             );
-            final bottomClearance = glassInsets.bottomClearance + 16.0;
-            final timelineBottom = glassInsets.timelineBottom + 16.0;
+            final bottomClearance = glassInsets.bottomClearance + 26.0;
+            final timelineBottom = glassInsets.timelineBottom + 24.0;
             final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
             final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
                 (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty) ||
@@ -1817,22 +1817,31 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                     Positioned(
                       left: 0,
                       right: 0,
-                      bottom: bottomClearance + 78,
+                      bottom: bottomClearance + 92,
                       child: IgnorePointer(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: List.generate(
-                            widget.reel.media.length.clamp(0, 12),
-                            (i) => AnimatedContainer(
-                              duration: const Duration(milliseconds: 160),
-                              margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                              width: i == _photoSlideIndex ? 16 : 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: i == _photoSlideIndex
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.42),
-                                borderRadius: BorderRadius.circular(999),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.34),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: List.generate(
+                                widget.reel.media.length.clamp(0, 12),
+                                (i) => AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                                  width: i == _photoSlideIndex ? 16 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: i == _photoSlideIndex
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.48),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
                               ),
                             ),
                           ),

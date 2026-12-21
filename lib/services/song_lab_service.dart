@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/ennvo_user.dart';
 import '../models/song_track.dart';
+import 'push_gateway_service.dart';
 
 /// Real-time Firestore service for Ennvo Song Lab (Spotify-style music hub & creator remixing).
 /// Handles curated/creator track streams, audio uploads, likes, comments, follow integration,
@@ -241,6 +242,19 @@ class SongLabService {
           'createdAt': FieldValue.serverTimestamp(),
         }),
       );
+      unawaited(
+        PushGatewayService.instance.dispatchRemotePush(
+          recipientUid: song.authorId,
+          type: 'song',
+          title: user.name.isNotEmpty ? user.name : 'Ennvo',
+          body: 'liked your song "${song.title}"',
+          avatar: user.avatar,
+          songId: song.id,
+          activityType: 'song_like',
+          targetType: 'song',
+          postMedia: song.coverUrl,
+        ),
+      );
     }
   }
 
@@ -297,6 +311,20 @@ class SongLabService {
           'isRead': false,
           'createdAt': FieldValue.serverTimestamp(),
         }),
+      );
+      unawaited(
+        PushGatewayService.instance.dispatchRemotePush(
+          recipientUid: song.authorId,
+          type: 'song',
+          title: author.name.isNotEmpty ? author.name : 'Ennvo',
+          body: 'commented on "${song.title}": $clean',
+          avatar: author.avatar,
+          songId: song.id,
+          commentId: commentRef.id,
+          activityType: 'song_comment',
+          targetType: 'song',
+          postMedia: song.coverUrl,
+        ),
       );
     }
   }

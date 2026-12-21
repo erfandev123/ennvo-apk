@@ -9,6 +9,7 @@ import '../models/ennvo_user.dart';
 import '../models/reel_post.dart';
 import '../utils/discovery_logic.dart';
 import 'auth_service.dart';
+import 'push_gateway_service.dart';
 import 'user_service.dart';
 
 class ChatService {
@@ -20,6 +21,12 @@ class ChatService {
   final ValueNotifier<Set<String>> clearedActivityIds = ValueNotifier<Set<String>>(const {});
   final ValueNotifier<Set<String>> clearedUnreadConvIds = ValueNotifier<Set<String>>(const {});
   final Map<String, int> _clearedConvAtMs = {};
+  final Map<String, List<ChatMessage>> _memoryMsgCache = {};
+
+  List<ChatMessage> getCachedMessagesSync(String conversationId) {
+    if (conversationId.isEmpty) return const [];
+    return _memoryMsgCache[conversationId] ?? const [];
+  }
 
   List<String> get cachedRecentPeerIds => _cachedRecentPeerIds;
 
@@ -28,6 +35,7 @@ class ChatService {
     clearedActivityIds.value = const {};
     clearedUnreadConvIds.value = const {};
     _clearedConvAtMs.clear();
+    _memoryMsgCache.clear();
   }
 
   void markActivityIdsCleared(Iterable<String> ids) {
@@ -213,13 +221,15 @@ class ChatService {
       if (raw == null || raw.isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is List) {
-        return decoded
+        final list = decoded
             .whereType<Map>()
             .map((e) => ChatMessage.fromMap(Map<String, dynamic>.from(e)))
             .toList();
+        if (list.isNotEmpty) _memoryMsgCache[conversationId] = list;
+        return list;
       }
     } catch (_) {}
-    return const [];
+    return _memoryMsgCache[conversationId] ?? const [];
   }
 
   Future<void> _saveCachedMessages(String conversationId, List<ChatMessage> msgs) async {
@@ -263,12 +273,13 @@ class ChatService {
         .doc(conversationId)
         .collection('messages')
         .orderBy('createdAt', descending: true)
-        .limit(150)
+        .limit(100)
         .snapshots(includeMetadataChanges: true)
         .map((snap) {
       final list = sortChatMessagesAscending(
         snap.docs.map(ChatMessage.fromDoc).toList(),
       );
+      _memoryMsgCache[conversationId] = list;
       _saveCachedMessages(conversationId, list);
       return list;
     });
@@ -543,9 +554,22 @@ class ChatService {
       }
     }
 
-    // Kick off conversation preview/unread update concurrently so message bubble
-    // marks "Sent" immediately once the message doc itself commits/queues locally.
+    // Kick off conversation preview/unread update + push relay concurrently so
+    // recipients get closed-app pushes instantly without waiting sequentially.
     unawaited(upsertConvDoc().catchError((_) {}));
+    for (final rid in recipientIdsForUnread) {
+      if (conversation?.mutedBy.contains(rid) ?? false) continue;
+      unawaited(
+        PushGatewayService.instance.dispatchRemotePush(
+          recipientUid: rid,
+          type: 'message',
+          title: sender.name.isNotEmpty ? sender.name : 'Ennvo',
+          body: preview,
+          avatar: sender.avatar,
+          convId: conversationId,
+        ),
+      );
+    }
     await msgRef.set(msgPayload).timeout(const Duration(seconds: 7));
   }
 

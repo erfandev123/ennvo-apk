@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/song_track.dart';
 import '../../services/audio_playback_service.dart';
+import '../../services/chat_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/song_lab_service.dart';
@@ -47,18 +49,17 @@ class _SongLabScreenState extends State<SongLabScreen> {
   StreamSubscription<List<EnnvoSongTrack>>? _songsSub;
   StreamSubscription<Set<String>>? _followingSub;
 
-  List<EnnvoSongTrack> _songs = SongLabService.fallbackStarterTracks;
+  List<EnnvoSongTrack> _songs = const [];
   Set<String> _followingIds = {};
   final Set<String> _likedSongIds = {};
   final Map<String, int> _likeDelta = {};
 
-  bool _reelsMode = true; // Default: full-screen vertical Spotify x Reels scroll
+  bool _reelsMode = true; // Default: full-screen vertical Reels-style scroll
   int _activeReelIndex = 0;
   String _tab = 'trending'; // 'trending' | 'for_you' | 'following' | 'my_songs'
   String _query = '';
   EnnvoSongTrack? _playingSong;
   bool _handledInitialTarget = false;
-  bool _initialAutoStarted = false;
 
   @override
   void initState() {
@@ -75,17 +76,6 @@ class _SongLabScreenState extends State<SongLabScreen> {
         .listen((ids) {
       if (mounted) setState(() => _followingIds = ids);
     }, onError: (_) {});
-
-    // Auto-start first track smoothly in Reels mode when no specific deep-link song is requested
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _initialAutoStarted) return;
-      if ((widget.initialSongId ?? '').trim().isNotEmpty) return;
-      final list = _filteredSongs();
-      if (list.isNotEmpty) {
-        _initialAutoStarted = true;
-        unawaited(_togglePlaySong(list.first, autoOnly: true));
-      }
-    });
   }
 
   List<EnnvoSongTrack> _filteredSongs() => filterAndSortSongLabTracks(
@@ -295,9 +285,14 @@ class _SongLabScreenState extends State<SongLabScreen> {
   }
 
   Future<void> _shareSong(EnnvoSongTrack song) async {
-    await SharePlus.instance.share(
-      ShareParams(
-        text: 'Listen to "${song.title}" by ${song.artist} on Ennvo Song Lab: https://ennvo.vercel.app',
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ShareSongSheet(
+        song: song,
+        currentUser: widget.currentUser,
+        onRequireAccount: () => _requireRealAccount('share songs to friends'),
       ),
     );
   }
@@ -321,11 +316,11 @@ class _SongLabScreenState extends State<SongLabScreen> {
 
   Future<void> _openPostSongSheet() async {
     if (!_requireRealAccount('post songs to Song Lab')) return;
-    final createdId = await showModalBottomSheet<String?>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _PostSongSheet(currentUser: widget.currentUser),
+    final createdId = await Navigator.of(context).push<String?>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _PostSongFullScreenPage(currentUser: widget.currentUser),
+      ),
     );
     if (createdId != null && createdId.isNotEmpty && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -385,7 +380,9 @@ class _SongLabScreenState extends State<SongLabScreen> {
                     itemCount: filtered.length,
                     onPageChanged: (idx) {
                       setState(() => _activeReelIndex = idx);
-                      unawaited(_togglePlaySong(filtered[idx], autoOnly: true));
+                      if (_playingSong != null) {
+                        unawaited(_togglePlaySong(filtered[idx], autoOnly: true));
+                      }
                     },
                     itemBuilder: (_, idx) {
                       final track = filtered[idx];
@@ -1331,40 +1328,30 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                           label: formatCompactCount(widget.likesCount),
                           onTap: widget.onLike,
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 16),
                         _ReelRailButton(
                           icon: Icons.chat_bubble_rounded,
                           color: Colors.white,
                           label: formatCompactCount(track.commentsCount),
                           onTap: widget.onComment,
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 16),
                         _ReelRailButton(
-                          icon: Icons.ios_share_rounded,
+                          icon: Icons.reply_rounded,
                           color: Colors.white,
                           label: 'Share',
+                          flipX: true,
                           onTap: widget.onShare,
                         ),
-                        if (widget.onToggleAllowRemix != null) ...[
-                          const SizedBox(height: 18),
-                          _ReelRailButton(
-                            icon: track.allowRemix
-                                ? Icons.lock_open_rounded
-                                : Icons.lock_outline_rounded,
-                            color: track.allowRemix ? spotifyGreen : Colors.white70,
-                            label: track.allowRemix ? 'Remix On' : 'Locked',
-                            onTap: widget.onToggleAllowRemix!,
-                          ),
-                        ],
                       ],
                     ),
                   ),
 
-                  // Bottom Spotify-style Metadata, Equalizer & Scrubber
+                  // Bottom Metadata, Scrubber, Use in Reel & Remix Controls
                   Positioned(
-                    left: 18,
-                    right: 18,
-                    bottom: 20 + MediaQuery.of(context).padding.bottom,
+                    left: 16,
+                    right: 16,
+                    bottom: 22 + MediaQuery.of(context).padding.bottom,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -1398,33 +1385,6 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                               ),
                             ),
                             const Spacer(),
-                            ElevatedButton.icon(
-                              onPressed: widget.canRemix ? widget.onUseSong : null,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: spotifyGreen,
-                                disabledBackgroundColor: Colors.white.withValues(alpha: 0.15),
-                                foregroundColor: Colors.white,
-                                disabledForegroundColor: Colors.white60,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                              ),
-                              icon: Icon(
-                                widget.canRemix ? Icons.video_call_rounded : Icons.block_rounded,
-                                size: 17,
-                              ),
-                              label: Text(
-                                widget.canRemix ? 'Use in Reel' : 'Remix Off',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
@@ -1538,6 +1498,79 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                             );
                           },
                         ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: widget.canRemix ? widget.onUseSong : null,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: spotifyGreen,
+                                  disabledBackgroundColor: Colors.white.withValues(alpha: 0.14),
+                                  foregroundColor: Colors.white,
+                                  disabledForegroundColor: Colors.white60,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                                icon: Icon(
+                                  widget.canRemix ? Icons.music_video_rounded : Icons.block_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  widget.canRemix ? 'Use in Reel' : 'Remix Disabled',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (widget.onToggleAllowRemix != null) ...[
+                              const SizedBox(width: 10),
+                              GestureDetector(
+                                onTap: widget.onToggleAllowRemix,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                  decoration: BoxDecoration(
+                                    color: track.allowRemix
+                                        ? spotifyGreen.withValues(alpha: 0.22)
+                                        : Colors.white.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: track.allowRemix
+                                          ? spotifyGreen.withValues(alpha: 0.65)
+                                          : Colors.white.withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        track.allowRemix
+                                            ? Icons.lock_open_rounded
+                                            : Icons.lock_outline_rounded,
+                                        size: 16,
+                                        color: track.allowRemix ? const Color(0xFF93C5FD) : Colors.white70,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        track.allowRemix ? 'Remix On' : 'Remix Off',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -1556,30 +1589,51 @@ class _ReelRailButton extends StatelessWidget {
   final Color color;
   final String label;
   final VoidCallback onTap;
+  final bool flipX;
 
   const _ReelRailButton({
     required this.icon,
     required this.color,
     required this.label,
     required this.onTap,
+    this.flipX = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final iconWidget = Icon(icon, size: 24, color: color);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 29, color: color),
-          const SizedBox(height: 3),
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.36),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.16),
+                width: 1,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: flipX
+                ? Transform.flip(flipX: true, child: iconWidget)
+                : iconWidget,
+          ),
+          const SizedBox(height: 4),
           Text(
             label,
             style: const TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
               color: Colors.white,
+              shadows: [
+                Shadow(color: Colors.black54, blurRadius: 6),
+              ],
             ),
           ),
         ],
@@ -1825,18 +1879,237 @@ class _SongLabMiniPlayer extends StatelessWidget {
   }
 }
 
-class _PostSongSheet extends StatefulWidget {
+class _ShareSongSheet extends StatefulWidget {
+  final EnnvoSongTrack song;
   final EnnvoUser currentUser;
-  const _PostSongSheet({required this.currentUser});
+  final VoidCallback onRequireAccount;
+
+  const _ShareSongSheet({
+    required this.song,
+    required this.currentUser,
+    required this.onRequireAccount,
+  });
 
   @override
-  State<_PostSongSheet> createState() => _PostSongSheetState();
+  State<_ShareSongSheet> createState() => _ShareSongSheetState();
 }
 
-class _PostSongSheetState extends State<_PostSongSheet> {
+class _ShareSongSheetState extends State<_ShareSongSheet> {
+  final Set<String> _sentTo = {};
+  final Set<String> _sendingTo = {};
+  String _search = '';
+
+  Future<void> _sendToFriend(ChatConversation conv) async {
+    if (widget.currentUser.isDemo) {
+      widget.onRequireAccount();
+      return;
+    }
+    if (_sentTo.contains(conv.id) || _sendingTo.contains(conv.id)) return;
+    setState(() => _sendingTo.add(conv.id));
+    try {
+      final peerId = conv.otherParticipantId(widget.currentUser.uid);
+      final songText =
+          '🎵 ${widget.song.title} — ${widget.song.artist}\nListen on Ennvo Song Lab: https://ennvo.vercel.app';
+      await ChatService.instance.sendMessage(
+        conversationId: conv.id,
+        sender: widget.currentUser,
+        recipientId: peerId,
+        conversation: conv,
+        type: 'text',
+        content: songText,
+        mediaUrl: widget.song.coverUrl.isNotEmpty ? widget.song.coverUrl : null,
+      );
+      if (mounted) {
+        HapticFeedback.lightImpact();
+        setState(() {
+          _sendingTo.remove(conv.id);
+          _sentTo.add(conv.id);
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _sendingTo.remove(conv.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not send song right now'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final fieldBg = isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFF1F5F9);
+
+    return Container(
+      height: MediaQuery.sizeOf(context).height * 0.62,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0E131E) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: muted.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Share Song',
+                          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: fg),
+                        ),
+                        Text(
+                          '${widget.song.title} · ${widget.song.artist}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      SharePlus.instance.share(
+                        ShareParams(
+                          text:
+                              'Listen to "${widget.song.title}" by ${widget.song.artist} on Ennvo Song Lab: https://ennvo.vercel.app',
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.ios_share_rounded, size: 17),
+                    label: const Text('More'),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: TextField(
+                onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                style: TextStyle(color: fg, fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Search friends or groups...',
+                  hintStyle: TextStyle(color: muted, fontSize: 13.5),
+                  prefixIcon: Icon(Icons.search_rounded, color: muted, size: 20),
+                  filled: true,
+                  fillColor: fieldBg,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: StreamBuilder<List<ChatConversation>>(
+                stream: ChatService.instance.subscribeConversations(widget.currentUser.uid),
+                builder: (_, snap) {
+                  final convs = (snap.data ?? const <ChatConversation>[]).where((c) {
+                    if (_search.isEmpty) return true;
+                    return c.displayTitle(widget.currentUser.uid).toLowerCase().contains(_search);
+                  }).toList();
+                  if (convs.isEmpty) {
+                    return Center(
+                      child: Text(
+                        'No conversations found',
+                        style: TextStyle(color: muted, fontSize: 13.5),
+                      ),
+                    );
+                  }
+                  return ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                    itemCount: convs.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, idx) {
+                      final conv = convs[idx];
+                      final title = conv.displayTitle(widget.currentUser.uid);
+                      final avatar = conv.displayAvatar(widget.currentUser.uid);
+                      final sent = _sentTo.contains(conv.id);
+                      final sending = _sendingTo.contains(conv.id);
+                      return Row(
+                        children: [
+                          EnnvoAvatar(imageUrl: avatar, fallbackName: title, radius: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: fg,
+                              ),
+                            ),
+                          ),
+                          ElevatedButton(
+                            onPressed: sent || sending ? null : () => _sendToFriend(conv),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor:
+                                  sent ? Colors.grey.withValues(alpha: 0.25) : EnnvoColors.primaryBlue,
+                              foregroundColor: sent ? muted : Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              minimumSize: Size.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                            child: Text(
+                              sent ? 'Sent' : (sending ? '...' : 'Send'),
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PostSongFullScreenPage extends StatefulWidget {
+  final EnnvoUser currentUser;
+  const _PostSongFullScreenPage({required this.currentUser});
+
+  @override
+  State<_PostSongFullScreenPage> createState() => _PostSongFullScreenPageState();
+}
+
+class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _artistCtrl = TextEditingController();
   final ImagePicker _picker = ImagePicker();
+
+  static const List<String> _genres = ['Music', 'Trending', 'Chill', 'Electronic', 'Original'];
 
   String _category = 'Music';
   bool _allowRemix = true;
@@ -1935,163 +2208,319 @@ class _PostSongSheetState extends State<_PostSongSheet> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF070A12) : const Color(0xFFF6F8FC);
+    final card = isDark ? const Color(0xFF111726) : Colors.white;
     final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
     final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Container(
-      padding: EdgeInsets.fromLTRB(20, 14, 20, 22 + bottomInset),
-      decoration: BoxDecoration(
-        gradient: ennvoSheetGradient(isDark),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: bg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          onPressed: _uploading ? null : () => Navigator.of(context).pop(),
+          icon: Icon(Icons.close_rounded, color: fg),
+        ),
+        title: Text(
+          'Upload Song',
+          style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800, color: fg),
+        ),
+        centerTitle: true,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: TextButton(
+              onPressed: (_uploading || _audioPath == null) ? null : _publish,
+              style: TextButton.styleFrom(
+                backgroundColor: (_uploading || _audioPath == null)
+                    ? Colors.grey.withValues(alpha: 0.18)
+                    : EnnvoColors.primaryBlue,
+                foregroundColor: Colors.white,
+                disabledForegroundColor: muted,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(
+                _uploading ? '${(_progress * 100).round()}%' : 'Publish',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
           children: [
+            // Cover Art Studio Card
             Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: muted.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(10),
+              child: GestureDetector(
+                onTap: _uploading ? null : _pickCover,
+                child: Container(
+                  width: 172,
+                  height: 172,
+                  decoration: BoxDecoration(
+                    color: card,
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: [
+                      BoxShadow(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: isDark ? 0.20 : 0.10),
+                        blurRadius: 28,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: _coverPath != null
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(28),
+                          child: EnnvoMediaImage(source: _coverPath!, fit: BoxFit.cover),
+                        )
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.add_photo_alternate_outlined,
+                                color: EnnvoColors.primaryBlue,
+                                size: 26,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Add Cover Art',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: fg,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Square 1:1 recommended',
+                              style: TextStyle(fontSize: 11.5, color: muted),
+                            ),
+                          ],
+                        ),
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            Text(
-              'Post Song to Song Lab',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: fg),
+            const SizedBox(height: 22),
+
+            // Audio File Selector Card
+            GestureDetector(
+              onTap: _uploading ? null : _pickAudio,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: card,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: _audioPath != null
+                        ? EnnvoColors.primaryBlue.withValues(alpha: 0.55)
+                        : (isDark
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.black.withValues(alpha: 0.06)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        _audioPath != null ? Icons.audiotrack_rounded : Icons.upload_file_rounded,
+                        color: EnnvoColors.primaryBlue,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _audioName.isNotEmpty ? _audioName : 'Choose Audio File',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: fg,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _audioPath != null
+                                ? 'Tap to change audio track'
+                                : 'Supports MP3, M4A, WAV & AAC',
+                            style: TextStyle(fontSize: 12, color: muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: muted),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            // Details Card
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: _titleCtrl,
+                    enabled: !_uploading,
+                    style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600),
+                    decoration: InputDecoration(
+                      labelText: 'Song Title',
+                      labelStyle: TextStyle(color: muted),
+                      filled: true,
+                      fillColor: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0xFFF3F6FB),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _artistCtrl,
+                    enabled: !_uploading,
+                    style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600),
+                    decoration: InputDecoration(
+                      labelText: 'Artist Name',
+                      labelStyle: TextStyle(color: muted),
+                      filled: true,
+                      fillColor: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0xFFF3F6FB),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Genre / Vibe',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: muted),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _genres.map((g) {
+                      final selected = _category == g;
+                      return GestureDetector(
+                        onTap: _uploading ? null : () => setState(() => _category = g),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? EnnvoColors.primaryBlue
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.07)
+                                    : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            g,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: selected ? Colors.white : fg,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                GestureDetector(
-                  onTap: _uploading ? null : _pickCover,
-                  child: Container(
-                    width: 68,
-                    height: 68,
-                    decoration: BoxDecoration(
-                      color: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: _coverPath != null
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: EnnvoMediaImage(source: _coverPath!, fit: BoxFit.cover),
-                          )
-                        : const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.image_outlined, color: EnnvoColors.primaryBlue, size: 22),
-                              SizedBox(height: 3),
-                              Text('Cover', style: TextStyle(fontSize: 10.5, color: EnnvoColors.primaryBlue)),
-                            ],
-                          ),
-                  ),
+
+            // Remix Toggle Card
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeColor: EnnvoColors.primaryBlue,
+                title: Text(
+                  'Allow Remix in Reels & Stories',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: fg),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _uploading ? null : _pickAudio,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    icon: const Icon(Icons.audio_file_rounded, color: EnnvoColors.primaryBlue),
-                    label: Text(
-                      _audioName.isNotEmpty ? _audioName : 'Choose MP3 / M4A Audio',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: fg, fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                subtitle: Text(
+                  'Other creators can pick this song for their videos',
+                  style: TextStyle(fontSize: 12, color: muted),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _titleCtrl,
-              enabled: !_uploading,
-              style: TextStyle(color: fg),
-              decoration: InputDecoration(
-                labelText: 'Song Title',
-                filled: true,
-                fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+                value: _allowRemix,
+                onChanged: _uploading ? null : (v) => setState(() => _allowRemix = v),
               ),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _artistCtrl,
-              enabled: !_uploading,
-              style: TextStyle(color: fg),
-              decoration: InputDecoration(
-                labelText: 'Artist Name',
-                filled: true,
-                fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              value: _category,
-              decoration: InputDecoration(
-                labelText: 'Genre / Vibe',
-                filled: true,
-                fillColor: isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF1F5F9),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-              items: const ['Music', 'Trending', 'Chill', 'Electronic', 'Original']
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                  .toList(),
-              onChanged: _uploading ? null : (v) => setState(() => _category = v ?? 'Music'),
-            ),
-            const SizedBox(height: 6),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              activeColor: EnnvoColors.primaryBlue,
-              title: Text(
-                'Allow Song Remix',
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: fg),
-              ),
-              subtitle: Text(
-                'Let creators use this audio in Reels & Stories',
-                style: TextStyle(fontSize: 12, color: muted),
-              ),
-              value: _allowRemix,
-              onChanged: _uploading ? null : (v) => setState(() => _allowRemix = v),
-            ),
+
             if (_uploading) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: _progress, color: EnnvoColors.primaryBlue),
-              const SizedBox(height: 8),
+              const SizedBox(height: 18),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: _progress,
+                  minHeight: 6,
+                  color: EnnvoColors.primaryBlue,
+                  backgroundColor: EnnvoColors.primaryBlue.withValues(alpha: 0.14),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: Text(
+                  'Uploading song (${(_progress * 100).round()}%)...',
+                  style: TextStyle(fontSize: 12.5, color: muted, fontWeight: FontWeight.w600),
+                ),
+              ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: 22),
             SizedBox(
               width: double.infinity,
-              child: ElevatedButton(
+              height: 52,
+              child: ElevatedButton.icon(
                 onPressed: (_uploading || _audioPath == null) ? null : _publish,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: EnnvoColors.primaryBlue,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 ),
-                child: Text(
-                  _uploading ? 'Uploading Song...' : 'Publish Song',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                icon: const Icon(Icons.publish_rounded, size: 20),
+                label: Text(
+                  _uploading ? 'Publishing...' : 'Publish to Song Lab',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                 ),
               ),
             ),
@@ -2172,10 +2601,10 @@ class _SongCommentsSheetState extends State<_SongCommentsSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
-      height: MediaQuery.sizeOf(context).height * 0.65,
+      height: MediaQuery.sizeOf(context).height * 0.62,
       padding: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        gradient: ennvoSheetGradient(isDark),
+        color: isDark ? const Color(0xFF0E131E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: SafeArea(
@@ -2184,28 +2613,28 @@ class _SongCommentsSheetState extends State<_SongCommentsSheet> {
           children: [
             const SizedBox(height: 10),
             Container(
-              width: 40,
+              width: 38,
               height: 4,
               decoration: BoxDecoration(
-                color: muted.withValues(alpha: 0.35),
+                color: muted.withValues(alpha: 0.32),
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+              padding: const EdgeInsets.fromLTRB(18, 10, 10, 6),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      'Comments · ${widget.song.title}',
+                      'Comments',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: fg),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: fg),
                     ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.close_rounded, color: muted),
+                    icon: Icon(Icons.close_rounded, color: muted, size: 21),
                   ),
                 ],
               ),
@@ -2284,12 +2713,28 @@ class _SongCommentsSheetState extends State<_SongCommentsSheet> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
               child: Container(
-                padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                padding: const EdgeInsets.fromLTRB(14, 3, 5, 3),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1A2232) : Colors.white,
-                  borderRadius: BorderRadius.circular(28),
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08),
+                  ),
+                  boxShadow: isDark
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                 ),
                 child: Row(
                   children: [
@@ -2300,9 +2745,11 @@ class _SongCommentsSheetState extends State<_SongCommentsSheet> {
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
                         decoration: InputDecoration(
-                          hintText: 'Add a comment on this track...',
+                          hintText: 'Add a comment...',
                           hintStyle: TextStyle(color: muted, fontSize: 13.5),
                           border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 9),
                         ),
                       ),
                     ),

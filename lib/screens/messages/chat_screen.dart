@@ -109,6 +109,11 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _conv = widget.conversation;
+    final syncCached = ChatService.instance.getCachedMessagesSync(_conv.id);
+    if (syncCached.isNotEmpty) {
+      _cachedMessages = syncCached;
+      _latestMessages = syncCached;
+    }
     _messagesStream = ChatService.instance.subscribeMessages(_conv.id);
     InAppNotificationService.instance.setActiveConversation(_conv.id);
     ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
@@ -1232,6 +1237,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Expanded(
                   child: StreamBuilder<List<ChatMessage>>(
                     stream: _messagesStream,
+                    initialData: _cachedMessages.isNotEmpty ? _cachedMessages : null,
                     builder: (context, snapshot) {
                       final remote = (snapshot.hasData && snapshot.data!.isNotEmpty)
                           ? snapshot.data!
@@ -1683,98 +1689,124 @@ class _ChatScreenState extends State<ChatScreen> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                         child: _isRecordingVoice
-                            ? Row(
-                                children: [
-                                  GestureDetector(
-                                    onTap: _cancelVoice,
-                                    child: Container(
-                                      width: 40,
-                                      height: 40,
-                                      decoration: BoxDecoration(
-                                        color: EnnvoColors.danger.withValues(alpha: 0.14),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger, size: 20),
-                                    ),
+                            ? Container(
+                                height: 44,
+                                padding: const EdgeInsets.fromLTRB(5, 3, 5, 3),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.10)
+                                      : Colors.white.withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.14)
+                                        : Colors.white.withValues(alpha: 0.96),
+                                    width: 1,
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Container(
-                                      height: 44,
-                                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                                      decoration: BoxDecoration(
-                                        color: isDark
-                                            ? const Color(0xFF1A2232)
-                                            : Colors.white,
-                                        borderRadius: BorderRadius.circular(999),
-                                        border: Border.all(
-                                          color: EnnvoColors.primaryBlue.withValues(alpha: 0.28),
+                                  boxShadow: isDark
+                                      ? null
+                                      : [
+                                          BoxShadow(
+                                            color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                                            blurRadius: 14,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ],
+                                ),
+                                child: Row(
+                                  children: [
+                                    GestureDetector(
+                                      onTap: _cancelVoice,
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          color: EnnvoColors.danger.withValues(alpha: 0.12),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.close_rounded,
+                                          color: EnnvoColors.danger,
+                                          size: 18,
                                         ),
                                       ),
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Container(
+                                      width: 7.5,
+                                      height: 7.5,
+                                      decoration: const BoxDecoration(
+                                        color: EnnvoColors.danger,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '0:${_recordSec.toString().padLeft(2, '0')}',
+                                      style: TextStyle(
+                                        color: fg,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12.5,
+                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
                                       child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                         children: [
-                                          Container(
-                                            width: 8,
-                                            height: 8,
-                                            decoration: const BoxDecoration(
-                                              color: EnnvoColors.danger,
-                                              shape: BoxShape.circle,
+                                          for (final lvl in _voiceLevels)
+                                            Container(
+                                              width: 2.4,
+                                              height: (4.5 + lvl * 17.5).clamp(4.5, 22.0),
+                                              decoration: BoxDecoration(
+                                                color: EnnvoColors.primaryBlue,
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 7),
-                                          Text(
-                                            '0:${_recordSec.toString().padLeft(2, '0')}',
-                                            style: TextStyle(
-                                              color: fg,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 12.5,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Row(
-                                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                              children: [
-                                                for (final lvl in _voiceLevels)
-                                                  Container(
-                                                    width: 2.5,
-                                                    height: (5.0 + lvl * 19.0).clamp(5.0, 24.0),
-                                                    decoration: BoxDecoration(
-                                                      color: EnnvoColors.primaryBlue,
-                                                      borderRadius: BorderRadius.circular(4),
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ),
                                         ],
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  GestureDetector(
-                                    onTap: _stopAndSendVoice,
-                                    child: Container(
-                                      width: 42,
-                                      height: 42,
-                                      decoration: const BoxDecoration(
-                                        color: EnnvoColors.primaryBlue,
-                                        shape: BoxShape.circle,
+                                    const SizedBox(width: 8),
+                                    GestureDetector(
+                                      onTap: _stopAndSendVoice,
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: const BoxDecoration(
+                                          color: EnnvoColors.primaryBlue,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: const EnnvoSendIcon(size: 15.5, color: Colors.white),
                                       ),
-                                      alignment: Alignment.center,
-                                      child: const EnnvoSendIcon(size: 18, color: Colors.white),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               )
                             : Container(
                                 constraints: const BoxConstraints(minHeight: 44),
                                 padding: const EdgeInsets.fromLTRB(5, 3, 5, 3),
                                 decoration: BoxDecoration(
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.08)
-                                      : const Color(0xFFF3F5F8),
+                                      ? Colors.white.withValues(alpha: 0.10)
+                                      : Colors.white.withValues(alpha: 0.90),
                                   borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.14)
+                                        : Colors.white.withValues(alpha: 0.95),
+                                    width: 1,
+                                  ),
+                                  boxShadow: isDark
+                                      ? null
+                                      : [
+                                          BoxShadow(
+                                            color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                                            blurRadius: 16,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ],
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -2696,7 +2728,7 @@ class _ChatMediaBubbleBody extends StatelessWidget {
   }
 }
 
-class _VoiceEqualizerBars extends StatefulWidget {
+class _VoiceEqualizerBars extends StatelessWidget {
   final bool active;
   final double progress;
   final int seed;
@@ -2710,86 +2742,44 @@ class _VoiceEqualizerBars extends StatefulWidget {
     required this.color,
   });
 
-  @override
-  State<_VoiceEqualizerBars> createState() => _VoiceEqualizerBarsState();
-}
-
-class _VoiceEqualizerBarsState extends State<_VoiceEqualizerBars> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late List<double> _heights;
-
-  @override
-  void initState() {
-    super.initState();
-    _heights = _computeHeights();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 680));
-    if (widget.active) _ctrl.repeat();
-  }
-
   List<double> _computeHeights() {
-    if (widget.waveform.isNotEmpty) {
-      return widget.waveform
+    if (waveform.isNotEmpty) {
+      return waveform
           .take(24)
-          .map((v) => (5.0 + v.clamp(0.12, 1.0) * 19.0).clamp(5.0, 24.0))
+          .map((v) => (4.5 + v.clamp(0.12, 1.0) * 18.5).clamp(4.5, 23.0))
           .toList();
     }
-    final rng = math.Random(widget.seed);
+    final rng = math.Random(seed);
     return List<double>.generate(22, (i) {
       final envelope = math.sin((i / 21.0) * math.pi).clamp(0.32, 1.0);
-      return (5.5 + rng.nextDouble() * 15.5 * envelope).clamp(5.0, 22.0);
+      return (5.0 + rng.nextDouble() * 14.5 * envelope).clamp(4.5, 20.5);
     });
   }
 
   @override
-  void didUpdateWidget(covariant _VoiceEqualizerBars oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.waveform.length != widget.waveform.length ||
-        oldWidget.seed != widget.seed) {
-      _heights = _computeHeights();
-    }
-    if (widget.active && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if (!widget.active && _ctrl.isAnimating) {
-      _ctrl.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final playedCount = (widget.progress * _heights.length).floor();
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, __) => Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          for (var i = 0; i < _heights.length; i++)
-            Container(
-              width: 2.6,
-              height: widget.active
-                  ? (_heights[i] *
-                          (0.72 +
-                              0.42 *
-                                  ((math.sin((_ctrl.value * math.pi * 2) + i * 0.55) + 1) *
-                                      0.5)))
-                      .clamp(4.5, 25.0)
-                  : _heights[i],
-              margin: const EdgeInsets.symmetric(horizontal: 1.15),
-              decoration: BoxDecoration(
-                color: widget.color.withValues(
-                  alpha: (widget.active && i <= playedCount) || i < playedCount ? 1.0 : 0.36,
-                ),
-                borderRadius: BorderRadius.circular(3),
+    final heights = _computeHeights();
+    final safeProgress = progress.clamp(0.0, 1.0);
+    final playedCount = (safeProgress * heights.length).floor();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        for (var i = 0; i < heights.length; i++)
+          Container(
+            width: 2.6,
+            height: heights[i],
+            margin: const EdgeInsets.symmetric(horizontal: 1.15),
+            decoration: BoxDecoration(
+              color: color.withValues(
+                alpha: (active && i <= playedCount) || (!active && safeProgress > 0 && i < playedCount)
+                    ? 1.0
+                    : 0.34,
               ),
+              borderRadius: BorderRadius.circular(3),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

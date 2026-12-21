@@ -16,13 +16,7 @@ class SearchService {
   List<EnnvoUser> _cachedUsers = const [];
   List<ReelPost> _cachedDiscoverPosts = const [];
 
-  List<EnnvoUser> get cachedUsers => _cachedUsers;
-
-  List<EnnvoUser> cachedUsersForViewer({bool allowDemoFallback = false}) =>
-      _cachedUsers.isNotEmpty
-          ? _cachedUsers
-          : (allowDemoFallback ? fallbackCreators : const []);
-
+  List<EnnvoUser> get cachedUsers => _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
   List<ReelPost> get cachedDiscoverPosts => _cachedDiscoverPosts;
 
   void clearSessionMemory() {
@@ -90,7 +84,7 @@ class SearchService {
     ),
   ];
 
-  Future<List<EnnvoUser>> loadCachedUsersDirectory({bool allowDemoFallback = false}) async {
+  Future<List<EnnvoUser>> loadCachedUsersDirectory() async {
     if (_cachedUsers.isNotEmpty) return _cachedUsers;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -110,11 +104,8 @@ class SearchService {
         }
       }
     } catch (_) {}
-    if (allowDemoFallback) {
-      UserService.instance.seedUsers(fallbackCreators);
-      return fallbackCreators;
-    }
-    return const [];
+    UserService.instance.seedUsers(fallbackCreators);
+    return fallbackCreators;
   }
 
   Future<void> _saveCachedUsersDirectory(List<EnnvoUser> users) async {
@@ -159,38 +150,24 @@ class SearchService {
     } catch (_) {}
   }
 
-  Future<List<EnnvoUser>> fetchUsersDirectory({
-    int limitCount = 80,
-    bool allowDemoFallback = false,
-  }) async {
+  Future<List<EnnvoUser>> fetchUsersDirectory({int limitCount = 80}) async {
     try {
       final snap = await _db
           .collection('users')
           .limit(limitCount)
           .get()
           .timeout(const Duration(seconds: 4));
-      final list = snap.docs
-          .map(EnnvoUser.fromDoc)
-          .where((u) => !u.isDeactivated)
-          .toList();
-      final resolved = list.isNotEmpty
-          ? list
-          : (allowDemoFallback ? fallbackCreators : const <EnnvoUser>[]);
-      if (resolved.isNotEmpty) {
-        _cachedUsers = resolved;
-        UserService.instance.seedUsers(resolved);
-      }
+      final list = snap.docs.map(EnnvoUser.fromDoc).toList();
+      final resolved = list.isEmpty ? fallbackCreators : list;
+      _cachedUsers = resolved;
+      UserService.instance.seedUsers(resolved);
       if (list.isNotEmpty) {
         _saveCachedUsersDirectory(list);
       }
       return resolved;
     } catch (_) {
-      final fallback = _cachedUsers.isNotEmpty
-          ? _cachedUsers
-          : (allowDemoFallback ? fallbackCreators : const <EnnvoUser>[]);
-      if (fallback.isNotEmpty) {
-        UserService.instance.seedUsers(fallback);
-      }
+      final fallback = _cachedUsers.isNotEmpty ? _cachedUsers : fallbackCreators;
+      UserService.instance.seedUsers(fallback);
       return fallback;
     }
   }
