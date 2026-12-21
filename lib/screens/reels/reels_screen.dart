@@ -579,6 +579,7 @@ class _ReelsScreenState extends State<ReelsScreen> {
                 ),
               ),
             ),
+            ),
           ),
           if (!hideTopTabs)
             Positioned(
