@@ -57,7 +57,8 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   void initState() {
     super.initState();
     _friends = orderShareFriends(
-      SearchService.instance.cachedUsers
+      SearchService.instance
+          .cachedUsersForViewer(allowDemoFallback: widget.currentUser.isDemo)
           .where((u) => !u.isDeactivated && !isUserBlockedBetween(widget.currentUser, u))
           .toList(),
       ChatService.instance.cachedRecentPeerIds,
@@ -77,7 +78,10 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   }
 
   Future<void> _refreshFriends() async {
-    final all = await SearchService.instance.fetchUsersDirectory(limitCount: 60);
+    final all = await SearchService.instance.fetchUsersDirectory(
+      limitCount: 60,
+      allowDemoFallback: widget.currentUser.isDemo,
+    );
     if (!mounted) return;
     final me = UserService.instance.liveUsers.value[widget.currentUser.uid] ?? widget.currentUser;
     setState(() {
@@ -806,19 +810,34 @@ class _PostReelSettingsSheetState extends State<_PostReelSettingsSheet> {
                   leading: const Icon(Icons.block_rounded, color: Colors.orange),
                   title: Text('Block @${widget.reel.authorUsername}', style: TextStyle(fontSize: 14.5, color: fg)),
                   onTap: () async {
-                    await UserService.instance.blockUser(
-                      myUid: widget.currentUser.uid,
-                      targetUid: widget.reel.authorId,
-                    );
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                    widget.onNotInterested();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Blocked @${widget.reel.authorUsername}'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
+                    try {
+                      await UserService.instance.blockUser(
+                        myUid: widget.currentUser.uid,
+                        targetUid: widget.reel.authorId,
+                      );
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      widget.onNotInterested();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Blocked @${widget.reel.authorUsername}'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            formatFriendlyFirestoreError(
+                              e,
+                              fallback: 'Could not block user right now.',
+                            ),
+                          ),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
                   },
                 ),
                 ListTile(
