@@ -1347,24 +1347,24 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                         ),
                         const SizedBox(height: 22),
                         _ReelRailButton(
-                          icon: widget.liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                          color: widget.liked ? const Color(0xFFFB7185) : Colors.white,
+                          icon: EnnvoHeartIcon(
+                            size: 31,
+                            filled: widget.liked,
+                            color: widget.liked ? EnnvoColors.primaryBlue : Colors.white,
+                          ),
                           label: formatCompactCount(widget.likesCount),
                           onTap: widget.onLike,
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 15),
                         _ReelRailButton(
-                          icon: Icons.chat_bubble_rounded,
-                          color: Colors.white,
+                          icon: const EnnvoIonChatIcon(size: 36, color: Colors.white),
                           label: formatCompactCount(track.commentsCount),
                           onTap: widget.onComment,
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 15),
                         _ReelRailButton(
-                          icon: Icons.reply_rounded,
-                          color: Colors.white,
+                          icon: const EnnvoIonShareIcon(size: 29.5, color: Colors.white),
                           label: 'Share',
-                          flipX: true,
                           onTap: widget.onShare,
                         ),
                       ],
@@ -1622,46 +1622,30 @@ class _SongReelSlideState extends State<_SongReelSlide> {
 }
 
 class _ReelRailButton extends StatelessWidget {
-  final IconData icon;
-  final Color color;
+  final Widget icon;
   final String label;
   final VoidCallback onTap;
-  final bool flipX;
 
   const _ReelRailButton({
     required this.icon,
-    required this.color,
     required this.label,
     required this.onTap,
-    this.flipX = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final iconWidget = Icon(icon, size: 24, color: color);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
+          SizedBox(
             width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.36),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.16),
-                width: 1,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: flipX
-                ? Transform.flip(flipX: true, child: iconWidget)
-                : iconWidget,
+            height: 38,
+            child: Center(child: icon),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             label,
             style: const TextStyle(

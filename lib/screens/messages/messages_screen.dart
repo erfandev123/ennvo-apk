@@ -358,12 +358,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   Route<void> _fastChatRoute(ChatConversation conv) {
     return PageRouteBuilder<void>(
-      transitionDuration: const Duration(milliseconds: 165),
-      reverseTransitionDuration: const Duration(milliseconds: 140),
-      pageBuilder: (_, __, ___) => ChatScreen(
-        currentUser: widget.currentUser,
-        conversation: conv,
-        onOpenProfile: widget.onOpenProfile,
+      transitionDuration: const Duration(milliseconds: 155),
+      reverseTransitionDuration: const Duration(milliseconds: 135),
+      pageBuilder: (_, __, ___) => RepaintBoundary(
+        child: ChatScreen(
+          currentUser: widget.currentUser,
+          conversation: conv,
+          onOpenProfile: widget.onOpenProfile,
+        ),
       ),
       transitionsBuilder: (_, animation, __, child) {
         final curved = CurvedAnimation(
@@ -373,13 +375,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
         );
         return SlideTransition(
           position: Tween<Offset>(
-            begin: const Offset(0.18, 0),
+            begin: const Offset(0.22, 0),
             end: Offset.zero,
           ).animate(curved),
-          child: FadeTransition(
-            opacity: Tween<double>(begin: 0.6, end: 1.0).animate(curved),
-            child: child,
-          ),
+          child: child,
         );
       },
     );

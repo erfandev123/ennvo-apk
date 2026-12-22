@@ -120,16 +120,22 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     _messagesStream = ChatService.instance.subscribeMessages(_conv.id);
     InAppNotificationService.instance.setActiveConversation(_conv.id);
-    ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
     if (_cachedMessages.isEmpty) {
       _hydrateCachedMessages();
     }
-    _convSub = ChatService.instance.subscribeConversation(_conv.id).listen((updated) {
-      if (mounted && updated != null) setState(() => _conv = updated);
-    });
     _msgCtrl.addListener(_onTextChanged);
-    _loadPeer();
-    _loadStickers();
+    // Defer non-critical reads/listeners until after the 155ms slide transition finishes so frame 0 stays silky smooth
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Timer(const Duration(milliseconds: 190), () {
+        if (!mounted) return;
+        ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
+        _convSub = ChatService.instance.subscribeConversation(_conv.id).listen((updated) {
+          if (mounted && updated != null) setState(() => _conv = updated);
+        });
+        _loadPeer();
+        _loadStickers();
+      });
+    });
     final incoming = widget.initialIncomingCall;
     if (incoming != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1408,6 +1414,13 @@ class _ChatScreenState extends State<ChatScreen> {
                               m.type == 'gif' ||
                               m.type == 'image' ||
                               m.type == 'album' ||
+                              m.type == 'video' ||
+                              m.type == 'song' ||
+                              m.type == 'photolab' ||
+                              m.type == 'reel' ||
+                              m.type == 'post' ||
+                              (m.songId != null && m.songId!.isNotEmpty) ||
+                              (m.photoLabId != null && m.photoLabId!.isNotEmpty) ||
                               (m.postId != null && m.postId!.isNotEmpty);
                           final bubbleColor = isFramelessMedia
                               ? Colors.transparent

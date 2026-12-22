@@ -16,6 +16,7 @@ import '../../services/photo_lab_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
 
 /// Fast, lag-free 2-column masonry grid reusable across Photo Lab,
@@ -161,14 +162,14 @@ class _PhotoLabTile extends StatelessWidget {
                           color: Colors.black.withValues(alpha: 0.56),
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.play_arrow_rounded, color: Colors.white, size: 13),
-                            SizedBox(width: 2),
+                            const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 13),
+                            const SizedBox(width: 2),
                             Text(
-                              'Video',
-                              style: TextStyle(
+                              item.formattedDuration.isNotEmpty ? item.formattedDuration : 'Video',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -269,7 +270,7 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
 
   List<PhotoLabItem> _items = const [];
   List<String> _trending = const [];
-  List<String> _suggestions = const [];
+  List<PhotoLabSuggestion> _suggestions = const [];
   String _activeQuery = '';
   String _mediaFilter = 'all'; // 'all' | 'photo' | 'video'
   String? _nextCursor;
@@ -285,7 +286,7 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
     _searchCtrl.addListener(_onSearchChanged);
     _searchFocus.addListener(() {
       if (mounted) {
-        setState(() => _showSuggestions = _searchFocus.hasFocus && _suggestions.isNotEmpty);
+        setState(() => _showSuggestions = _searchFocus.hasFocus);
       }
     });
     _bootstrap();
@@ -323,20 +324,17 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
     final q = _searchCtrl.text.trim();
     _suggestDebounce?.cancel();
     if (q.length < 2) {
-      if (_suggestions.isNotEmpty || _showSuggestions) {
-        setState(() {
-          _suggestions = const [];
-          _showSuggestions = false;
-        });
+      if (_suggestions.isNotEmpty) {
+        setState(() => _suggestions = const []);
       }
       return;
     }
-    _suggestDebounce = Timer(const Duration(milliseconds: 220), () async {
+    _suggestDebounce = Timer(const Duration(milliseconds: 190), () async {
       final res = await PhotoLabService.instance.fetchSuggestions(q);
       if (!mounted || _searchCtrl.text.trim() != q) return;
       setState(() {
         _suggestions = res;
-        _showSuggestions = _searchFocus.hasFocus && res.isNotEmpty;
+        _showSuggestions = _searchFocus.hasFocus;
       });
     });
   }
@@ -352,7 +350,7 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
       _nextCursor = null;
     });
     if (clean.isNotEmpty) {
-      unawaited(PhotoLabService.instance.recordInterest(clean, weight: 2.2));
+      unawaited(PhotoLabService.instance.recordInterest(clean, weight: 2.8));
     }
     final res = await PhotoLabService.instance.search(
       query: clean,
@@ -431,7 +429,7 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
   }
 
   void _openDetail(PhotoLabItem item) {
-    unawaited(PhotoLabService.instance.recordInterest(item.title, category: item.category, weight: 1.5));
+    unawaited(PhotoLabService.instance.recordInterest(item.title, category: item.category, weight: 2.4));
     Navigator.of(context).push(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 180),
@@ -535,40 +533,150 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
               ),
             ),
 
-            // Live search suggestions dropdown
-            if (_showSuggestions && _suggestions.isNotEmpty)
+            // Live rich search suggestions dropdown (with visual thumbnails & quick keywords)
+            if (_showSuggestions && (_suggestions.isNotEmpty || _searchCtrl.text.trim().isEmpty))
               Container(
-                margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 decoration: BoxDecoration(
                   color: fieldBg,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 16,
+                      color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.1),
+                      blurRadius: 18,
                       offset: const Offset(0, 6),
                     ),
                   ],
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: _suggestions.take(6).map((s) {
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(Icons.search_rounded, size: 17, color: muted),
-                      title: Text(s, style: TextStyle(color: fg, fontSize: 13.5)),
-                      onTap: () => _runSearch(s),
-                    );
-                  }).toList(),
-                ),
+                child: _suggestions.isNotEmpty
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: _suggestions.take(6).map((s) {
+                          return InkWell(
+                            onTap: () => _runSearch(s.text),
+                            borderRadius: BorderRadius.circular(14),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              child: Row(
+                                children: [
+                                  if (s.imageUrl != null)
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: SizedBox(
+                                        width: 30,
+                                        height: 30,
+                                        child: EnnvoMediaImage(
+                                          source: s.imageUrl!,
+                                          fit: BoxFit.cover,
+                                          memCacheWidth: 96,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? Colors.white.withValues(alpha: 0.08)
+                                            : const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Icon(Icons.search_rounded, size: 16, color: muted),
+                                    ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Text(
+                                      s.text,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: fg,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  if (s.label.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: Text(
+                                        s.label,
+                                        style: TextStyle(fontSize: 11, color: muted),
+                                      ),
+                                    ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: () {
+                                      _searchCtrl.value = TextEditingValue(
+                                        text: s.text,
+                                        selection: TextSelection.collapsed(offset: s.text.length),
+                                      );
+                                    },
+                                    icon: Icon(Icons.north_west_rounded, size: 16, color: muted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Popular ideas',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: muted,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 7,
+                              runSpacing: 7,
+                              children: PhotoLabService.curatedTopics.take(8).map((t) {
+                                return GestureDetector(
+                                  onTap: () => _runSearch(t),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.08)
+                                          : const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      t,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: fg,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
               ),
 
-            // Media Filter + Trending Topic Chips
+            // Sleek Media Filter + Curated Aesthetic Keyword Strip
             SizedBox(
-              height: 40,
+              height: 44,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
                 children: [
                   for (final entry in const [
                     ('all', 'For You'),
@@ -576,47 +684,96 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
                     ('video', 'Videos'),
                   ])
                     Padding(
-                      padding: const EdgeInsets.only(right: 7, top: 2, bottom: 4),
-                      child: ChoiceChip(
-                        label: Text(entry.$2),
-                        selected: _mediaFilter == entry.$1,
-                        onSelected: (_) {
-                          if (_mediaFilter == entry.$1) return;
+                      padding: const EdgeInsets.only(right: 6),
+                      child: GestureDetector(
+                        onTap: () {
+                          if (_mediaFilter == entry.$1 && _activeQuery.isEmpty) return;
                           setState(() {
                             _mediaFilter = entry.$1;
+                            if (_activeQuery.isNotEmpty) {
+                              _activeQuery = '';
+                              _searchCtrl.clear();
+                            }
                             _loading = true;
                           });
                           _refresh();
                         },
-                        showCheckmark: false,
-                        selectedColor: fg,
-                        backgroundColor: fieldBg,
-                        labelStyle: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: _mediaFilter == entry.$1 ? bg : fg,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: (_mediaFilter == entry.$1 && _activeQuery.isEmpty)
+                                ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                : fieldBg,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: (_mediaFilter == entry.$1 && _activeQuery.isEmpty)
+                                  ? Colors.transparent
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : const Color(0xFFE2E8F0)),
+                            ),
+                          ),
+                          child: Text(
+                            entry.$2,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.1,
+                              color: (_mediaFilter == entry.$1 && _activeQuery.isEmpty)
+                                  ? (isDark ? const Color(0xFF0F172A) : Colors.white)
+                                  : fg,
+                            ),
+                          ),
                         ),
-                        shape: const StadiumBorder(),
-                        side: BorderSide.none,
                       ),
                     ),
-                  for (final topic in _trending)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 7, top: 2, bottom: 4),
-                      child: ActionChip(
-                        label: Text(topic),
-                        backgroundColor: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white,
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _activeQuery.toLowerCase() == topic.toLowerCase()
-                              ? EnnvoColors.primaryBlue
-                              : muted,
-                        ),
-                        shape: const StadiumBorder(),
-                        side: BorderSide.none,
-                        onPressed: () => _runSearch(topic),
-                      ),
+                  Container(
+                    width: 1,
+                    height: 18,
+                    margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                    color: isDark ? Colors.white12 : const Color(0xFFDDE3EE),
+                  ),
+                  for (final topic in (_trending.isNotEmpty ? _trending : PhotoLabService.curatedTopics))
+                    Builder(
+                      builder: (_) {
+                        final active = _activeQuery.toLowerCase() == topic.toLowerCase();
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: GestureDetector(
+                            onTap: () => _runSearch(active ? '' : topic),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 150),
+                              padding: const EdgeInsets.symmetric(horizontal: 13),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? EnnvoColors.primaryBlue
+                                    : (isDark
+                                        ? Colors.white.withValues(alpha: 0.07)
+                                        : Colors.white),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: active
+                                      ? EnnvoColors.primaryBlue
+                                      : (isDark
+                                          ? Colors.white.withValues(alpha: 0.06)
+                                          : const Color(0xFFE5EAF2)),
+                                ),
+                              ),
+                              child: Text(
+                                topic,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                                  color: active ? Colors.white : fg.withValues(alpha: 0.85),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                 ],
               ),
@@ -733,6 +890,8 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
   bool _downloading = false;
   VideoPlayerController? _videoCtrl;
   bool _videoReady = false;
+  bool _videoMuted = false;
+  bool _videoFailed = false;
 
   @override
   void initState() {
@@ -752,9 +911,12 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
       _videoCtrl = ctrl;
       await ctrl.initialize();
       await ctrl.setLooping(true);
+      await ctrl.setVolume(_videoMuted ? 0.0 : 1.0);
       await ctrl.play();
       if (mounted) setState(() => _videoReady = true);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _videoFailed = true);
+    }
   }
 
   @override
@@ -915,22 +1077,69 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                                   if (!_videoCtrl!.value.isPlaying)
                                     const Center(
                                       child: CircleAvatar(
-                                        radius: 26,
+                                        radius: 28,
                                         backgroundColor: Colors.black54,
-                                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 32),
+                                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 34),
                                       ),
                                     ),
+                                  Positioned(
+                                    right: 12,
+                                    bottom: 12,
+                                    child: GestureDetector(
+                                      onTap: () {
+                                        final nextMuted = !_videoMuted;
+                                        _videoCtrl?.setVolume(nextMuted ? 0.0 : 1.0);
+                                        setState(() => _videoMuted = nextMuted);
+                                      },
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.56),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          _videoMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                          color: Colors.white,
+                                          size: 18,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
                             )
-                          : InteractiveViewer(
-                              minScale: 1.0,
-                              maxScale: 3.5,
-                              child: EnnvoMediaImage(
-                                source: item.detailImageUrl,
-                                fit: BoxFit.cover,
-                                memCacheWidth: 1080,
-                              ),
+                          : Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                InteractiveViewer(
+                                  minScale: 1.0,
+                                  maxScale: 3.5,
+                                  child: EnnvoMediaImage(
+                                    source: item.detailImageUrl,
+                                    fit: BoxFit.cover,
+                                    memCacheWidth: 1080,
+                                  ),
+                                ),
+                                if (item.isVideo && !_videoFailed)
+                                  Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.45),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.4,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                     ),
 
@@ -948,8 +1157,12 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                                 builder: (_, countSnap) {
                                   final count = countSnap.data ?? item.likesCount;
                                   return _DetailActionBtn(
-                                    icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                    color: liked ? EnnvoColors.unreadRed : fg,
+                                    icon: EnnvoHeartIcon(
+                                      size: 24,
+                                      filled: liked,
+                                      color: liked ? EnnvoColors.primaryBlue : fg,
+                                    ),
+                                    labelColor: liked ? EnnvoColors.primaryBlue : fg,
                                     label: count > 0 ? formatCompactCount(count) : 'Like',
                                     onTap: () {
                                       HapticFeedback.selectionClick();
@@ -960,19 +1173,18 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                               );
                             },
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           _DetailActionBtn(
-                            icon: Icons.chat_bubble_outline_rounded,
-                            color: fg,
+                            icon: EnnvoIonChatIcon(size: 27, color: fg),
+                            labelColor: fg,
                             label: item.commentsCount > 0 ? formatCompactCount(item.commentsCount) : 'Comment',
                             onTap: _openComments,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           _DetailActionBtn(
-                            icon: Icons.reply_rounded,
-                            color: fg,
+                            icon: EnnvoIonShareIcon(size: 23.5, color: fg),
+                            labelColor: fg,
                             label: 'Share',
-                            flipX: true,
                             onTap: _openShare,
                           ),
                           const Spacer(),
@@ -996,9 +1208,10 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                                     ),
                                   );
                                 },
-                                icon: Icon(
-                                  saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                                  size: 17,
+                                icon: EnnvoBookmarkIcon(
+                                  size: 18,
+                                  filled: saved,
+                                  color: saved ? EnnvoColors.goldBookmark : Colors.white,
                                 ),
                                 label: Text(saved ? 'Saved' : 'Save'),
                                 style: FilledButton.styleFrom(
@@ -1135,25 +1348,20 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
 }
 
 class _DetailActionBtn extends StatelessWidget {
-  final IconData icon;
-  final Color color;
+  final Widget icon;
+  final Color labelColor;
   final String label;
-  final bool flipX;
   final VoidCallback onTap;
 
   const _DetailActionBtn({
     required this.icon,
-    required this.color,
+    required this.labelColor,
     required this.label,
-    this.flipX = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final glyph = flipX
-        ? Transform.flip(flipX: true, child: Icon(icon, size: 20, color: color))
-        : Icon(icon, size: 20, color: color);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
@@ -1162,11 +1370,11 @@ class _DetailActionBtn extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            glyph,
-            const SizedBox(width: 4),
+            icon,
+            const SizedBox(width: 5),
             Text(
               label,
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: labelColor),
             ),
           ],
         ),
@@ -1643,8 +1851,13 @@ class _PhotoLabUploadScreenState extends State<PhotoLabUploadScreen> {
       backgroundColor: bg,
       appBar: AppBar(
         backgroundColor: bg,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        title: Text('Upload to Photo Lab', style: TextStyle(color: fg, fontSize: 17, fontWeight: FontWeight.w700)),
+        centerTitle: true,
+        title: Text(
+          'New Visual',
+          style: TextStyle(color: fg, fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+        ),
         leading: IconButton(
           icon: Icon(Icons.close_rounded, color: fg),
           onPressed: () => Navigator.of(context).pop(),
@@ -1656,126 +1869,271 @@ class _PhotoLabUploadScreenState extends State<PhotoLabUploadScreen> {
               onPressed: (_uploading || _mediaPath == null) ? null : _publish,
               style: FilledButton.styleFrom(
                 backgroundColor: EnnvoColors.primaryBlue,
+                disabledBackgroundColor: isDark ? Colors.white12 : const Color(0xFFDDE3EE),
+                foregroundColor: Colors.white,
                 shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
               ),
-              child: const Text('Publish', style: TextStyle(fontWeight: FontWeight.w700)),
+              child: Text(
+                _uploading ? '${(_progress * 100).round()}%' : 'Publish',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
             ),
           ),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
           if (_uploading) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(value: _progress, minHeight: 5, color: EnnvoColors.primaryBlue),
+              child: LinearProgressIndicator(
+                value: _progress,
+                minHeight: 5,
+                backgroundColor: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+                color: EnnvoColors.primaryBlue,
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
           ],
+          // Hero Media Picker / Preview Card
           Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(22)),
-            child: Column(
-              children: [
-                if (_mediaPath != null) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: SizedBox(
-                      height: 220,
-                      width: double.infinity,
-                      child: _isVideo
-                          ? Container(
-                              color: Colors.black87,
-                              alignment: Alignment.center,
-                              child: const Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.videocam_rounded, color: Colors.white, size: 42),
-                                  SizedBox(height: 6),
-                                  Text('Video selected', style: TextStyle(color: Colors.white70)),
-                                ],
+            decoration: BoxDecoration(
+              color: card,
+              borderRadius: BorderRadius.circular(26),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: _mediaPath != null
+                ? Stack(
+                    children: [
+                      SizedBox(
+                        height: 290,
+                        width: double.infinity,
+                        child: _isVideo
+                            ? Container(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [Color(0xFF0F172A), Color(0xFF1E3A8A)],
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: const Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 30,
+                                      backgroundColor: Colors.white24,
+                                      child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 36),
+                                    ),
+                                    SizedBox(height: 10),
+                                    Text(
+                                      'Video ready to publish',
+                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Image.file(File(_mediaPath!), fit: BoxFit.cover),
+                      ),
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: GestureDetector(
+                          onTap: () => setState(() {
+                            _mediaPath = null;
+                            _isVideo = false;
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.6),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 12,
+                        bottom: 12,
+                        child: GestureDetector(
+                          onTap: _isVideo ? _pickVideo : _pickPhoto,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.6),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.swap_horiz_rounded, color: Colors.white, size: 16),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Replace',
+                                  style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 32, 20, 22),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.auto_awesome_mosaic_outlined,
+                            color: EnnvoColors.primaryBlue,
+                            size: 30,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Share an aesthetic visual',
+                          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: fg),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          'Upload crisp photography or short aesthetic clips to Ennvo Photo Lab.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: muted, height: 1.35),
+                        ),
+                        const SizedBox(height: 22),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _pickPhoto,
+                                icon: const Icon(Icons.photo_library_outlined, size: 19),
+                                label: const Text('Photo', style: TextStyle(fontWeight: FontWeight.w700)),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  foregroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 13),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                ),
                               ),
-                            )
-                          : Image.file(File(_mediaPath!), fit: BoxFit.cover),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _pickVideo,
+                                icon: Icon(Icons.videocam_outlined, size: 20, color: fg),
+                                label: Text('Video', style: TextStyle(fontWeight: FontWeight.w700, color: fg)),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(vertical: 13),
+                                  side: BorderSide(
+                                    color: isDark ? Colors.white24 : const Color(0xFFDDE3EE),
+                                  ),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _pickPhoto,
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text('Choose Photo'),
-                        style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                      ),
+          ),
+          const SizedBox(height: 16),
+          // Clean Details Card
+          Container(
+            decoration: BoxDecoration(
+              color: card,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                  child: TextField(
+                    controller: _titleCtrl,
+                    style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600),
+                    decoration: InputDecoration(
+                      labelText: 'Title',
+                      hintText: 'Add a clean title...',
+                      hintStyle: TextStyle(color: muted.withValues(alpha: 0.7), fontWeight: FontWeight.w400),
+                      labelStyle: TextStyle(color: muted, fontSize: 13),
+                      border: InputBorder.none,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _pickVideo,
-                        icon: const Icon(Icons.video_library_outlined),
-                        label: const Text('Choose Video'),
-                        style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                      ),
+                  ),
+                ),
+                Divider(height: 1, indent: 16, endIndent: 16, color: isDark ? Colors.white10 : const Color(0xFFEDF2F7)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: TextField(
+                    controller: _descCtrl,
+                    maxLines: 3,
+                    style: TextStyle(color: fg, fontSize: 14),
+                    decoration: InputDecoration(
+                      labelText: 'Description',
+                      hintText: 'Mood, aesthetic notes, or keywords...',
+                      hintStyle: TextStyle(color: muted.withValues(alpha: 0.7)),
+                      labelStyle: TextStyle(color: muted, fontSize: 13),
+                      border: InputBorder.none,
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(18)),
-            child: TextField(
-              controller: _titleCtrl,
-              style: TextStyle(color: fg),
-              decoration: InputDecoration(
-                labelText: 'Title',
-                labelStyle: TextStyle(color: muted),
-                border: InputBorder.none,
-              ),
+          const SizedBox(height: 18),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 10),
+            child: Text(
+              'Category',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: fg),
             ),
           ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(18)),
-            child: TextField(
-              controller: _descCtrl,
-              maxLines: 3,
-              style: TextStyle(color: fg),
-              decoration: InputDecoration(
-                labelText: 'Description (optional)',
-                labelStyle: TextStyle(color: muted),
-                border: InputBorder.none,
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text('Category', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg)),
-          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: _categories.map((cat) {
               final selected = cat == _category;
-              return ChoiceChip(
-                label: Text(cat),
-                selected: selected,
-                onSelected: (_) => setState(() => _category = cat),
-                selectedColor: EnnvoColors.primaryBlue,
-                showCheckmark: false,
-                labelStyle: TextStyle(
-                  color: selected ? Colors.white : fg,
-                  fontWeight: FontWeight.w600,
+              return GestureDetector(
+                onTap: () => setState(() => _category = cat),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: selected ? EnnvoColors.primaryBlue : card,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: selected
+                          ? EnnvoColors.primaryBlue
+                          : (isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: Text(
+                    cat,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? Colors.white : fg,
+                    ),
+                  ),
                 ),
-                shape: const StadiumBorder(),
-                side: BorderSide.none,
-                backgroundColor: card,
               );
             }).toList(),
           ),

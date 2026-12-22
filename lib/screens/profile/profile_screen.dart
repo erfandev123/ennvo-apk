@@ -73,7 +73,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _loading = true;
   bool _following = false;
   bool _followsMe = false;
-  int _tab = 0; // 0: Feed, 1: Reels, 2: Reposts, 3: Saved, 4: Private, 5: Drafts
+  int _tab = 1; // Default Reels (1); 0: Feed, 1: Reels, 2: Reposts, 3: Saved, 4: Private, 5: Drafts, 6: Songs, 7: Photo Lab
   String _savedFilter = 'all'; // 'all' | 'reels' | 'posts' | 'songs' | 'stickers'
   int _visibleFeedCount = 12;
 
@@ -132,12 +132,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _profile = incoming;
       _posts = [];
       _reposts = [];
+      _userSongs = const [];
+      _userPhotoLab = const [];
       _savedPosts = [];
       _profileViewers = [];
       _following = false;
       _followsMe = false;
       _loading = true;
-      _tab = 0;
+      _tab = 1;
       _visibleFeedCount = 12;
       _load();
     } else if (incoming.name != _profile.name ||
@@ -1009,11 +1011,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final publicFeedPosts = _posts.where((p) => p.type != 'reel' && p.privacy != 'private').toList();
     final publicReelPosts = _posts.where((p) => p.type == 'reel' && p.privacy != 'private').toList();
     final privatePosts = _posts.where((p) => p.privacy == 'private').toList();
+    final showFeedTab = publicFeedPosts.isNotEmpty;
+    final showSongsTab = _userSongs.isNotEmpty;
+    final showPhotoLabTab = _userPhotoLab.isNotEmpty;
+    final showRepostsTab = _reposts.isNotEmpty;
     final showPrivateTab = _isOwn && privatePosts.isNotEmpty;
     final showDraftsTab = _isOwn && _drafts.isNotEmpty;
     var activeTab = _tab;
-    if (activeTab == 4 && !showPrivateTab) activeTab = 0;
-    if (activeTab == 5 && !showDraftsTab) activeTab = 0;
+    if (activeTab == 0 && !showFeedTab) activeTab = 1;
+    if (activeTab == 6 && !showSongsTab) activeTab = 1;
+    if (activeTab == 7 && !showPhotoLabTab) activeTab = 1;
+    if (activeTab == 2 && !showRepostsTab) activeTab = 1;
+    if (activeTab == 4 && !showPrivateTab) activeTab = 1;
+    if (activeTab == 5 && !showDraftsTab) activeTab = 1;
     final topPad = MediaQuery.of(context).padding.top;
     final totalLikes = computeProfileTotalLikes(_posts);
 
@@ -1458,18 +1468,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           SizedBox(
                                             width: 68,
                                             child: _ProfileTabButton(
-                                              icon: Icons.grid_view_rounded,
-                                              label: 'Feed',
-                                              active: activeTab == 0,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 0),
-                                            ),
-                                          ),
-                                          SizedBox(
-                                            width: 68,
-                                            child: _ProfileTabButton(
                                               icon: Icons.smart_display_outlined,
                                               label: 'Reels',
                                               active: activeTab == 1,
@@ -1479,42 +1477,58 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               onTap: () => setState(() => _tab = 1),
                                             ),
                                           ),
-                                          SizedBox(
-                                            width: 68,
-                                            child: _ProfileTabButton(
-                                              icon: Icons.music_note_rounded,
-                                              label: 'Songs',
-                                              active: activeTab == 6,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 6),
+                                          if (showFeedTab)
+                                            SizedBox(
+                                              width: 68,
+                                              child: _ProfileTabButton(
+                                                icon: Icons.grid_view_rounded,
+                                                label: 'Feed',
+                                                active: activeTab == 0,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 0),
+                                              ),
                                             ),
-                                          ),
-                                          SizedBox(
-                                            width: 78,
-                                            child: _ProfileTabButton(
-                                              icon: Icons.auto_awesome_mosaic_outlined,
-                                              label: 'Photo Lab',
-                                              active: activeTab == 7,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 7),
+                                          if (showSongsTab)
+                                            SizedBox(
+                                              width: 68,
+                                              child: _ProfileTabButton(
+                                                icon: Icons.music_note_rounded,
+                                                label: 'Songs',
+                                                active: activeTab == 6,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 6),
+                                              ),
                                             ),
-                                          ),
-                                          SizedBox(
-                                            width: 72,
-                                            child: _ProfileTabButton(
-                                              icon: Icons.repeat_rounded,
-                                              label: 'Reposts',
-                                              active: activeTab == 2,
-                                              isDark: isDark,
-                                              fg: fg,
-                                              muted: muted,
-                                              onTap: () => setState(() => _tab = 2),
+                                          if (showPhotoLabTab)
+                                            SizedBox(
+                                              width: 78,
+                                              child: _ProfileTabButton(
+                                                icon: Icons.auto_awesome_mosaic_outlined,
+                                                label: 'Photo Lab',
+                                                active: activeTab == 7,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 7),
+                                              ),
                                             ),
-                                          ),
+                                          if (showRepostsTab)
+                                            SizedBox(
+                                              width: 72,
+                                              child: _ProfileTabButton(
+                                                icon: Icons.repeat_rounded,
+                                                label: 'Reposts',
+                                                active: activeTab == 2,
+                                                isDark: isDark,
+                                                fg: fg,
+                                                muted: muted,
+                                                onTap: () => setState(() => _tab = 2),
+                                              ),
+                                            ),
                                           if (_isOwn)
                                             SizedBox(
                                               width: 68,

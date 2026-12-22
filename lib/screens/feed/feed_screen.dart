@@ -401,24 +401,59 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                     backgroundColor: Colors.transparent,
                     surfaceTintColor: Colors.transparent,
                     elevation: 0,
-                    leadingWidth: 58,
+                    leadingWidth: 102,
                     leading: Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: IconButton(
-                        onPressed: widget.onOpenSearch,
-                        tooltip: 'Search',
-                        icon: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.1)
-                                : Colors.white.withValues(alpha: 0.72),
-                            shape: BoxShape.circle,
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => PhotoLabScreen(
+                                    currentUser: widget.currentUser,
+                                    onOpenProfile: widget.onOpenProfile,
+                                  ),
+                                ),
+                              );
+                            },
+                            tooltip: 'Ennvo Photo Lab',
+                            icon: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.white.withValues(alpha: 0.72),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(Icons.auto_awesome_mosaic_outlined, color: fg, size: 19),
+                            ),
                           ),
-                          alignment: Alignment.center,
-                          child: EnnvoSearchIcon(size: 23, color: fg, bold: true),
-                        ),
+                          const SizedBox(width: 2),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+                            onPressed: widget.onOpenSearch,
+                            tooltip: 'Search',
+                            icon: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.white.withValues(alpha: 0.72),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: EnnvoSearchIcon(size: 21, color: fg, bold: true),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     title: Text(
@@ -431,30 +466,6 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                       ),
                     ),
                     actions: [
-                      IconButton(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PhotoLabScreen(
-                                currentUser: widget.currentUser,
-                                onOpenProfile: widget.onOpenProfile,
-                              ),
-                            ),
-                          );
-                        },
-                        tooltip: 'Ennvo Photo Lab',
-                        icon: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.1)
-                                : Colors.white.withValues(alpha: 0.72),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.auto_awesome_mosaic_outlined, color: fg, size: 19),
-                        ),
-                      ),
                       IconButton(
                         onPressed: () {
                           Navigator.of(context).push(

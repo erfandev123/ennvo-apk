@@ -1813,4 +1813,24 @@ void main() {
     expect(roundTrip.id, 'pl1');
     expect(roundTrip.imageUrl, 'https://example.com/a.jpg');
   });
+
+  test('PhotoLabItem.extractRelatedKeywords strips ornaments and stopwords', () {
+    const item = PhotoLabItem(
+      id: 'rel1',
+      title: '⁞ 𝜗ৎ ⁞ Golden Sunset Beach #aesthetic #fyp',
+      category: 'Explore',
+      imageUrl: 'https://example.com/sunset.jpg',
+      durationMs: 30000,
+    );
+    expect(PhotoLabItem.extractRelatedKeywords(item), 'golden sunset beach');
+    expect(item.formattedDuration, '0:30');
+    final sug = PhotoLabSuggestion.fromJson({
+      'text': 'aesthetic wallpaper',
+      'label': 'Wallpaper',
+      'image': 'https://i.pinimg.com/60x60/a.jpg',
+    });
+    expect(sug.text, 'aesthetic wallpaper');
+    expect(sug.label, 'Wallpaper');
+    expect(sug.imageUrl, 'https://i.pinimg.com/60x60/a.jpg');
+  });
 }

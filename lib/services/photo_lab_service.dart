@@ -13,14 +13,14 @@ class PhotoLabPageResult {
   const PhotoLabPageResult({required this.items, this.nextCursor});
 }
 
-/// Manages Ennvo Photo Lab feeds, search, suggestions, personalization affinity,
-/// offline saved photos, user uploads, likes, and comments.
+/// Manages Ennvo Photo Lab aesthetic feeds, videos, search, rich suggestions,
+/// Pinterest-style personalization affinity, offline saved photos, user uploads, likes & comments.
 class PhotoLabService {
   PhotoLabService._();
   static final PhotoLabService instance = PhotoLabService._();
 
   static const String _apiBase = 'https://ennvo-api.vercel.app/api';
-  static const String _kHomeCacheKey = 'ennvo_photolab_home_cache_v1';
+  static const String _kHomeCacheKey = 'ennvo_photolab_home_cache_v2';
   static const String _kSavedKey = 'ennvo_photolab_saved_v1';
   static const String _kAffinityKey = 'ennvo_photolab_affinity_v1';
 
@@ -39,7 +39,47 @@ class PhotoLabService {
     'will', 'more', 'very', 'just', 'like', 'into', 'photo', 'image',
     'pic', 'ennvo', 'visual', 'studio', 'uploaded', 'user', 'by', 'of',
     'in', 'on', 'at', 'to', 'a', 'an', 'is', 'it', 'as', 'or', 'be',
+    'explore', 'aesthetic', 'wallpaper', 'video', 'reel',
   };
+
+  /// Curated aesthetic Pinterest-style seed queries so For You never looks random.
+  static const List<String> _aestheticHomeSeeds = [
+    'aesthetic photography',
+    'minimalist aesthetic',
+    'dreamy sunset aesthetic',
+    'soft editorial photography',
+    'cozy coffee aesthetic',
+    'street style aesthetic',
+    'nature photography aesthetic',
+    'film photography aesthetic',
+    'modern architecture aesthetic',
+    'pastel sky aesthetic',
+  ];
+
+  /// Real HLS video seed queries verified to return playable videos on ennvo-api.
+  static const List<String> _videoHomeSeeds = [
+    'aesthetic video',
+    'nature video',
+    'reel aesthetic',
+    'cinematic video',
+    'anime edit video',
+    'cat video',
+  ];
+
+  static const List<String> curatedTopics = [
+    'Minimalist',
+    'Sunset',
+    'Streetwear',
+    'Coffee',
+    'Nature',
+    'Film Photo',
+    'Wallpaper',
+    'Travel',
+    'Anime Art',
+    'Architecture',
+    'Soft Vibe',
+    'Cars',
+  ];
 
   /// Loads cached saved items and personalized affinity weights immediately (works offline).
   Future<void> ensureLocalLoaded() async {
@@ -123,7 +163,7 @@ class PhotoLabService {
       _savedIds.add(item.id);
       current.removeWhere((e) => e.id == item.id);
       current.insert(0, item);
-      unawaited(recordInterest(item.title, category: item.category, weight: 3.0));
+      unawaited(recordInterest(item.title, category: item.category, weight: 4.0));
     }
     savedItems.value = current;
     savedVersion.value++;
@@ -159,32 +199,31 @@ class PhotoLabService {
     } catch (_) {}
   }
 
-  /// Tracks user interest keywords so Photo Lab continuously personalizes the Home feed.
+  /// Tracks user interest keywords strongly so frequently opened styles dominate For You.
   Future<void> recordInterest(
     String rawText, {
     String category = '',
-    double weight = 1.0,
+    double weight = 2.0,
   }) async {
     await ensureLocalLoaded();
     final combined = '$rawText $category'.toLowerCase();
-    final words = RegExp(r'[a-z]{3,18}')
+    final words = RegExp(r'[a-z]{3,16}')
         .allMatches(combined)
         .map((m) => m.group(0)!)
         .where((w) => !_stopWords.contains(w))
         .toSet()
         .take(5);
     if (words.isEmpty) return;
-    // Slight decay so newer interests rise naturally
-    _affinityScores.updateAll((_, v) => v * 0.96);
+    _affinityScores.updateAll((_, v) => v * 0.97);
     for (final w in words) {
       _affinityScores[w] = (_affinityScores[w] ?? 0.0) + weight;
     }
-    if (_affinityScores.length > 40) {
+    if (_affinityScores.length > 48) {
       final sorted = _affinityScores.entries.toList()
         ..sort((a, b) => b.value.compareTo(a.value));
       _affinityScores
         ..clear()
-        ..addEntries(sorted.take(30));
+        ..addEntries(sorted.take(36));
     }
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -192,7 +231,7 @@ class PhotoLabService {
     } catch (_) {}
   }
 
-  List<String> getTopInterests({int limit = 2}) {
+  List<String> getTopInterests({int limit = 3}) {
     if (_affinityScores.isEmpty) return const [];
     final sorted = _affinityScores.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
@@ -232,60 +271,98 @@ class PhotoLabService {
     return c?.toString() ?? '';
   }
 
+  Future<List<PhotoLabItem>> _fetchApiSearchBatch(
+    String query, {
+    int limit = 16,
+    String media = 'all',
+  }) async {
+    try {
+      final uri = Uri.parse(
+        '$_apiBase/search?q=${Uri.encodeComponent(query)}&limit=$limit&media=${Uri.encodeComponent(media)}',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 9));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return const [];
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final rawList = (decoded['items'] is List) ? decoded['items'] as List : const [];
+      return rawList
+          .whereType<Map>()
+          .map((m) => PhotoLabItem.fromApiJson(Map<String, dynamic>.from(m), fallbackCategory: query))
+          .where((it) => it.imageUrl.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<PhotoLabPageResult> fetchHome({
     String cursor = '0',
     int limit = 28,
     String media = 'all',
   }) async {
     await ensureLocalLoaded();
-    final isFirstPage = cursor == '0' || cursor.isEmpty;
-    final futures = <Future<dynamic>>[
-      http
-          .get(Uri.parse('$_apiBase/home?limit=$limit&cursor=${Uri.encodeComponent(cursor)}'))
-          .timeout(const Duration(seconds: 10)),
-      if (isFirstPage) _fetchUserUploads(limit: 20),
-    ];
+    final page = int.tryParse(cursor) ?? 0;
+    final isFirstPage = page == 0;
 
-    // On first page, blend personalized interest search results just like Pinterest
-    final topInterests = getTopInterests(limit: 1);
-    final hasPersonal = isFirstPage && topInterests.isNotEmpty;
-    if (hasPersonal) {
-      final q = '${topInterests.first} aesthetic';
-      futures.add(
-        search(query: q, limit: 12, media: media)
-            .then((r) => r.items)
-            .catchError((_) => const <PhotoLabItem>[]),
-      );
+    // Dedicated real-HLS video feed when Videos tab is active
+    if (media == 'video') {
+      final seedA = _videoHomeSeeds[(page * 2) % _videoHomeSeeds.length];
+      final seedB = _videoHomeSeeds[(page * 2 + 1) % _videoHomeSeeds.length];
+      final top = getTopInterests(limit: 1);
+      final videoQueries = <String>[
+        if (isFirstPage && top.isNotEmpty) '${top.first} video',
+        seedA,
+        seedB,
+      ];
+      final results = await Future.wait<dynamic>([
+        for (final q in videoQueries) _fetchApiSearchBatch(q, limit: 12, media: 'video'),
+        if (isFirstPage) _fetchUserUploads(limit: 16),
+      ]);
+      final seen = <String>{};
+      final merged = <PhotoLabItem>[];
+      void add(PhotoLabItem it) {
+        if (it.imageUrl.isEmpty || !it.isVideo) return;
+        if (seen.add(it.id)) merged.add(it);
+      }
+      if (isFirstPage) {
+        final uploads = results.last as List<PhotoLabItem>;
+        for (final u in uploads) {
+          add(u);
+        }
+      }
+      final batches = results.take(videoQueries.length).cast<List<PhotoLabItem>>().toList();
+      final maxLen = batches.fold<int>(0, (m, b) => b.length > m ? b.length : m);
+      for (var i = 0; i < maxLen; i++) {
+        for (final b in batches) {
+          if (i < b.length) add(b[i]);
+        }
+      }
+      final next = (page + 1 < 8) ? '${page + 1}' : null;
+      return PhotoLabPageResult(items: merged, nextCursor: next);
     }
 
-    List<PhotoLabItem> apiItems = const [];
-    List<PhotoLabItem> userUploads = const [];
-    List<PhotoLabItem> personalItems = const [];
-    String? nextCursor;
+    // Aesthetic Pinterest-style personalized For You / Photos feed
+    final topInterests = getTopInterests(limit: 2);
+    final seedA = _aestheticHomeSeeds[(page * 2) % _aestheticHomeSeeds.length];
+    final seedB = _aestheticHomeSeeds[(page * 2 + 1) % _aestheticHomeSeeds.length];
 
-    try {
-      final results = await Future.wait(futures);
-      final resp = results[0] as http.Response;
-      if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-        final rawList = (decoded['items'] is List) ? decoded['items'] as List : const [];
-        apiItems = rawList
-            .whereType<Map>()
-            .map((m) => PhotoLabItem.fromApiJson(Map<String, dynamic>.from(m)))
-            .where((it) => it.imageUrl.isNotEmpty)
-            .toList();
-        final c = _extractNextCursor(decoded);
-        nextCursor = c.isNotEmpty ? c : null;
-      }
-      if (isFirstPage && results.length > 1) {
-        userUploads = results[1] as List<PhotoLabItem>;
-      }
-      if (hasPersonal && results.length > 2) {
-        personalItems = results[2] as List<PhotoLabItem>;
-      }
-    } catch (_) {}
+    final queries = <String>[
+      if (topInterests.isNotEmpty)
+        page.isEven ? '${topInterests.first} aesthetic' : '${topInterests.first} photography',
+      if (topInterests.length > 1 && isFirstPage) '${topInterests[1]} aesthetic',
+      seedA,
+      seedB,
+    ];
 
-    // Interleave user uploads + personalized items + curated home items cleanly (deduped)
+    final futures = <Future<dynamic>>[
+      for (final q in queries)
+        _fetchApiSearchBatch(q, limit: 12, media: media == 'photo' ? 'photo' : 'all'),
+      if (isFirstPage) _fetchUserUploads(limit: 18),
+    ];
+
+    final results = await Future.wait(futures);
+    final batches = results.take(queries.length).cast<List<PhotoLabItem>>().toList();
+    final userUploads = isFirstPage ? (results.last as List<PhotoLabItem>) : const <PhotoLabItem>[];
+
     final seen = <String>{};
     final merged = <PhotoLabItem>[];
     void addUnique(PhotoLabItem it) {
@@ -298,18 +375,20 @@ class PhotoLabService {
     for (final u in userUploads) {
       addUnique(u);
     }
-    var pi = 0;
-    var ai = 0;
-    while (pi < personalItems.length || ai < apiItems.length) {
-      if (pi < personalItems.length) addUnique(personalItems[pi++]);
-      if (ai < apiItems.length) addUnique(apiItems[ai++]);
-      if (ai < apiItems.length) addUnique(apiItems[ai++]);
+
+    // Interleave personal affinity batches heavily (first 2 batches dominate just like Pinterest)
+    final maxLen = batches.fold<int>(0, (m, b) => b.length > m ? b.length : m);
+    for (var i = 0; i < maxLen; i++) {
+      for (var bi = 0; bi < batches.length; bi++) {
+        if (i < batches[bi].length) addUnique(batches[bi][i]);
+      }
     }
 
-    if (isFirstPage && merged.isNotEmpty) {
+    if (isFirstPage && media == 'all' && merged.isNotEmpty) {
       unawaited(_saveCachedHome(merged));
     }
-    return PhotoLabPageResult(items: merged, nextCursor: nextCursor);
+    final next = (page + 1 < 12) ? '${page + 1}' : null;
+    return PhotoLabPageResult(items: merged, nextCursor: next);
   }
 
   Future<PhotoLabPageResult> search({
@@ -322,8 +401,11 @@ class PhotoLabService {
     if (cleanQ.isEmpty) {
       return fetchHome(cursor: cursor.isEmpty ? '0' : cursor, limit: limit, media: media);
     }
+    final apiQuery = (media == 'video' && !cleanQ.toLowerCase().contains('video'))
+        ? '$cleanQ video'
+        : cleanQ;
     final uri = Uri.parse(
-      '$_apiBase/search?q=${Uri.encodeComponent(cleanQ)}&limit=$limit&cursor=${Uri.encodeComponent(cursor)}&media=${Uri.encodeComponent(media)}',
+      '$_apiBase/search?q=${Uri.encodeComponent(apiQuery)}&limit=$limit&cursor=${Uri.encodeComponent(cursor)}&media=${Uri.encodeComponent(media)}',
     );
     final futures = <Future<dynamic>>[
       http.get(uri).timeout(const Duration(seconds: 10)),
@@ -353,6 +435,8 @@ class PhotoLabService {
           fallbackCategory: cleanQ,
         );
         if (item.imageUrl.isEmpty) continue;
+        if (media == 'video' && !item.isVideo) continue;
+        if (media == 'photo' && item.isVideo) continue;
         if (seen.add(item.id)) items.add(item);
       }
       final c = _extractNextCursor(decoded);
@@ -362,7 +446,8 @@ class PhotoLabService {
     return PhotoLabPageResult(items: items, nextCursor: nextCursor);
   }
 
-  Future<List<String>> fetchSuggestions(String query) async {
+  /// Fetches rich autocomplete suggestions (`suggestions[]` with text, label, image, color).
+  Future<List<PhotoLabSuggestion>> fetchSuggestions(String query) async {
     final cleanQ = query.trim();
     if (cleanQ.length < 2) return const [];
     try {
@@ -371,16 +456,20 @@ class PhotoLabService {
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode < 200 || resp.statusCode >= 300) return const [];
       final decoded = jsonDecode(resp.body);
-      final list = decoded is List
-          ? decoded
-          : (decoded is Map && decoded['suggestions'] is List
-              ? decoded['suggestions'] as List
+      final list = decoded is Map && decoded['suggestions'] is List
+          ? decoded['suggestions'] as List
+          : (decoded is List
+              ? decoded
               : (decoded is Map && decoded['items'] is List ? decoded['items'] as List : const []));
-      return list
-          .map((e) => e is Map ? (e['query'] ?? e['text'] ?? '').toString() : e.toString())
-          .where((s) => s.trim().isNotEmpty)
-          .take(8)
-          .toList();
+      final seen = <String>{};
+      final out = <PhotoLabSuggestion>[];
+      for (final raw in list) {
+        final s = PhotoLabSuggestion.fromJson(raw);
+        if (s.text.isEmpty) continue;
+        if (seen.add(s.text.toLowerCase())) out.add(s);
+        if (out.length >= 8) break;
+      }
+      return out;
     } catch (_) {
       return const [];
     }
@@ -391,60 +480,85 @@ class PhotoLabService {
       final resp = await http
           .get(Uri.parse('$_apiBase/trending'))
           .timeout(const Duration(seconds: 6));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) return _fallbackTopics;
-      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-      final raw = decoded['trending'];
-      if (raw is List && raw.isNotEmpty) {
-        return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).take(14).toList();
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+        final raw = decoded['trending'];
+        if (raw is List && raw.isNotEmpty) {
+          final apiTopics = raw
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty && s.length <= 24)
+              .take(8)
+              .toList();
+          final merged = <String>[];
+          final seen = <String>{};
+          for (final t in [...curatedTopics, ...apiTopics]) {
+            if (seen.add(t.toLowerCase())) merged.add(t);
+          }
+          return merged.take(14).toList();
+        }
       }
     } catch (_) {}
-    return _fallbackTopics;
+    return curatedTopics;
   }
 
-  static const List<String> _fallbackTopics = [
-    'aesthetic wallpaper',
-    'minimalist design',
-    'coffee aesthetic',
-    'street style',
-    'nature photography',
-    'outfit inspo',
-    'digital art',
-    'sunset photography',
-  ];
+  /// Pinterest-style visually similar items using clean ASCII keywords + fallback to `/api/search`.
+  Future<List<PhotoLabItem>> fetchRelated(PhotoLabItem item, {int limit = 18}) async {
+    final seedQuery = PhotoLabItem.extractRelatedKeywords(item, maxWords: 4);
+    final seen = <String>{item.id};
+    final out = <PhotoLabItem>[];
 
-  Future<List<PhotoLabItem>> fetchRelated(PhotoLabItem item, {int limit = 16}) async {
-    final seedQuery = (item.category.isNotEmpty && item.category != 'Explore')
-        ? item.category
-        : item.title.split(' ').take(3).join(' ');
+    void addAll(List<PhotoLabItem> list) {
+      for (final it in list) {
+        if (it.imageUrl.isEmpty) continue;
+        if (seen.add(it.id)) out.add(it);
+      }
+    }
+
     try {
       final uri = Uri.parse(
-        '$_apiBase/related?q=${Uri.encodeComponent(seedQuery.trim().isEmpty ? 'aesthetic' : seedQuery)}&exclude=${Uri.encodeComponent(item.id)}&limit=$limit',
+        '$_apiBase/related?q=${Uri.encodeComponent(seedQuery)}&exclude=${Uri.encodeComponent(item.id)}&limit=$limit',
       );
       final resp = await http.get(uri).timeout(const Duration(seconds: 8));
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
         final raw = decoded['items'];
         if (raw is List) {
-          return raw
-              .whereType<Map>()
-              .map((m) => PhotoLabItem.fromApiJson(Map<String, dynamic>.from(m), fallbackCategory: seedQuery))
-              .where((it) => it.imageUrl.isNotEmpty && it.id != item.id)
-              .toList();
+          addAll(
+            raw
+                .whereType<Map>()
+                .map((m) => PhotoLabItem.fromApiJson(Map<String, dynamic>.from(m), fallbackCategory: seedQuery))
+                .toList(),
+          );
         }
       }
     } catch (_) {}
-    return const [];
+
+    if (out.length < 8) {
+      final searchMedia = item.isVideo ? 'video' : 'all';
+      final fallback = await _fetchApiSearchBatch(
+        item.isVideo ? '$seedQuery video' : seedQuery,
+        limit: limit,
+        media: searchMedia,
+      );
+      addAll(fallback);
+    }
+
+    if (out.length < 4) {
+      final firstWord = seedQuery.split(' ').firstWhere((w) => w.length >= 3, orElse: () => 'aesthetic');
+      final broader = await _fetchApiSearchBatch(firstWord, limit: limit, media: 'all');
+      addAll(broader);
+    }
+
+    return out.take(limit).toList();
   }
 
   Future<PhotoLabItem?> fetchById(String id) async {
     final cleanId = id.trim();
     if (cleanId.isEmpty) return null;
-    // Check Firestore user upload first
     try {
       final doc = await _db.collection('photoLabPosts').doc(cleanId).get();
       if (doc.exists) return PhotoLabItem.fromFirestoreDoc(doc);
     } catch (_) {}
-    // Fallback to API pin endpoint
     try {
       final resp = await http
           .get(Uri.parse('$_apiBase/pin?id=${Uri.encodeComponent(cleanId)}'))
@@ -570,8 +684,6 @@ class PhotoLabService {
     return ref.id;
   }
 
-  // ---- Likes & Comments (work for both curated items & user uploads) ----
-
   DocumentReference<Map<String, dynamic>> _statsDoc(PhotoLabItem item) {
     return item.isUserUpload
         ? _db.collection('photoLabPosts').doc(item.id)
@@ -605,7 +717,7 @@ class PhotoLabService {
       'createdAt': FieldValue.serverTimestamp(),
     });
     await stats.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
-    unawaited(recordInterest(item.title, category: item.category, weight: 2.5));
+    unawaited(recordInterest(item.title, category: item.category, weight: 3.5));
     return true;
   }
 
@@ -631,6 +743,6 @@ class PhotoLabService {
       'createdAt': FieldValue.serverTimestamp(),
     });
     await stats.set({'commentsCount': FieldValue.increment(1)}, SetOptions(merge: true));
-    unawaited(recordInterest(item.title, category: item.category, weight: 2.0));
+    unawaited(recordInterest(item.title, category: item.category, weight: 2.5));
   }
 }

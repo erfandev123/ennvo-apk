@@ -1,7 +1,35 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-/// Clean Ennvo-branded item for Ennvo Photo Lab (supports both curated feed items
-/// and real user uploads stored in Firestore `photoLabPosts`).
+class PhotoLabSuggestion {
+  final String text;
+  final String label;
+  final String? imageUrl;
+  final String? color;
+
+  const PhotoLabSuggestion({
+    required this.text,
+    this.label = '',
+    this.imageUrl,
+    this.color,
+  });
+
+  factory PhotoLabSuggestion.fromJson(dynamic raw) {
+    if (raw is Map) {
+      final text = (raw['text'] ?? raw['query'] ?? '').toString().trim();
+      final label = (raw['label'] ?? '').toString().trim();
+      final image = raw['image']?.toString().trim();
+      final color = raw['color']?.toString().trim();
+      return PhotoLabSuggestion(
+        text: text,
+        label: label,
+        imageUrl: (image != null && image.isNotEmpty) ? image : null,
+        color: (color != null && color.isNotEmpty) ? color : null,
+      );
+    }
+    return PhotoLabSuggestion(text: raw.toString().trim());
+  }
+}
+
 class PhotoLabItem {
   final String id;
   final String title;
@@ -15,6 +43,7 @@ class PhotoLabItem {
   final String dominantColor;
   final bool isVideo;
   final String videoUrl;
+  final int durationMs;
   final String authorId;
   final String authorName;
   final String authorAvatar;
@@ -37,6 +66,7 @@ class PhotoLabItem {
     this.dominantColor = '#1E293B',
     this.isVideo = false,
     this.videoUrl = '',
+    this.durationMs = 0,
     this.authorId = '',
     this.authorName = 'Ennvo Studio',
     this.authorAvatar = '',
@@ -51,6 +81,16 @@ class PhotoLabItem {
   double get aspectRatio {
     if (width <= 0 || height <= 0) return 0.78;
     return (width / height).clamp(0.56, 1.42);
+  }
+
+  /// Formatted video duration label (e.g. `0:30`), empty if unknown.
+  String get formattedDuration {
+    if (durationMs <= 0) return '';
+    final totalSec = (durationMs / 1000).round();
+    if (totalSec <= 0) return '';
+    final m = totalSec ~/ 60;
+    final s = totalSec % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
   }
 
   /// Fast grid thumbnail URL tuned for low-end Android phones.
@@ -83,6 +123,60 @@ class PhotoLabItem {
     return s;
   }
 
+  static const Set<String> _relatedStopWords = {
+    'the', 'and', 'for', 'with', 'this', 'that', 'from', 'your', 'you',
+    'are', 'not', 'but', 'all', 'can', 'has', 'have', 'was', 'were',
+    'will', 'more', 'very', 'just', 'like', 'into', 'photo', 'image',
+    'pic', 'pics', 'picture', 'ennvo', 'visual', 'studio', 'uploaded',
+    'user', 'explore', 'pin', 'pins', 'board', 'idea', 'ideas', 'inspo',
+    'download', 'free', 'best', 'cute', 'cool', 'nice', 'good', 'new',
+    'video', 'reel', 'reels', 'edit', 'edits', 'fyp', 'viral', 'trending',
+    'aesthetic', 'follow', 'save', 'saved', 'share', 'tag', 'credit',
+    'credits', 'unknown', 'via', 'made', 'using', 'part', 'day', 'look',
+    'vibe', 'vibes', 'style', 'art', 'background', 'backgrounds', 'hd',
+  };
+
+  /// Extracts clean English keywords (stripping unicode ornaments, emojis, hashtags, junk)
+  /// so `/api/related` and `/api/search` return visually similar Pinterest-style matches.
+  static String extractRelatedKeywords(PhotoLabItem item, {int maxWords = 4}) {
+    final ordered = <String>[];
+    final seen = <String>{};
+
+    void harvest(String raw, {bool skipGeneric = false}) {
+      if (raw.trim().isEmpty) return;
+      final cleaned = raw
+          .replaceAll(RegExp(r'https?://\S+', caseSensitive: false), ' ')
+          .replaceAll(RegExp(r'#'), ' ')
+          .toLowerCase();
+      for (final m in RegExp(r'[a-z]{3,16}').allMatches(cleaned)) {
+        final w = m.group(0)!;
+        if (_relatedStopWords.contains(w)) continue;
+        if (skipGeneric && (w == 'photography' || w == 'wallpaper')) continue;
+        if (seen.add(w)) {
+          ordered.add(w);
+          if (ordered.length >= maxWords) return;
+        }
+      }
+    }
+
+    harvest(item.title);
+    if (ordered.length < maxWords) harvest(item.category, skipGeneric: false);
+    if (ordered.length < maxWords) harvest(item.description, skipGeneric: true);
+
+    if (ordered.isEmpty) {
+      // Fallback: keep category if meaningful
+      final catWords = RegExp(r'[a-zA-Z]{3,16}')
+          .allMatches(item.category.toLowerCase())
+          .map((m) => m.group(0)!)
+          .where((w) => w != 'explore' && w != 'all')
+          .take(2)
+          .toList();
+      if (catWords.isNotEmpty) return catWords.join(' ');
+      return 'minimalist aesthetic';
+    }
+    return ordered.take(maxWords).join(' ');
+  }
+
   static String _pickVideoUrl(dynamic rawVideo) {
     if (rawVideo is String) return rawVideo.trim();
     if (rawVideo is Map) {
@@ -101,6 +195,23 @@ class PhotoLabItem {
       }
     }
     return '';
+  }
+
+  static int _pickDurationMs(dynamic rawVideo, dynamic fallbackDuration) {
+    if (rawVideo is Map) {
+      final ms = rawVideo['durationMs'] ?? rawVideo['duration_ms'];
+      if (ms is num && ms > 0) return ms.round();
+      final d = rawVideo['duration'];
+      if (d is num && d > 0) {
+        return d > 1000 ? d.round() : (d * 1000).round();
+      }
+    }
+    if (fallbackDuration is num && fallbackDuration > 0) {
+      return fallbackDuration > 1000
+          ? fallbackDuration.round()
+          : (fallbackDuration * 1000).round();
+    }
+    return 0;
   }
 
   static DateTime? _parseDate(dynamic raw) {
@@ -128,6 +239,7 @@ class PhotoLabItem {
     final resolvedAuthor = cleanEnnvoText(pinnerName, fallback: 'Ennvo Studio');
     final avatarSeed = Uri.encodeComponent(resolvedAuthor);
     final videoUrl = _pickVideoUrl(map['video']);
+    final durationMs = _pickDurationMs(map['video'], map['durationMs']);
     final isVideo = map['isVideo'] == true || videoUrl.isNotEmpty;
 
     return PhotoLabItem(
@@ -143,29 +255,27 @@ class PhotoLabItem {
       dominantColor: (map['dominantColor'] ?? '#1E293B').toString(),
       isVideo: isVideo,
       videoUrl: videoUrl,
+      durationMs: durationMs,
       authorId: '',
       authorName: resolvedAuthor,
       authorAvatar: 'https://api.dicebear.com/7.x/shapes/png?seed=$avatarSeed',
-      category: boardName.isNotEmpty ? cleanEnnvoText(boardName, fallback: fallbackCategory) : fallbackCategory,
-      likesCount: 0,
-      commentsCount: 0,
+      category: fallbackCategory,
       isUserUpload: false,
-      createdAt: _parseDate(map['createdAt']),
     );
   }
 
   factory PhotoLabItem.fromFirestoreDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final map = doc.data() ?? const <String, dynamic>{};
-    return PhotoLabItem.fromMap({...map, 'id': doc.id});
+    final data = doc.data() ?? const <String, dynamic>{};
+    return PhotoLabItem.fromMap({...data, 'id': doc.id});
   }
 
   factory PhotoLabItem.fromMap(Map<String, dynamic> map) {
-    final image = (map['imageUrl'] ?? map['image'] ?? map['mediaUrl'] ?? '').toString().trim();
-    final authorName = (map['authorName'] ?? 'Ennvo Creator').toString().trim();
-    final rawAvatar = (map['authorAvatar'] ?? '').toString().trim();
+    final image = (map['imageUrl'] ?? map['image'] ?? map['mediumUrl'] ?? '').toString().trim();
     final videoUrl = (map['videoUrl'] ?? '').toString().trim();
+    final authorName = cleanEnnvoText((map['authorName'] ?? 'Ennvo Studio').toString(), fallback: 'Ennvo Studio');
+    final rawAvatar = (map['authorAvatar'] ?? '').toString().trim();
     return PhotoLabItem(
-      id: (map['id'] ?? 'pl_${image.hashCode.abs()}').toString(),
+      id: (map['id'] ?? '').toString(),
       title: cleanEnnvoText((map['title'] ?? '').toString(), fallback: 'Ennvo Visual'),
       description: cleanEnnvoText((map['description'] ?? '').toString()),
       imageUrl: image,
@@ -177,6 +287,7 @@ class PhotoLabItem {
       dominantColor: (map['dominantColor'] ?? '#1E293B').toString(),
       isVideo: map['isVideo'] == true || videoUrl.isNotEmpty,
       videoUrl: videoUrl,
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
       authorId: (map['authorId'] ?? '').toString(),
       authorName: authorName.isNotEmpty ? authorName : 'Ennvo Studio',
       authorAvatar: rawAvatar.isNotEmpty
@@ -203,6 +314,7 @@ class PhotoLabItem {
         'dominantColor': dominantColor,
         'isVideo': isVideo,
         'videoUrl': videoUrl,
+        'durationMs': durationMs,
         'authorId': authorId,
         'authorName': authorName,
         'authorAvatar': authorAvatar,
