@@ -44,16 +44,16 @@ class PhotoLabService {
 
   /// Curated aesthetic Pinterest-style seed queries so For You never looks random.
   static const List<String> _aestheticHomeSeeds = [
-    'aesthetic photography',
-    'minimalist aesthetic',
-    'dreamy sunset aesthetic',
-    'soft editorial photography',
-    'cozy coffee aesthetic',
-    'street style aesthetic',
-    'nature photography aesthetic',
+    'aesthetic photography portrait',
+    'soft aesthetic wallpaper',
+    'golden hour photography',
+    'minimalist aesthetic photography',
+    'cozy aesthetic interior',
+    'korean street fashion aesthetic',
+    'dreamy ocean sunset photography',
     'film photography aesthetic',
-    'modern architecture aesthetic',
-    'pastel sky aesthetic',
+    'modern architecture minimal',
+    'pastel sky clouds aesthetic',
   ];
 
   /// Real HLS video seed queries verified to return playable videos on ennvo-api.
@@ -287,7 +287,7 @@ class PhotoLabService {
       return rawList
           .whereType<Map>()
           .map((m) => PhotoLabItem.fromApiJson(Map<String, dynamic>.from(m), fallbackCategory: query))
-          .where((it) => it.imageUrl.isNotEmpty)
+          .where((it) => it.imageUrl.isNotEmpty && !(it.width > 0 && it.height > 0 && (it.width < 180 || it.height < 180)))
           .toList();
     } catch (_) {
       return const [];
@@ -576,8 +576,15 @@ class PhotoLabService {
     return null;
   }
 
-  /// Resolves a playable video URL (wraps HLS through proxy if needed).
+  /// Resolves the fastest playable video URL.
+  /// Direct HLS `.m3u8` URLs play natively in Android ExoPlayer with relative segment URLs
+  /// (avoiding root-relative `/api/hls` rewrite failures on Vercel proxy).
   String resolvePlayableVideoUrl(PhotoLabItem item) {
+    return item.videoUrl.trim();
+  }
+
+  /// Optional proxy fallback URL if a device/network blocks direct CDN HLS.
+  String resolveProxyVideoUrl(PhotoLabItem item) {
     final raw = item.videoUrl.trim();
     if (raw.isEmpty) return '';
     if (raw.contains('.m3u8')) {

@@ -904,19 +904,58 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
   }
 
   Future<void> _initVideo() async {
-    final url = PhotoLabService.instance.resolvePlayableVideoUrl(widget.item);
-    if (url.isEmpty) return;
-    try {
-      final ctrl = VideoPlayerController.networkUrl(Uri.parse(url));
-      _videoCtrl = ctrl;
-      await ctrl.initialize();
-      await ctrl.setLooping(true);
-      await ctrl.setVolume(_videoMuted ? 0.0 : 1.0);
-      await ctrl.play();
-      if (mounted) setState(() => _videoReady = true);
-    } catch (_) {
-      if (mounted) setState(() => _videoFailed = true);
+    final primary = PhotoLabService.instance.resolvePlayableVideoUrl(widget.item);
+    final fallback = PhotoLabService.instance.resolveProxyVideoUrl(widget.item);
+    final candidates = <String>[
+      if (primary.isNotEmpty) primary,
+      if (fallback.isNotEmpty && fallback != primary) fallback,
+    ];
+    for (final url in candidates) {
+      if (!mounted) return;
+      VideoPlayerController? ctrl;
+      try {
+        final isHls = url.contains('.m3u8');
+        ctrl = VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          formatHint: isHls ? VideoFormat.hls : null,
+          httpHeaders: const {'User-Agent': 'Mozilla/5.0 (Linux; Android 13) Ennvo/2.19'},
+        );
+        await ctrl.initialize().timeout(const Duration(seconds: 12));
+        if (!mounted) {
+          await ctrl.dispose();
+          return;
+        }
+        await ctrl.setLooping(true);
+        await ctrl.setVolume(_videoMuted ? 0.0 : 1.0);
+        await ctrl.play();
+        _videoCtrl?.dispose();
+        _videoCtrl = ctrl;
+        setState(() {
+          _videoReady = true;
+          _videoFailed = false;
+        });
+        return;
+      } catch (_) {
+        await ctrl?.dispose();
+      }
     }
+    if (mounted) setState(() => _videoFailed = true);
+  }
+
+  void _openFullscreenPhoto() {
+    if (widget.item.isVideo && _videoReady) return;
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 190),
+        pageBuilder: (_, __, ___) => _FullscreenPhotoViewer(
+          item: widget.item,
+          currentUser: widget.currentUser,
+          onDownload: _download,
+        ),
+        transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+      ),
+    );
   }
 
   @override
@@ -994,6 +1033,96 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
 
     return Scaffold(
       backgroundColor: bg,
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          decoration: BoxDecoration(
+            color: card,
+            border: Border(
+              top: BorderSide(
+                color: isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE5EAF2),
+              ),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, -4),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: ValueListenableBuilder<int>(
+                  valueListenable: PhotoLabService.instance.savedVersion,
+                  builder: (_, __, ___) {
+                    final saved = PhotoLabService.instance.isSaved(item.id);
+                    return FilledButton.icon(
+                      onPressed: () async {
+                        HapticFeedback.lightImpact();
+                        final nowSaved = await PhotoLabService.instance.toggleSave(
+                          item,
+                          userId: widget.currentUser.uid,
+                        );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(nowSaved ? 'Saved for offline viewing' : 'Removed from Saved'),
+                            behavior: SnackBarBehavior.floating,
+                            duration: const Duration(milliseconds: 1200),
+                          ),
+                        );
+                      },
+                      icon: EnnvoBookmarkIcon(
+                        size: 19,
+                        filled: saved,
+                        color: saved ? EnnvoColors.goldBookmark : Colors.white,
+                      ),
+                      label: Text(
+                        saved ? 'Saved' : 'Save',
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: saved
+                            ? (isDark ? Colors.white24 : const Color(0xFF0F172A))
+                            : EnnvoColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(46),
+                        shape: const StadiumBorder(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: _downloading ? null : _download,
+                icon: _downloading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(Icons.download_rounded, size: 19, color: fg),
+                label: Text(
+                  'Download',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: fg),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  side: BorderSide(
+                    color: isDark ? Colors.white24 : const Color(0xFFD5DCE8),
+                  ),
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
@@ -1109,18 +1238,33 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                                 ],
                               ),
                             )
-                          : Stack(
+                          : GestureDetector(
+                              onTap: _openFullscreenPhoto,
+                              child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                InteractiveViewer(
-                                  minScale: 1.0,
-                                  maxScale: 3.5,
-                                  child: EnnvoMediaImage(
-                                    source: item.detailImageUrl,
-                                    fit: BoxFit.cover,
-                                    memCacheWidth: 1080,
-                                  ),
+                                EnnvoMediaImage(
+                                  source: item.detailImageUrl,
+                                  fit: BoxFit.cover,
+                                  memCacheWidth: 1080,
                                 ),
+                                if (!item.isVideo)
+                                  Positioned(
+                                    right: 12,
+                                    bottom: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.48),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: const Icon(
+                                        Icons.fullscreen_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ),
                                 if (item.isVideo && !_videoFailed)
                                   Center(
                                     child: Container(
@@ -1140,6 +1284,7 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                                     ),
                                   ),
                               ],
+                            ),
                             ),
                     ),
 
@@ -1188,43 +1333,12 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                             onTap: _openShare,
                           ),
                           const Spacer(),
-                          ValueListenableBuilder<int>(
-                            valueListenable: PhotoLabService.instance.savedVersion,
-                            builder: (_, __, ___) {
-                              final saved = PhotoLabService.instance.isSaved(item.id);
-                              return FilledButton.icon(
-                                onPressed: () async {
-                                  HapticFeedback.lightImpact();
-                                  final nowSaved = await PhotoLabService.instance.toggleSave(
-                                    item,
-                                    userId: widget.currentUser.uid,
-                                  );
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(nowSaved ? 'Saved for offline viewing' : 'Removed from Saved'),
-                                      behavior: SnackBarBehavior.floating,
-                                      duration: const Duration(milliseconds: 1200),
-                                    ),
-                                  );
-                                },
-                                icon: EnnvoBookmarkIcon(
-                                  size: 18,
-                                  filled: saved,
-                                  color: saved ? EnnvoColors.goldBookmark : Colors.white,
-                                ),
-                                label: Text(saved ? 'Saved' : 'Save'),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: saved
-                                      ? (isDark ? Colors.white24 : const Color(0xFF0F172A))
-                                      : EnnvoColors.primaryBlue,
-                                  foregroundColor: Colors.white,
-                                  shape: const StadiumBorder(),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                ),
-                              );
-                            },
-                          ),
+                          if (!item.isVideo)
+                            IconButton(
+                              onPressed: _openFullscreenPhoto,
+                              tooltip: 'View fullscreen',
+                              icon: Icon(Icons.open_in_full_rounded, color: muted, size: 19),
+                            ),
                         ],
                       ),
                     ),
@@ -2136,6 +2250,149 @@ class _PhotoLabUploadScreenState extends State<PhotoLabUploadScreen> {
                 ),
               );
             }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+class _FullscreenPhotoViewer extends StatefulWidget {
+  final PhotoLabItem item;
+  final EnnvoUser currentUser;
+  final Future<void> Function() onDownload;
+
+  const _FullscreenPhotoViewer({
+    required this.item,
+    required this.currentUser,
+    required this.onDownload,
+  });
+
+  @override
+  State<_FullscreenPhotoViewer> createState() => _FullscreenPhotoViewerState();
+}
+
+class _FullscreenPhotoViewerState extends State<_FullscreenPhotoViewer> {
+  final TransformationController _transformCtrl = TransformationController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleZoom() {
+    if (_transformCtrl.value != Matrix4.identity()) {
+      _transformCtrl.value = Matrix4.identity();
+    } else {
+      _transformCtrl.value = Matrix4.identity()..scale(2.4);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(
+            onDoubleTap: _toggleZoom,
+            child: InteractiveViewer(
+              transformationController: _transformCtrl,
+              minScale: 1.0,
+              maxScale: 4.5,
+              child: Center(
+                child: EnnvoMediaImage(
+                  source: item.imageUrl.isNotEmpty ? item.imageUrl : item.detailImageUrl,
+                  fit: BoxFit.contain,
+                  memCacheWidth: 1440,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 12, 0),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        onPressed: _saving
+                            ? null
+                            : () async {
+                                setState(() => _saving = true);
+                                await widget.onDownload();
+                                if (mounted) setState(() => _saving = false);
+                              },
+                        icon: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: _saving
+                              ? const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.download_rounded, color: Colors.white, size: 20),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: PhotoLabService.instance.savedVersion,
+                    builder: (_, __, ___) {
+                      final saved = PhotoLabService.instance.isSaved(item.id);
+                      return FilledButton.icon(
+                        onPressed: () async {
+                          HapticFeedback.lightImpact();
+                          await PhotoLabService.instance.toggleSave(
+                            item,
+                            userId: widget.currentUser.uid,
+                          );
+                        },
+                        icon: EnnvoBookmarkIcon(
+                          size: 18,
+                          filled: saved,
+                          color: saved ? EnnvoColors.goldBookmark : Colors.white,
+                        ),
+                        label: Text(saved ? 'Saved' : 'Save', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: saved ? Colors.white24 : EnnvoColors.primaryBlue,
+                          foregroundColor: Colors.white,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -1460,11 +1460,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                                     // Clean Scrollable Profile Tabs: Feed | Reels | Songs | Photo Lab | Reposts | Saved? | Private? | Drafts?
                                     SizedBox(
-                                      height: 54,
-                                      child: ListView(
-                                        scrollDirection: Axis.horizontal,
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        children: [
+                                      height: 72,
+                                      width: double.infinity,
+                                      child: Center(
+                                        child: SingleChildScrollView(
+                                          scrollDirection: Axis.horizontal,
+                                          physics: const BouncingScrollPhysics(),
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
                                           SizedBox(
                                             width: 68,
                                             child: _ProfileTabButton(
@@ -1568,7 +1574,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                                 onTap: () => setState(() => _tab = 5),
                                               ),
                                             ),
-                                        ],
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -2777,22 +2785,19 @@ class _ReelGridTile extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 15,
-                      height: 15,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 11.5),
+                    const Icon(
+                      Icons.remove_red_eye_outlined,
+                      color: Colors.white,
+                      size: 13,
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 4.5),
                     Text(
                       formatCompactCount(reel.viewsCount),
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.1,
                       ),
                     ),
                   ],

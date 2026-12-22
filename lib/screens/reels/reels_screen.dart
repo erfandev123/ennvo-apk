@@ -1611,8 +1611,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               showExternalCommentBar: widget.showExternalCommentBar,
               sysBottom: sysBottom,
             );
-            final bottomClearance = glassInsets.bottomClearance + 38.0;
-            final timelineBottom = glassInsets.timelineBottom + 36.0;
+            final bottomClearance = glassInsets.bottomClearance;
+            final timelineBottom = glassInsets.timelineBottom;
             final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
             final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
                 (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty) ||
@@ -1657,7 +1657,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           },
                           child: ColoredBox(
                             color: Colors.black,
-                            child: Transform(
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: _commentsOpen ? 0.0 : 44.0),
+                              child: Transform(
                               alignment: Alignment.center,
                               transform: Matrix4.identity()
                                 ..translate(_pinchPan.dx, _pinchPan.dy)
@@ -1734,6 +1736,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   ],
                                 ],
                               ),
+                            ),
                             ),
                           ),
                         ),

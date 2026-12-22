@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -357,30 +358,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Route<void> _fastChatRoute(ChatConversation conv) {
-    return PageRouteBuilder<void>(
-      transitionDuration: const Duration(milliseconds: 155),
-      reverseTransitionDuration: const Duration(milliseconds: 135),
-      pageBuilder: (_, __, ___) => RepaintBoundary(
+    return CupertinoPageRoute<void>(
+      builder: (_) => RepaintBoundary(
         child: ChatScreen(
           currentUser: widget.currentUser,
           conversation: conv,
           onOpenProfile: widget.onOpenProfile,
         ),
       ),
-      transitionsBuilder: (_, animation, __, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0.22, 0),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
-        );
-      },
     );
   }
 

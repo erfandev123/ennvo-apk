@@ -413,6 +413,36 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                             onPressed: () {
                               Navigator.of(context).push(
                                 MaterialPageRoute(
+                                  builder: (_) => SongLabScreen(
+                                    currentUser: widget.currentUser,
+                                    onOpenProfile: widget.onOpenProfile,
+                                    onRequireAccount: () =>
+                                        widget.onRequireAccount?.call('upload songs and create reels'),
+                                  ),
+                                ),
+                              );
+                            },
+                            tooltip: 'Song Lab',
+                            icon: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.1)
+                                    : Colors.white.withValues(alpha: 0.72),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(Icons.music_note_rounded, color: fg, size: 20),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
                                   builder: (_) => PhotoLabScreen(
                                     currentUser: widget.currentUser,
                                     onOpenProfile: widget.onOpenProfile,
@@ -431,26 +461,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                                 shape: BoxShape.circle,
                               ),
                               alignment: Alignment.center,
-                              child: Icon(Icons.auto_awesome_mosaic_outlined, color: fg, size: 19),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(width: 42, height: 42),
-                            onPressed: widget.onOpenSearch,
-                            tooltip: 'Search',
-                            icon: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.1)
-                                    : Colors.white.withValues(alpha: 0.72),
-                                shape: BoxShape.circle,
-                              ),
-                              alignment: Alignment.center,
-                              child: EnnvoSearchIcon(size: 21, color: fg, bold: true),
+                              child: Icon(Icons.photo_library_rounded, color: fg, size: 18.5),
                             ),
                           ),
                         ],
@@ -467,19 +478,10 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                     ),
                     actions: [
                       IconButton(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => SongLabScreen(
-                                currentUser: widget.currentUser,
-                                onOpenProfile: widget.onOpenProfile,
-                                onRequireAccount: () =>
-                                    widget.onRequireAccount?.call('upload songs and create reels'),
-                              ),
-                            ),
-                          );
-                        },
-                        tooltip: 'Song Lab',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+                        onPressed: widget.onOpenSearch,
+                        tooltip: 'Search',
                         icon: Container(
                           width: 36,
                           height: 36,
@@ -489,12 +491,15 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                                 : Colors.white.withValues(alpha: 0.72),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(Icons.music_note_rounded, color: fg, size: 20),
+                          alignment: Alignment.center,
+                          child: EnnvoSearchIcon(size: 20, color: fg, bold: true),
                         ),
                       ),
                       Padding(
                         padding: const EdgeInsets.only(right: 10),
                         child: IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 42, height: 42),
                           onPressed: () => _openCreate('post'),
                           tooltip: 'Create Post',
                           icon: Container(
@@ -506,6 +511,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                                   : Colors.white.withValues(alpha: 0.72),
                               shape: BoxShape.circle,
                             ),
+                            alignment: Alignment.center,
                             child: Icon(Icons.add_rounded, color: fg, size: 21),
                           ),
                         ),

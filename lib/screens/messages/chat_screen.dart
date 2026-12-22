@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1089,25 +1090,36 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     if (m.type == 'photolab' && (m.photoLabId?.isNotEmpty ?? false)) {
+      final target = PhotoLabItem(
+        id: m.photoLabId!,
+        title: (m.postPreviewText?.trim().isNotEmpty ?? false) ? m.postPreviewText! : m.content,
+        imageUrl: m.mediaUrl ?? '',
+        mediumUrl: m.mediaUrl ?? '',
+        smallUrl: m.mediaUrl ?? '',
+        thumbnailUrl: m.mediaUrl ?? '',
+        authorName: m.postAuthorName ?? 'Ennvo Studio',
+        category: m.photoLabQuery ?? 'Explore',
+        isVideo: m.photoLabIsVideo,
+        videoUrl: m.photoLabVideoUrl ?? '',
+      );
+      if (target.imageUrl.isNotEmpty) {
+        Navigator.of(context).push(
+          CupertinoPageRoute(
+            builder: (_) => PhotoLabDetailScreen(
+              item: target,
+              currentUser: widget.currentUser,
+              onOpenProfile: widget.onOpenProfile,
+            ),
+          ),
+        );
+        return;
+      }
       final fetched = await PhotoLabService.instance.fetchById(m.photoLabId!);
-      final target = fetched ??
-          PhotoLabItem(
-            id: m.photoLabId!,
-            title: m.postPreviewText ?? m.content,
-            imageUrl: m.mediaUrl ?? '',
-            mediumUrl: m.mediaUrl ?? '',
-            smallUrl: m.mediaUrl ?? '',
-            thumbnailUrl: m.mediaUrl ?? '',
-            authorName: m.postAuthorName ?? 'Ennvo Studio',
-            category: m.photoLabQuery ?? 'Explore',
-            isVideo: m.photoLabIsVideo,
-            videoUrl: m.photoLabVideoUrl ?? '',
-          );
-      if (!mounted || target.imageUrl.isEmpty) return;
+      if (!mounted || fetched == null || fetched.imageUrl.isEmpty) return;
       Navigator.of(context).push(
-        MaterialPageRoute(
+        CupertinoPageRoute(
           builder: (_) => PhotoLabDetailScreen(
-            item: target,
+            item: fetched,
             currentUser: widget.currentUser,
             onOpenProfile: widget.onOpenProfile,
           ),
