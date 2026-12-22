@@ -121,7 +121,7 @@ class LocalPushNotificationService {
   /// Called strictly AFTER user logs in (never on app launch/auth screen).
   Future<bool> requestPermissionAfterLogin() async {
     if (!_initialized) {
-      await init(isBackgroundIsolate: isBackgroundIsolate);
+      await init();
     }
     if (_permissionRequested) return true;
     _permissionRequested = true;
@@ -315,7 +315,7 @@ class LocalPushNotificationService {
     }
 
     if (!_initialized) {
-      await init();
+      await init(isBackgroundIsolate: isBackgroundIsolate);
     }
     try {
       final avatarBytes = await _loadCircularAvatarBitmap(avatarUrl);
