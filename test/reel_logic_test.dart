@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ennvo_app/models/photo_lab_item.dart';
+import 'package:ennvo_app/models/song_track.dart';
 import 'package:ennvo_app/models/chat_models.dart';
 import 'package:ennvo_app/models/ennvo_user.dart';
 import 'package:ennvo_app/models/reel_post.dart';
@@ -1787,5 +1789,29 @@ void main() {
     expect(cached.waveform.length, 36);
     expect(cached.waveform[2], closeTo(0.42, 0.0001));
     expect(cached.waveform[3], 1.0);
+  });
+
+  test('formatSongDuration formats real song lengths accurately', () {
+    expect(formatSongDuration(0), '0:00');
+    expect(formatSongDuration(45), '0:45');
+    expect(formatSongDuration(163), '2:43');
+  });
+
+  test('PhotoLabItem cleans third-party text and clamps aspect ratio', () {
+    expect(
+      PhotoLabItem.cleanEnnvoText('Morning coffee on Pinterest https://example.com'),
+      'Morning coffee on',
+    );
+    const tall = PhotoLabItem(
+      id: 'pl1',
+      title: 'Test',
+      imageUrl: 'https://example.com/a.jpg',
+      width: 100,
+      height: 1000,
+    );
+    expect(tall.aspectRatio, 0.56);
+    final roundTrip = PhotoLabItem.fromMap(tall.toMap());
+    expect(roundTrip.id, 'pl1');
+    expect(roundTrip.imageUrl, 'https://example.com/a.jpg');
   });
 }

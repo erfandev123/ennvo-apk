@@ -23,6 +23,7 @@ import '../../widgets/feed_post_card.dart';
 import '../create/post_maker_screen.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../music/song_lab_screen.dart';
+import '../photo_lab/photo_lab_screen.dart';
 import '../search/search_screen.dart';
 import 'story_viewer_screen.dart';
 
@@ -430,6 +431,30 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                       ),
                     ),
                     actions: [
+                      IconButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => PhotoLabScreen(
+                                currentUser: widget.currentUser,
+                                onOpenProfile: widget.onOpenProfile,
+                              ),
+                            ),
+                          );
+                        },
+                        tooltip: 'Ennvo Photo Lab',
+                        icon: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.1)
+                                : Colors.white.withValues(alpha: 0.72),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.auto_awesome_mosaic_outlined, color: fg, size: 19),
+                        ),
+                      ),
                       IconButton(
                         onPressed: () {
                           Navigator.of(context).push(

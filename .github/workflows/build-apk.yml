@@ -254,7 +254,10 @@ jobs:
             const proguardRules = [
               "-keep class com.dexterous.** { *; }",
               "-dontwarn com.dexterous.**",
+              "-keep class io.flutter.plugins.firebase.messaging.** { *; }",
+              "-keep class io.flutter.plugins.sharedpreferences.** { *; }",
               "-keep class com.google.firebase.messaging.** { *; }",
+              "-keep class com.google.firebase.iid.** { *; }",
               "-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod"
             ].join("\n") + "\n";
             fs.writeFileSync(proguardPath, proguardRules);
@@ -294,6 +297,7 @@ jobs:
               "<uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\"/>",
               "<uses-permission android:name=\"android.permission.WAKE_LOCK\"/>",
               "<uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\"/>",
+              "<uses-permission android:name=\"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\"/>",
               "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\"/>",
               "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\"/>",
@@ -309,7 +313,9 @@ jobs:
             const fcmMeta = [
               "<meta-data android:name=\"com.google.firebase.messaging.default_notification_channel_id\" android:value=\"ennvo_messages_v3\"/>",
               "<meta-data android:name=\"com.google.firebase.messaging.default_notification_icon\" android:resource=\"@mipmap/ic_launcher\"/>",
-              "<meta-data android:name=\"com.google.firebase.messaging.default_notification_color\" android:resource=\"@color/ennvo_brand_blue\"/>"
+              "<meta-data android:name=\"com.google.firebase.messaging.default_notification_color\" android:resource=\"@color/ennvo_brand_blue\"/>",
+              "<service android:name=\"io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingService\" android:exported=\"false\" android:stopWithTask=\"false\" tools:node=\"merge\"/>",
+              "<service android:name=\"io.flutter.plugins.firebase.messaging.FlutterFirebaseMessagingBackgroundService\" android:permission=\"android.permission.BIND_JOB_SERVICE\" android:exported=\"false\" android:stopWithTask=\"false\" tools:node=\"merge\"/>"
             ].filter((m) => !manifest.includes(m.match(/name="([^"]+)"/)[1]));
             if (fcmMeta.length > 0) {
               manifest = manifest.replace(
@@ -326,6 +332,12 @@ jobs:
             fs.writeFileSync(
               colorsPath,
               "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ennvo_brand_blue\">#0A84FF</color>\n</resources>\n"
+            );
+            const rawDir = "android/app/src/main/res/raw";
+            fs.mkdirSync(rawDir, { recursive: true });
+            fs.writeFileSync(
+              `${rawDir}/keep.xml`,
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources xmlns:tools=\"http://schemas.android.com/tools\" tools:keep=\"@mipmap/*,@drawable/*,@raw/*\" />\n"
             );
           '
 

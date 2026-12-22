@@ -1611,8 +1611,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
               showExternalCommentBar: widget.showExternalCommentBar,
               sysBottom: sysBottom,
             );
-            final bottomClearance = glassInsets.bottomClearance + 26.0;
-            final timelineBottom = glassInsets.timelineBottom + 24.0;
+            final bottomClearance = glassInsets.bottomClearance + 38.0;
+            final timelineBottom = glassInsets.timelineBottom + 36.0;
             final splitVideoHeight = (viewH * 0.30).clamp(170.0, 250.0);
             final isPhotoReel = widget.reel.videoUrl.startsWith('data:image') ||
                 (widget.reel.videoUrl.isEmpty && widget.reel.media.isNotEmpty) ||

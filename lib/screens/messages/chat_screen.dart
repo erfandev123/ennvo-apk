@@ -20,7 +20,11 @@ import '../../services/in_app_notification_service.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/sticker_service.dart';
+import '../../models/photo_lab_item.dart';
+import '../../services/photo_lab_service.dart';
 import '../../services/user_service.dart';
+import '../music/song_lab_screen.dart';
+import '../photo_lab/photo_lab_screen.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
@@ -117,7 +121,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _messagesStream = ChatService.instance.subscribeMessages(_conv.id);
     InAppNotificationService.instance.setActiveConversation(_conv.id);
     ChatService.instance.markConversationRead(_conv.id, widget.currentUser.uid);
-    _hydrateCachedMessages();
+    if (_cachedMessages.isEmpty) {
+      _hydrateCachedMessages();
+    }
     _convSub = ChatService.instance.subscribeConversation(_conv.id).listen((updated) {
       if (mounted && updated != null) setState(() => _conv = updated);
     });
@@ -1064,6 +1070,45 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _openSharedPostOrReel(ChatMessage m) async {
+    if (m.type == 'song' && (m.songId?.isNotEmpty ?? false)) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => SongLabScreen(
+            currentUser: widget.currentUser,
+            onOpenProfile: widget.onOpenProfile,
+            initialSongId: m.songId,
+          ),
+        ),
+      );
+      return;
+    }
+    if (m.type == 'photolab' && (m.photoLabId?.isNotEmpty ?? false)) {
+      final fetched = await PhotoLabService.instance.fetchById(m.photoLabId!);
+      final target = fetched ??
+          PhotoLabItem(
+            id: m.photoLabId!,
+            title: m.postPreviewText ?? m.content,
+            imageUrl: m.mediaUrl ?? '',
+            mediumUrl: m.mediaUrl ?? '',
+            smallUrl: m.mediaUrl ?? '',
+            thumbnailUrl: m.mediaUrl ?? '',
+            authorName: m.postAuthorName ?? 'Ennvo Studio',
+            category: m.photoLabQuery ?? 'Explore',
+            isVideo: m.photoLabIsVideo,
+            videoUrl: m.photoLabVideoUrl ?? '',
+          );
+      if (!mounted || target.imageUrl.isEmpty) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PhotoLabDetailScreen(
+            item: target,
+            currentUser: widget.currentUser,
+            onOpenProfile: widget.onOpenProfile,
+          ),
+        ),
+      );
+      return;
+    }
     final pid = m.postId ?? '';
     if (pid.isEmpty) return;
     final post = await ReelsService.instance.fetchPostById(pid);
@@ -2385,8 +2430,203 @@ class _ChatMediaBubbleBody extends StatelessWidget {
           ),
         ],
 
-        // Shared Reel / Post clean frameless card
-        if (m.postId != null && m.postId!.isNotEmpty) ...[
+        // Shared Song clean cover card (tap to open & play in Song Lab)
+        if (m.type == 'song' && (m.songId?.isNotEmpty ?? false)) ...[
+          GestureDetector(
+            onTap: onTapSharedPost,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                width: 224,
+                color: isDark ? const Color(0xFF141B29) : const Color(0xFFF1F5F9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: 152,
+                      width: double.infinity,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if ((m.mediaUrl ?? '').isNotEmpty)
+                            EnnvoMediaImage(
+                              source: m.mediaUrl!,
+                              fit: BoxFit.cover,
+                              memCacheWidth: 480,
+                            )
+                          else
+                            Container(
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [Color(0xFF0A84FF), Color(0xFF1DB954)],
+                                ),
+                              ),
+                            ),
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.black.withValues(alpha: 0.12),
+                                    Colors.black.withValues(alpha: 0.58),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.52),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.music_note_rounded, color: Color(0xFF1DB954), size: 13),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Song Lab',
+                                    style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: Container(
+                              width: 46,
+                              height: 46,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1DB954),
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.28),
+                                    blurRadius: 12,
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(Icons.play_arrow_rounded, color: Colors.black, size: 30),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(11, 9, 11, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.songArtist ?? m.postAuthorName ?? 'Ennvo Creator',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? Colors.white60 : Colors.black54,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            m.songTitle ?? m.content,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? Colors.white : EnnvoColors.lightTextPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ] else if (m.type == 'photolab' && (m.photoLabId?.isNotEmpty ?? false)) ...[
+          GestureDetector(
+            onTap: onTapSharedPost,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: SizedBox(
+                width: 204,
+                height: 248,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if ((m.mediaUrl ?? '').isNotEmpty)
+                      EnnvoMediaImage(source: m.mediaUrl!, fit: BoxFit.cover, memCacheWidth: 480)
+                    else
+                      Container(color: const Color(0xFF1E293B)),
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.55, 1.0],
+                            colors: [
+                              Colors.black.withValues(alpha: 0.28),
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.72),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 9,
+                      left: 9,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.48),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.auto_awesome_mosaic_rounded, color: Colors.white, size: 12),
+                            SizedBox(width: 4),
+                            Text('Photo Lab', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (m.photoLabIsVideo)
+                      const Center(
+                        child: CircleAvatar(
+                          radius: 22,
+                          backgroundColor: Colors.black54,
+                          child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                        ),
+                      ),
+                    Positioned(
+                      left: 10,
+                      right: 10,
+                      bottom: 10,
+                      child: Text(
+                        m.postPreviewText ?? m.content,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.2, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ] else if (m.postId != null && m.postId!.isNotEmpty) ...[
           GestureDetector(
             onTap: onTapSharedPost,
             child: ClipRRect(

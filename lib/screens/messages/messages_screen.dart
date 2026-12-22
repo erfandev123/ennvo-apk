@@ -151,6 +151,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _convsSub = ChatService.instance.subscribeConversations(user.uid).listen(
       (convs) {
         if (!mounted) return;
+        ChatService.instance.preloadTopConversations(convs);
         final peerSeeds = <EnnvoUser>[];
         for (final c in convs) {
           if (c.isGroup) continue;
@@ -343,15 +344,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           )
           .timeout(const Duration(seconds: 5));
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ChatScreen(
-            currentUser: widget.currentUser,
-            conversation: conv,
-            onOpenProfile: widget.onOpenProfile,
-          ),
-        ),
-      );
+      Navigator.of(context).push(_fastChatRoute(conv));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -363,17 +356,38 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
   }
 
+  Route<void> _fastChatRoute(ChatConversation conv) {
+    return PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 165),
+      reverseTransitionDuration: const Duration(milliseconds: 140),
+      pageBuilder: (_, __, ___) => ChatScreen(
+        currentUser: widget.currentUser,
+        conversation: conv,
+        onOpenProfile: widget.onOpenProfile,
+      ),
+      transitionsBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.18, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: FadeTransition(
+            opacity: Tween<double>(begin: 0.6, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   void _openConv(ChatConversation conv) {
     ChatService.instance.markConversationUnreadCleared(conv.id);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
-          currentUser: widget.currentUser,
-          conversation: conv,
-          onOpenProfile: widget.onOpenProfile,
-        ),
-      ),
-    );
+    Navigator.of(context).push(_fastChatRoute(conv));
   }
 
   void _openPresencePrivacySheet() {

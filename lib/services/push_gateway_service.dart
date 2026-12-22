@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -22,12 +23,17 @@ import 'local_push_notification_service.dart';
 Future<void> ennvoFirebaseMessagingBackgroundHandler(RemoteMessage message) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
+    ui.DartPluginRegistrant.ensureInitialized();
+  } catch (_) {}
+  try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   } catch (_) {}
-  await AppPrefsService.instance.ensureLoadedFromPrefs();
+  await AppPrefsService.instance.ensureLoadedFromPrefs(forceReload: true);
+  await LocalPushNotificationService.instance.init(isBackgroundIsolate: true);
   await PushGatewayService.instance.displayRemoteMessage(
     message,
     forceSystemPush: true,
+    isBackgroundIsolate: true,
   );
 }
 
@@ -267,11 +273,12 @@ class PushGatewayService {
   Future<void> displayRemoteMessage(
     RemoteMessage message, {
     bool forceSystemPush = false,
+    bool isBackgroundIsolate = false,
   }) async {
     if (!forceSystemPush && InAppNotificationService.instance.isAppInForeground) {
       return;
     }
-    await AppPrefsService.instance.ensureLoadedFromPrefs();
+    await AppPrefsService.instance.ensureLoadedFromPrefs(forceReload: isBackgroundIsolate);
     final data = message.data;
     final rawType = (data['type'] ?? '').toString().trim().toLowerCase();
     final kind = rawType == 'call'
@@ -299,6 +306,7 @@ class PushGatewayService {
       kind: kind,
       avatarUrl: avatar.isNotEmpty ? avatar : null,
       payload: payload,
+      isBackgroundIsolate: isBackgroundIsolate,
     );
   }
 

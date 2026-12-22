@@ -1,5 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+String formatSongDuration(int totalSeconds) {
+  if (totalSeconds <= 0) return '0:00';
+  final m = totalSeconds ~/ 60;
+  final s = (totalSeconds % 60).toString().padLeft(2, '0');
+  return '$m:$s';
+}
+
 class EnnvoSongTrack {
   final String id;
   final String title;
@@ -7,6 +14,7 @@ class EnnvoSongTrack {
   final String coverUrl;
   final String previewUrl;
   final String durationLabel;
+  final int durationSeconds;
   final String authorId;
   final String authorName;
   final String authorUsername;
@@ -27,7 +35,8 @@ class EnnvoSongTrack {
     required this.artist,
     this.coverUrl = '',
     this.previewUrl = '',
-    this.durationLabel = '0:30',
+    this.durationLabel = '0:00',
+    this.durationSeconds = 0,
     this.authorId = '',
     this.authorName = 'Ennvo Creator',
     this.authorUsername = '',
@@ -63,7 +72,10 @@ class EnnvoSongTrack {
       artist: (map['artist'] ?? authorName).toString(),
       coverUrl: cover.isNotEmpty ? cover : avatar,
       previewUrl: (map['previewUrl'] ?? map['audioUrl'] ?? map['songUrl'] ?? '').toString(),
-      durationLabel: (map['durationLabel'] ?? '0:30').toString(),
+      durationLabel: ((map['durationSeconds'] as num?)?.toInt() ?? 0) > 0
+          ? formatSongDuration((map['durationSeconds'] as num).toInt())
+          : (map['durationLabel'] ?? '0:00').toString(),
+      durationSeconds: (map['durationSeconds'] as num?)?.toInt() ?? 0,
       authorId: (map['authorId'] ?? '').toString(),
       authorName: authorName,
       authorUsername: (map['authorUsername'] ?? '').toString(),
@@ -89,6 +101,8 @@ class EnnvoSongTrack {
     int? commentsCount,
     int? usesCount,
     bool? allowRemix,
+    String? durationLabel,
+    int? durationSeconds,
   }) {
     return EnnvoSongTrack(
       id: id,
@@ -96,7 +110,8 @@ class EnnvoSongTrack {
       artist: artist,
       coverUrl: coverUrl,
       previewUrl: previewUrl,
-      durationLabel: durationLabel,
+      durationLabel: durationLabel ?? this.durationLabel,
+      durationSeconds: durationSeconds ?? this.durationSeconds,
       authorId: authorId,
       authorName: authorName,
       authorUsername: authorUsername,

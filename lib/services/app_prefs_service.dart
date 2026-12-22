@@ -61,10 +61,15 @@ class AppPrefsService {
   bool _prefsLoaded = false;
 
   /// Lightweight loader safe for background FCM isolates where no EnnvoUser is loaded.
-  Future<void> ensureLoadedFromPrefs() async {
-    if (_prefsLoaded) return;
+  Future<void> ensureLoadedFromPrefs({bool forceReload = false}) async {
+    if (_prefsLoaded && !forceReload) return;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (forceReload) {
+        try {
+          await prefs.reload();
+        } catch (_) {}
+      }
       readReceipts = prefs.getBool(prefReadReceipts) ?? true;
       typingIndicators = prefs.getBool(prefTypingIndicators) ?? true;
       autoplayMedia = prefs.getBool(prefAutoplay) ?? true;

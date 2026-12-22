@@ -267,6 +267,14 @@ class ChatMessage {
   final String? postId;
   final String? postPreviewText;
   final String? postAuthorName;
+  final String? songId;
+  final String? songTitle;
+  final String? songArtist;
+  final String? songUrl;
+  final String? photoLabId;
+  final String? photoLabQuery;
+  final String? photoLabVideoUrl;
+  final bool photoLabIsVideo;
   final StoryReplyPayload? storyReply;
   final String? replyToId;
   final String? replyToText;
@@ -296,6 +304,14 @@ class ChatMessage {
     this.postId,
     this.postPreviewText,
     this.postAuthorName,
+    this.songId,
+    this.songTitle,
+    this.songArtist,
+    this.songUrl,
+    this.photoLabId,
+    this.photoLabQuery,
+    this.photoLabVideoUrl,
+    this.photoLabIsVideo = false,
     this.storyReply,
     this.replyToId,
     this.replyToText,
@@ -359,6 +375,14 @@ class ChatMessage {
       postId: map['postId']?.toString(),
       postPreviewText: map['postPreviewText']?.toString(),
       postAuthorName: map['postAuthorName']?.toString(),
+      songId: map['songId']?.toString(),
+      songTitle: map['songTitle']?.toString(),
+      songArtist: map['songArtist']?.toString(),
+      songUrl: map['songUrl']?.toString(),
+      photoLabId: map['photoLabId']?.toString(),
+      photoLabQuery: map['photoLabQuery']?.toString(),
+      photoLabVideoUrl: map['photoLabVideoUrl']?.toString(),
+      photoLabIsVideo: map['photoLabIsVideo'] == true,
       storyReply: storyPayload,
       replyToId: map['replyToId']?.toString(),
       replyToText: map['replyToText']?.toString(),
@@ -394,6 +418,14 @@ class ChatMessage {
         if (postId != null) 'postId': postId,
         if (postPreviewText != null) 'postPreviewText': postPreviewText,
         if (postAuthorName != null) 'postAuthorName': postAuthorName,
+        if (songId != null) 'songId': songId,
+        if (songTitle != null) 'songTitle': songTitle,
+        if (songArtist != null) 'songArtist': songArtist,
+        if (songUrl != null) 'songUrl': songUrl,
+        if (photoLabId != null) 'photoLabId': photoLabId,
+        if (photoLabQuery != null) 'photoLabQuery': photoLabQuery,
+        if (photoLabVideoUrl != null) 'photoLabVideoUrl': photoLabVideoUrl,
+        if (photoLabIsVideo) 'photoLabIsVideo': true,
         if (storyReply != null) 'storyReply': storyReply!.toMap(),
         if (replyToId != null) 'replyToId': replyToId,
         if (replyToText != null) 'replyToText': replyToText,

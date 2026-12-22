@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
+import 'package:video_player/video_player.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -714,20 +718,20 @@ class _SongLabScreenState extends State<SongLabScreen> {
                                               ),
                                               const SizedBox(height: 6),
                                               Text(
-                                                track.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: fg,
-                                                ),
-                                              ),
-                                              Text(
                                                 track.artist,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 11, color: muted),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: fg.withValues(alpha: 0.85),
+                                                ),
+                                              ),
+                                              Text(
+                                                track.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 12, color: muted),
                                               ),
                                             ],
                                           ),
@@ -848,22 +852,43 @@ class _SongLabScreenState extends State<SongLabScreen> {
                                                     child: Column(
                                                       crossAxisAlignment: CrossAxisAlignment.start,
                                                       children: [
+                                                        Row(
+                                                          children: [
+                                                            Flexible(
+                                                              child: Text(
+                                                                track.artist,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: TextStyle(
+                                                                  fontSize: 12,
+                                                                  fontWeight: FontWeight.w700,
+                                                                  color: muted,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            if (track.authorVerified) ...[
+                                                              const SizedBox(width: 4),
+                                                              const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF1DB954)),
+                                                            ],
+                                                          ],
+                                                        ),
+                                                        const SizedBox(height: 1),
                                                         Text(
                                                           track.title,
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: TextStyle(
                                                             fontSize: 14.5,
-                                                            fontWeight: FontWeight.w600,
+                                                            fontWeight: FontWeight.w700,
                                                             color: isCurrent ? EnnvoColors.primaryBlue : fg,
                                                           ),
                                                         ),
                                                         const SizedBox(height: 2),
                                                         Text(
-                                                          '${track.artist} · ${formatCompactCount(likesCount)} · ${track.durationLabel}',
+                                                          '${formatCompactCount(likesCount)} likes · ${track.durationLabel}',
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
-                                                          style: TextStyle(fontSize: 12, color: muted),
+                                                          style: TextStyle(fontSize: 11.5, color: muted),
                                                         ),
                                                       ],
                                                     ),
@@ -1392,31 +1417,25 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: -0.4,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
                               GestureDetector(
                                 onTap: widget.onOpenProfile,
                                 child: Row(
                                   children: [
+                                    EnnvoAvatar(
+                                      imageUrl: track.authorAvatar,
+                                      fallbackName: track.artist,
+                                      radius: 13,
+                                    ),
+                                    const SizedBox(width: 8),
                                     Flexible(
                                       child: Text(
                                         track.artist,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.white.withValues(alpha: 0.80),
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ),
@@ -1429,6 +1448,18 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                                       ),
                                     ],
                                   ],
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white.withValues(alpha: 0.94),
+                                  letterSpacing: -0.3,
                                 ),
                               ),
                             ],
@@ -1479,14 +1510,21 @@ class _SongReelSlideState extends State<_SongReelSlide> {
                                               color: Colors.white.withValues(alpha: 0.7),
                                             ),
                                           ),
-                                          Text(
-                                            isThisActive && dur.inSeconds > 0
-                                                ? _fmt(dur)
-                                                : track.durationLabel,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white.withValues(alpha: 0.7),
-                                            ),
+                                          Builder(
+                                            builder: (_) {
+                                              if (isThisActive && dur.inSeconds > 0 && track.durationSeconds != dur.inSeconds) {
+                                                unawaited(SongLabService.instance.updateSongDuration(track.id, dur.inSeconds));
+                                              }
+                                              return Text(
+                                                isThisActive && dur.inSeconds > 0
+                                                    ? _fmt(dur)
+                                                    : track.durationLabel,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.white.withValues(alpha: 0.7),
+                                                ),
+                                              );
+                                            },
                                           ),
                                         ],
                                       ),
@@ -1907,16 +1945,20 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
     setState(() => _sendingTo.add(conv.id));
     try {
       final peerId = conv.otherParticipantId(widget.currentUser.uid);
-      final songText =
-          '🎵 ${widget.song.title} — ${widget.song.artist}\nListen on Ennvo Song Lab: https://ennvo.vercel.app';
       await ChatService.instance.sendMessage(
         conversationId: conv.id,
         sender: widget.currentUser,
         recipientId: peerId,
         conversation: conv,
-        type: 'text',
-        content: songText,
+        type: 'song',
+        content: widget.song.title,
         mediaUrl: widget.song.coverUrl.isNotEmpty ? widget.song.coverUrl : null,
+        songId: widget.song.id,
+        songTitle: widget.song.title,
+        songArtist: widget.song.artist,
+        songUrl: widget.song.previewUrl,
+        postAuthorName: widget.song.artist,
+        postPreviewText: widget.song.title,
       );
       if (mounted) {
         HapticFeedback.lightImpact();
@@ -2106,6 +2148,8 @@ class _PostSongFullScreenPage extends StatefulWidget {
 class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _artistCtrl = TextEditingController();
+  int _durationSeconds = 0;
+  bool _isFromVideo = false;
   final ImagePicker _picker = ImagePicker();
 
   static const List<String> _genres = ['Music', 'Trending', 'Chill', 'Electronic', 'Original'];
@@ -2137,11 +2181,62 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
     final f = files.first;
     final path = f.path;
     if (path == null || path.isEmpty) return;
+    var detectedSec = 0;
+    try {
+      final probe = AudioPlayer();
+      await probe.setSourceDeviceFile(path);
+      final dur = await probe.getDuration().timeout(const Duration(seconds: 3));
+      detectedSec = dur?.inSeconds ?? 0;
+      await probe.dispose();
+    } catch (_) {}
+    if (!mounted) return;
     setState(() {
       _audioPath = path;
       _audioName = f.name;
+      _isFromVideo = false;
+      _durationSeconds = detectedSec;
       if (_titleCtrl.text.trim().isEmpty) {
         _titleCtrl.text = f.name.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '');
+      }
+    });
+  }
+
+  Future<void> _pickFromVideo() async {
+    final video = await _picker.pickVideo(source: ImageSource.gallery);
+    if (video == null || !mounted) return;
+    var detectedSec = 0;
+    try {
+      final vCtrl = VideoPlayerController.file(File(video.path));
+      await vCtrl.initialize();
+      detectedSec = vCtrl.value.duration.inSeconds;
+      await vCtrl.dispose();
+    } catch (_) {}
+    String? autoCover;
+    try {
+      final thumbPath =
+          '${Directory.systemTemp.path}/song_vcover_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final ok = await FcNativeVideoThumbnail().saveThumbnailToFile(
+        srcFile: video.path,
+        destFile: thumbPath,
+        width: 720,
+        height: 720,
+        quality: 86,
+      );
+      if (ok && File(thumbPath).existsSync()) {
+        autoCover = thumbPath;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _audioPath = video.path;
+      _audioName = video.name;
+      _isFromVideo = true;
+      _durationSeconds = detectedSec;
+      if (_coverPath == null && autoCover != null) {
+        _coverPath = autoCover;
+      }
+      if (_titleCtrl.text.trim().isEmpty) {
+        _titleCtrl.text = video.name.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '');
       }
     });
   }
@@ -2165,7 +2260,7 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
             ? _audioName
             : 'song_${DateTime.now().millisecondsSinceEpoch}.mp3',
         pathPrefix: 'songs/audio',
-        mimeTypeHint: 'audio/mpeg',
+        mimeTypeHint: _isFromVideo ? 'video/mp4' : 'audio/mpeg',
         onProgress: (p) {
           if (mounted) setState(() => _progress = 0.1 + (p * 0.72));
         },
@@ -2188,6 +2283,8 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
         audioUrl: audioUrl,
         coverUrl: coverUrl,
         category: _category,
+        durationSeconds: _durationSeconds,
+        durationLabel: _durationSeconds > 0 ? formatSongDuration(_durationSeconds) : '0:00',
         allowRemix: _allowRemix,
       );
       if (mounted) Navigator.of(context).pop(songId);
@@ -2373,6 +2470,45 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _uploading ? null : _pickFromVideo,
+                    icon: const Icon(Icons.video_library_outlined, size: 18),
+                    label: Text(
+                      _isFromVideo && _durationSeconds > 0
+                          ? 'Video (${formatSongDuration(_durationSeconds)})'
+                          : 'Extract from Video',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: EnnvoColors.primaryBlue,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                  ),
+                ),
+                if (_durationSeconds > 0) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: EnnvoColors.primaryBlue.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      formatSongDuration(_durationSeconds),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: EnnvoColors.primaryBlue,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 18),
 

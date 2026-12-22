@@ -17,6 +17,9 @@ import 'chat_service.dart';
 Future<void> ennvoNotificationBackgroundTapHandler(NotificationResponse resp) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
+    ui.DartPluginRegistrant.ensureInitialized();
+  } catch (_) {}
+  try {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   } catch (_) {}
   await LocalPushNotificationService.instance.handleNotificationResponse(resp, isBackground: true);
@@ -47,7 +50,7 @@ class LocalPushNotificationService {
     tappedPayload.value = null;
   }
 
-  Future<void> init() async {
+  Future<void> init({bool isBackgroundIsolate = false}) async {
     if (_initialized) return;
     try {
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -60,15 +63,19 @@ class LocalPushNotificationService {
         onDidReceiveBackgroundNotificationResponse: ennvoNotificationBackgroundTapHandler,
       );
 
-      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
-      if ((launchDetails?.didNotificationLaunchApp ?? false) &&
-          launchDetails?.notificationResponse != null) {
-        final lr = launchDetails!.notificationResponse!;
-        if (lr.actionId == actionAcceptCall && (lr.payload?.isNotEmpty ?? false)) {
-          tappedPayload.value = 'call_accept:${lr.payload!.replaceFirst('call:', '')}';
-        } else if (lr.payload?.isNotEmpty ?? false) {
-          tappedPayload.value = lr.payload;
-        }
+      if (!isBackgroundIsolate) {
+        try {
+          final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+          if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+              launchDetails?.notificationResponse != null) {
+            final lr = launchDetails!.notificationResponse!;
+            if (lr.actionId == actionAcceptCall && (lr.payload?.isNotEmpty ?? false)) {
+              tappedPayload.value = 'call_accept:${lr.payload!.replaceFirst('call:', '')}';
+            } else if (lr.payload?.isNotEmpty ?? false) {
+              tappedPayload.value = lr.payload;
+            }
+          }
+        } catch (_) {}
       }
 
       final androidPlugin =
@@ -114,7 +121,7 @@ class LocalPushNotificationService {
   /// Called strictly AFTER user logs in (never on app launch/auth screen).
   Future<bool> requestPermissionAfterLogin() async {
     if (!_initialized) {
-      await init();
+      await init(isBackgroundIsolate: isBackgroundIsolate);
     }
     if (_permissionRequested) return true;
     _permissionRequested = true;
@@ -235,7 +242,7 @@ class LocalPushNotificationService {
     if (cached != null) return cached;
 
     try {
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(milliseconds: 1500));
+      final res = await http.get(Uri.parse(url)).timeout(const Duration(milliseconds: 1100));
       if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
         return null;
       }
@@ -297,6 +304,7 @@ class LocalPushNotificationService {
     String? avatarUrl,
     String? payload,
     bool ignoreKindPref = false,
+    bool isBackgroundIsolate = false,
   }) async {
     await AppPrefsService.instance.ensureLoadedFromPrefs();
     final prefs = AppPrefsService.instance;
@@ -391,6 +399,39 @@ class LocalPushNotificationService {
         details,
         payload: payload,
       );
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Ennvo] showNotification retry without avatar: $e');
+      try {
+        final isMessage = kind == 'message';
+        final isCall = kind == 'call';
+        final channelId = isCall
+            ? callsChannelId
+            : (isMessage ? messagesChannelId : activityChannelId);
+        final channelName = isCall
+            ? 'Incoming Calls'
+            : (isMessage ? 'Messages' : 'Activity & Followers');
+        await _plugin.show(
+          id & 0x7FFFFFFF,
+          title,
+          body,
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              channelId,
+              channelName,
+              importance: (isMessage || isCall) ? Importance.max : Importance.high,
+              priority: (isMessage || isCall) ? Priority.max : Priority.high,
+              playSound: true,
+              enableVibration: true,
+              icon: '@mipmap/ic_launcher',
+              color: const Color(0xFF0A84FF),
+              styleInformation: BigTextStyleInformation(body, contentTitle: title),
+            ),
+          ),
+          payload: payload,
+        );
+      } catch (e2) {
+        debugPrint('[Ennvo] showNotification fallback failed: $e2');
+      }
+    }
   }
 }

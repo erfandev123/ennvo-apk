@@ -24,6 +24,12 @@ import '../../widgets/feed_post_card.dart';
 import '../../widgets/feed_post_full_screen.dart';
 import '../create/reel_story_studio_screen.dart';
 import '../messages/chat_screen.dart';
+import '../../models/photo_lab_item.dart';
+import '../../models/song_track.dart';
+import '../../services/photo_lab_service.dart';
+import '../../services/song_lab_service.dart';
+import '../music/song_lab_screen.dart';
+import '../photo_lab/photo_lab_screen.dart';
 import '../reels/reels_screen.dart';
 import '../search/search_screen.dart';
 import 'edit_profile_screen.dart';
@@ -58,6 +64,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<ReelPost> _savedPosts = [];
   List<EnnvoSongItem> _savedSongs = [];
   List<EnnvoStickerItem> _savedStickers = [];
+  List<EnnvoSongTrack> _userSongs = const [];
+  List<PhotoLabItem> _userPhotoLab = const [];
+  List<PhotoLabItem> _savedPhotoLab = const [];
   List<EnnvoDraftItem> _drafts = const [];
   List<ProfileViewerEntry> _profileViewers = const [];
 
@@ -76,6 +85,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _profile = widget.targetUser ?? widget.currentUser;
     DraftsService.instance.version.addListener(_refreshLocalSaved);
     SavedSongsService.instance.version.addListener(_refreshLocalSaved);
+    PhotoLabService.instance.savedVersion.addListener(_refreshLocalSaved);
     _load();
   }
 
@@ -93,11 +103,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _scrollCtrl.dispose();
     DraftsService.instance.version.removeListener(_refreshLocalSaved);
     SavedSongsService.instance.version.removeListener(_refreshLocalSaved);
+    PhotoLabService.instance.savedVersion.removeListener(_refreshLocalSaved);
     super.dispose();
   }
 
   Future<void> _refreshLocalSaved() async {
     if (!_isOwn) return;
+    await PhotoLabService.instance.ensureLocalLoaded();
     final results = await Future.wait([
       DraftsService.instance.loadDrafts(),
       SavedSongsService.instance.getSavedSongs(),
@@ -108,6 +120,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _drafts = results[0] as List<EnnvoDraftItem>;
       _savedSongs = results[1] as List<EnnvoSongItem>;
       _savedStickers = results[2] as List<EnnvoStickerItem>;
+      _savedPhotoLab = List<PhotoLabItem>.from(PhotoLabService.instance.savedItems.value);
     });
   }
 
@@ -177,6 +190,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     }
 
+    unawaited(
+      SongLabService.instance.fetchUserSongs(_profile.uid).then((songs) {
+        if (mounted) setState(() => _userSongs = songs);
+      }),
+    );
+    unawaited(
+      PhotoLabService.instance.fetchUserUploadsByUid(_profile.uid).then((pl) {
+        if (mounted) setState(() => _userPhotoLab = pl);
+      }),
+    );
+    if (_isOwn) {
+      unawaited(PhotoLabService.instance.syncSavedFromCloud(_profile.uid));
+    }
     final coreResults = await Future.wait([
       UserService.instance.fetchUser(_profile.uid),
       UserService.instance.fetchUserPosts(_profile.uid),
@@ -1422,13 +1448,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                                     const SizedBox(height: 10),
 
-                                    // Clean Thin-Circle Profile Tabs: Feed | Reels | Reposts | Saved | Private? | Drafts?
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 4),
-                                      child: Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                    // Clean Scrollable Profile Tabs: Feed | Reels | Songs | Photo Lab | Reposts | Saved? | Private? | Drafts?
+                                    SizedBox(
+                                      height: 54,
+                                      child: ListView(
+                                        scrollDirection: Axis.horizontal,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                         children: [
-                                          Expanded(
+                                          SizedBox(
+                                            width: 68,
                                             child: _ProfileTabButton(
                                               icon: Icons.grid_view_rounded,
                                               label: 'Feed',
@@ -1439,7 +1467,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               onTap: () => setState(() => _tab = 0),
                                             ),
                                           ),
-                                          Expanded(
+                                          SizedBox(
+                                            width: 68,
                                             child: _ProfileTabButton(
                                               icon: Icons.smart_display_outlined,
                                               label: 'Reels',
@@ -1450,7 +1479,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               onTap: () => setState(() => _tab = 1),
                                             ),
                                           ),
-                                          Expanded(
+                                          SizedBox(
+                                            width: 68,
+                                            child: _ProfileTabButton(
+                                              icon: Icons.music_note_rounded,
+                                              label: 'Songs',
+                                              active: activeTab == 6,
+                                              isDark: isDark,
+                                              fg: fg,
+                                              muted: muted,
+                                              onTap: () => setState(() => _tab = 6),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 78,
+                                            child: _ProfileTabButton(
+                                              icon: Icons.auto_awesome_mosaic_outlined,
+                                              label: 'Photo Lab',
+                                              active: activeTab == 7,
+                                              isDark: isDark,
+                                              fg: fg,
+                                              muted: muted,
+                                              onTap: () => setState(() => _tab = 7),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 72,
                                             child: _ProfileTabButton(
                                               icon: Icons.repeat_rounded,
                                               label: 'Reposts',
@@ -1462,7 +1516,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                             ),
                                           ),
                                           if (_isOwn)
-                                            Expanded(
+                                            SizedBox(
+                                              width: 68,
                                               child: _ProfileTabButton(
                                                 icon: Icons.bookmark_outline_rounded,
                                                 label: 'Saved',
@@ -1474,7 +1529,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               ),
                                             ),
                                           if (showPrivateTab)
-                                            Expanded(
+                                            SizedBox(
+                                              width: 68,
                                               child: _ProfileTabButton(
                                                 icon: Icons.lock_outline_rounded,
                                                 label: 'Private',
@@ -1486,7 +1542,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               ),
                                             ),
                                           if (showDraftsTab)
-                                            Expanded(
+                                            SizedBox(
+                                              width: 68,
                                               child: _ProfileTabButton(
                                                 icon: Icons.edit_note_rounded,
                                                 label: 'Drafts',
@@ -1667,6 +1724,122 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required List<ReelPost> publicReelPosts,
     required List<ReelPost> privatePosts,
   }) {
+    // Tab 6: User's uploaded Songs
+    if (activeTab == 6) {
+      if (_userSongs.isEmpty) {
+        return [
+          _EmptySliver(
+            icon: Icons.music_note_rounded,
+            message: _isOwn ? 'You have not uploaded any songs yet' : 'No songs uploaded yet',
+            muted: muted,
+          ),
+        ];
+      }
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+          sliver: SliverList.separated(
+            itemCount: _userSongs.length,
+            separatorBuilder: (_, __) => Divider(height: 1, color: divider),
+            itemBuilder: (_, idx) {
+              final song = _userSongs[idx];
+              return ValueListenableBuilder<String?>(
+                valueListenable: EnnvoAudioPlaybackService.instance.activeUrl,
+                builder: (_, activeUrl, __) => ValueListenableBuilder<bool>(
+                  valueListenable: EnnvoAudioPlaybackService.instance.isPlaying,
+                  builder: (_, playing, __) {
+                    final isThisPlaying = playing && activeUrl == song.previewUrl && song.previewUrl.isNotEmpty;
+                    return ListTile(
+                      contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: 50,
+                          height: 50,
+                          child: song.coverUrl.isNotEmpty
+                              ? EnnvoMediaImage(source: song.coverUrl, fit: BoxFit.cover, memCacheWidth: 160)
+                              : Container(
+                                  color: EnnvoColors.primaryBlue.withValues(alpha: 0.16),
+                                  child: const Icon(Icons.music_note_rounded, color: EnnvoColors.primaryBlue),
+                                ),
+                        ),
+                      ),
+                      title: Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: muted),
+                      ),
+                      subtitle: Text(
+                        '${song.title} · ${song.durationLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg),
+                      ),
+                      trailing: IconButton(
+                        onPressed: song.previewUrl.isNotEmpty
+                            ? () => EnnvoAudioPlaybackService.instance.playUrl(song.previewUrl, ownerId: 'profile_${song.id}')
+                            : null,
+                        icon: Icon(
+                          isThisPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
+                          color: EnnvoColors.primaryBlue,
+                          size: 32,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => SongLabScreen(
+                              currentUser: widget.currentUser,
+                              onOpenProfile: _openUserProfile,
+                              initialSongId: song.id,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ];
+    }
+
+    // Tab 7: User's Photo Lab uploads
+    if (activeTab == 7) {
+      if (_userPhotoLab.isEmpty) {
+        return [
+          _EmptySliver(
+            icon: Icons.auto_awesome_mosaic_outlined,
+            message: _isOwn ? 'No Photo Lab uploads yet' : 'No Photo Lab uploads yet',
+            muted: muted,
+          ),
+        ];
+      }
+      return [
+        SliverToBoxAdapter(
+          child: PhotoLabMasonryGrid(
+            items: _userPhotoLab,
+            showFooter: false,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 110),
+            onTapItem: (item) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => PhotoLabDetailScreen(
+                    item: item,
+                    currentUser: widget.currentUser,
+                    onOpenProfile: _openUserProfile,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ];
+    }
+
     // Tab 0: Clean 2-column Reel-box-style cards with visible captions (matches Search discovery feel)
     if (activeTab == 0) {
       if (publicFeedPosts.isEmpty) {
@@ -1868,6 +2041,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 for (final item in [
                   ('all', 'All'),
                   ('reels', 'Reels (${savedReels.length})'),
+                  ('photos', 'Photos (${_savedPhotoLab.length})'),
                   ('posts', 'Posts (${savedFeed.length})'),
                   ('songs', 'Songs (${_savedSongs.length})'),
                   ('stickers', 'Stickers (${_savedStickers.length})'),
@@ -2058,16 +2232,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required List<ReelPost> savedFeed,
   }) {
     final showReels = (_savedFilter == 'all' || _savedFilter == 'reels') && savedReels.isNotEmpty;
+    final showPhotos = (_savedFilter == 'all' || _savedFilter == 'photos') && _savedPhotoLab.isNotEmpty;
     final showPosts = (_savedFilter == 'all' || _savedFilter == 'posts') && savedFeed.isNotEmpty;
     final showSongs = (_savedFilter == 'all' || _savedFilter == 'songs') && _savedSongs.isNotEmpty;
     final showStickers = (_savedFilter == 'all' || _savedFilter == 'stickers') && _savedStickers.isNotEmpty;
     final showDrafts = (_savedFilter == 'all' || _savedFilter == 'drafts') && _drafts.isNotEmpty;
 
-    if (!showReels && !showPosts && !showSongs && !showStickers && !showDrafts) {
+    if (!showPhotos && !showReels && !showPosts && !showSongs && !showStickers && !showDrafts) {
       return [_EmptySliver(icon: Icons.bookmark_border_rounded, message: 'Nothing saved in this section yet', muted: muted)];
     }
 
     return [
+      if (showPhotos) ...[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Text(
+              'Saved Photos (Offline Ready)',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: fg),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: PhotoLabMasonryGrid(
+            items: _savedPhotoLab,
+            showFooter: true,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            onTapItem: (item) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => PhotoLabDetailScreen(
+                    item: item,
+                    currentUser: widget.currentUser,
+                    onOpenProfile: _openUserProfile,
+                  ),
+                ),
+              );
+            },
+            onLongPressItem: (item) async {
+              await PhotoLabService.instance.toggleSave(item, userId: widget.currentUser.uid);
+              _refreshLocalSaved();
+            },
+          ),
+        ),
+      ],
       if (showSongs) ...[
         SliverToBoxAdapter(
           child: Padding(

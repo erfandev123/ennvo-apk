@@ -34,6 +34,8 @@ class EnnvoAudioPlaybackService {
   final ValueNotifier<Duration> duration = ValueNotifier<Duration>(Duration.zero);
 
   String? _activeOwnerId;
+  bool? _lastLoopMode;
+  double? _lastVolume;
   int _playSeq = 0;
 
   String? get activeOwnerId => _activeOwnerId;
@@ -59,19 +61,23 @@ class EnnvoAudioPlaybackService {
 
     final seq = ++_playSeq;
     try {
-      await _player.stop();
-      if (seq != _playSeq) return;
       _activeOwnerId = ownerId;
       activeUrl.value = clean;
       position.value = Duration.zero;
-      await _player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.release);
-      if (seq != _playSeq) return;
-      await _player.setVolume(isMuted.value ? 0.0 : 1.0);
+      final targetVol = isMuted.value ? 0.0 : 1.0;
+      if (_lastLoopMode != loop) {
+        _lastLoopMode = loop;
+        unawaited(_player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.release));
+      }
+      if (_lastVolume != targetVol) {
+        _lastVolume = targetVol;
+        unawaited(_player.setVolume(targetVol));
+      }
       if (seq != _playSeq) return;
       if (clean.startsWith('http://') || clean.startsWith('https://')) {
-        await _player.play(UrlSource(clean));
+        await _player.play(UrlSource(clean), mode: PlayerMode.mediaPlayer);
       } else {
-        await _player.play(DeviceFileSource(clean));
+        await _player.play(DeviceFileSource(clean), mode: PlayerMode.mediaPlayer);
       }
       if (seq != _playSeq) {
         await _player.stop();

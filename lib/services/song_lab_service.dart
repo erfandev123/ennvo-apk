@@ -107,7 +107,8 @@ class SongLabService {
     required String audioUrl,
     String coverUrl = '',
     String category = 'Music',
-    String durationLabel = '0:30',
+    String durationLabel = '0:00',
+    int durationSeconds = 0,
     bool allowRemix = true,
   }) async {
     if (author.isDemo || audioUrl.trim().isEmpty) return null;
@@ -120,7 +121,8 @@ class SongLabService {
       'artist': cleanArtist,
       'coverUrl': resolvedCover,
       'previewUrl': audioUrl.trim(),
-      'durationLabel': durationLabel,
+      'durationLabel': durationSeconds > 0 ? formatSongDuration(durationSeconds) : durationLabel,
+      if (durationSeconds > 0) 'durationSeconds': durationSeconds,
       'authorId': author.uid,
       'authorName': author.name,
       'authorUsername': author.username,
@@ -358,5 +360,43 @@ class SongLabService {
         'usesCount': FieldValue.increment(1),
       }, SetOptions(merge: true));
     } catch (_) {}
+  }
+
+  Future<void> updateSongDuration(String songId, int durationSeconds) async {
+    if (songId.isEmpty || songId.startsWith('ennvo-song-') || durationSeconds <= 0) return;
+    try {
+      await _db.collection('songs').doc(songId).update({
+        'durationSeconds': durationSeconds,
+        'durationLabel': formatSongDuration(durationSeconds),
+      });
+    } catch (_) {}
+  }
+
+  Future<List<EnnvoSongTrack>> fetchUserSongs(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return const [];
+    try {
+      final snap = await _db
+          .collection('songs')
+          .where('authorId', isEqualTo: uid)
+          .orderBy('createdAt', descending: true)
+          .limit(60)
+          .get()
+          .timeout(const Duration(seconds: 6));
+      return snap.docs.map(EnnvoSongTrack.fromDoc).toList();
+    } catch (_) {
+      try {
+        final fallback = await _db
+            .collection('songs')
+            .where('authorId', isEqualTo: uid)
+            .limit(60)
+            .get();
+        final list = fallback.docs.map(EnnvoSongTrack.fromDoc).toList()
+          ..sort((a, b) => (b.createdAt?.millisecondsSinceEpoch ?? 0)
+              .compareTo(a.createdAt?.millisecondsSinceEpoch ?? 0));
+        return list;
+      } catch (_) {
+        return const [];
+      }
+    }
   }
 }

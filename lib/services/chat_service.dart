@@ -22,6 +22,9 @@ class ChatService {
   final ValueNotifier<Set<String>> clearedUnreadConvIds = ValueNotifier<Set<String>>(const {});
   final Map<String, int> _clearedConvAtMs = {};
   final Map<String, List<ChatMessage>> _memoryMsgCache = {};
+  final Map<String, Timer> _saveCacheTimers = {};
+  final Map<String, int> _lastPreloadAtMs = {};
+  final Set<String> _preloadInFlight = {};
 
   List<ChatMessage> getCachedMessagesSync(String conversationId) {
     if (conversationId.isEmpty) return const [];
@@ -35,6 +38,12 @@ class ChatService {
     clearedActivityIds.value = const {};
     clearedUnreadConvIds.value = const {};
     _clearedConvAtMs.clear();
+    for (final t in _saveCacheTimers.values) {
+      t.cancel();
+    }
+    _saveCacheTimers.clear();
+    _lastPreloadAtMs.clear();
+    _preloadInFlight.clear();
     _memoryMsgCache.clear();
   }
 
@@ -232,16 +241,59 @@ class ChatService {
     return _memoryMsgCache[conversationId] ?? const [];
   }
 
-  Future<void> _saveCachedMessages(String conversationId, List<ChatMessage> msgs) async {
+  void _saveCachedMessages(String conversationId, List<ChatMessage> msgs) {
     if (conversationId.isEmpty || conversationId.startsWith('demo-')) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final trimmed = msgs.length > 60 ? msgs.sublist(msgs.length - 60) : msgs;
-      await prefs.setString(
-        'ennvo_cached_msgs_$conversationId',
-        jsonEncode(trimmed.map((m) => m.toCacheMap()).toList()),
+    _saveCacheTimers[conversationId]?.cancel();
+    _saveCacheTimers[conversationId] = Timer(const Duration(milliseconds: 650), () async {
+      _saveCacheTimers.remove(conversationId);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final trimmed = msgs.length > 60 ? msgs.sublist(msgs.length - 60) : msgs;
+        await prefs.setString(
+          'ennvo_cached_msgs_$conversationId',
+          jsonEncode(trimmed.map((m) => m.toCacheMap()).toList()),
+        );
+      } catch (_) {}
+    });
+  }
+
+  /// Warms the in-memory message cache for top conversations so opening a friend's
+  /// chat renders the newest incoming messages instantaneously on the first frame.
+  void preloadTopConversations(List<ChatConversation> convs) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final targets = convs
+        .where((c) => c.id.isNotEmpty && !c.id.startsWith('demo-'))
+        .take(8)
+        .toList();
+    for (final c in targets) {
+      final lastAt = _lastPreloadAtMs[c.id] ?? 0;
+      if (_preloadInFlight.contains(c.id)) continue;
+      // Always refresh if a newer message timestamp appeared or cache is older than 12s
+      final convUpdatedMs = c.updatedAt?.millisecondsSinceEpoch ?? 0;
+      if (lastAt > 0 && nowMs - lastAt < 12000 && convUpdatedMs <= lastAt) continue;
+      _preloadInFlight.add(c.id);
+      _lastPreloadAtMs[c.id] = nowMs;
+      unawaited(
+        _db
+            .collection('conversations')
+            .doc(c.id)
+            .collection('messages')
+            .orderBy('createdAt', descending: true)
+            .limit(40)
+            .get()
+            .then((snap) {
+          final list = sortChatMessagesAscending(
+            snap.docs.map(ChatMessage.fromDoc).toList(),
+          );
+          if (list.isNotEmpty) {
+            _memoryMsgCache[c.id] = list;
+            _saveCachedMessages(c.id, list);
+          }
+        }).catchError((_) {}).whenComplete(() {
+          _preloadInFlight.remove(c.id);
+        }),
       );
-    } catch (_) {}
+    }
   }
 
   Stream<List<ChatMessage>> subscribeMessages(String conversationId) {
@@ -415,6 +467,14 @@ class ChatService {
     String? postId,
     String? postPreviewText,
     String? postAuthorName,
+    String? songId,
+    String? songTitle,
+    String? songArtist,
+    String? songUrl,
+    String? photoLabId,
+    String? photoLabQuery,
+    String? photoLabVideoUrl,
+    bool photoLabIsVideo = false,
     StoryReplyPayload? storyReply,
     String? replyToId,
     String? replyToText,
@@ -423,7 +483,7 @@ class ChatService {
   }) async {
     if (conversationId.startsWith('demo-') || sender.isDemo) return;
     final clean = content.trim();
-    if (clean.isEmpty && mediaUrl == null && albumUrls.isEmpty && postId == null) return;
+    if (clean.isEmpty && mediaUrl == null && albumUrls.isEmpty && postId == null && songId == null && photoLabId == null) return;
 
     if (FirebaseAuth.instance.currentUser == null) {
       await AuthService.instance.ensureFirebaseAuthSession();
@@ -462,7 +522,11 @@ class ChatService {
                             ? 'Sent a video'
                             : type == 'image' || type == 'album'
                                 ? 'Sent a photo'
-                                : type == 'file'
+                                : type == 'song'
+                                    ? '🎵 Shared a song: ${songTitle ?? clean}'
+                                    : type == 'photolab'
+                                        ? '📷 Shared a photo'
+                                        : type == 'file'
                                     ? 'Sent file: ${fileName ?? 'Document'}'
                                     : clean;
 
@@ -496,6 +560,14 @@ class ChatService {
       if (postId != null) 'postId': postId,
       if (postPreviewText != null) 'postPreviewText': postPreviewText,
       if (postAuthorName != null) 'postAuthorName': postAuthorName,
+      if (songId != null) 'songId': songId,
+      if (songTitle != null) 'songTitle': songTitle,
+      if (songArtist != null) 'songArtist': songArtist,
+      if (songUrl != null) 'songUrl': songUrl,
+      if (photoLabId != null) 'photoLabId': photoLabId,
+      if (photoLabQuery != null) 'photoLabQuery': photoLabQuery,
+      if (photoLabVideoUrl != null) 'photoLabVideoUrl': photoLabVideoUrl,
+      if (photoLabIsVideo) 'photoLabIsVideo': true,
       if (storyReply != null) 'storyReply': storyReply.toMap(),
       if (replyToId != null) 'replyToId': replyToId,
       if (replyToText != null) 'replyToText': replyToText,
