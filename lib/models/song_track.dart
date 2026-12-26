@@ -25,6 +25,7 @@ class EnnvoSongTrack {
   final int commentsCount;
   final int usesCount;
   final bool allowRemix;
+  final String privacy;
   final String? sourcePostId;
   final String? sourcePostType;
   final DateTime? createdAt;
@@ -47,6 +48,7 @@ class EnnvoSongTrack {
     this.commentsCount = 0,
     this.usesCount = 0,
     this.allowRemix = true,
+    this.privacy = 'public',
     this.sourcePostId,
     this.sourcePostType,
     this.createdAt,
@@ -86,6 +88,7 @@ class EnnvoSongTrack {
       commentsCount: (map['commentsCount'] as num?)?.toInt() ?? 0,
       usesCount: (map['usesCount'] as num?)?.toInt() ?? 0,
       allowRemix: map['allowRemix'] != false,
+      privacy: (map['privacy'] ?? 'public').toString(),
       sourcePostId: map['sourcePostId']?.toString(),
       sourcePostType: map['sourcePostType']?.toString(),
       createdAt: _parseTs(map['createdAt']),
@@ -122,6 +125,7 @@ class EnnvoSongTrack {
       commentsCount: commentsCount ?? this.commentsCount,
       usesCount: usesCount ?? this.usesCount,
       allowRemix: allowRemix ?? this.allowRemix,
+      privacy: privacy,
       sourcePostId: sourcePostId,
       sourcePostType: sourcePostType,
       createdAt: createdAt,

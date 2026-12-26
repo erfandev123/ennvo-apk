@@ -18,6 +18,13 @@ import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_card.dart';
 import '../../widgets/feed_post_full_screen.dart';
+import '../../models/photo_lab_item.dart';
+import '../../models/song_track.dart';
+import '../../services/audio_playback_service.dart';
+import '../../services/photo_lab_service.dart';
+import '../../services/song_lab_service.dart';
+import '../music/song_lab_screen.dart';
+import '../photo_lab/photo_lab_screen.dart';
 import '../reels/reels_screen.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -58,12 +65,16 @@ class _SearchScreenState extends State<SearchScreen> {
   String _selectedTab = 'All';
   double? _radiusKm;
   bool _loading = true;
+  List<EnnvoSongTrack> _cachedSongs = const [];
+  List<PhotoLabItem> _cachedPhotos = const [];
   String? _focusedDiscoveryId;
   Timer? _focusEvalTimer;
 
   @override
   void initState() {
     super.initState();
+    SongLabService.instance.loadCachedSongs().then((s) { if (mounted) setState(() => _cachedSongs = s); });
+    PhotoLabService.instance.loadCachedHome().then((p) { if (mounted) setState(() => _cachedPhotos = p); });
     if (widget.initialQuery != null && widget.initialQuery!.trim().isNotEmpty) {
       _queryCtrl.text = widget.initialQuery!.trim();
     }
@@ -644,6 +655,108 @@ class _SearchScreenState extends State<SearchScreen> {
                                 ),
                               ),
                             ],
+                            Builder(
+                              builder: (_) {
+                                final q = _queryCtrl.text.trim().toLowerCase();
+                                if (q.isEmpty) return const SizedBox.shrink();
+                                final songHits = _cachedSongs
+                                    .where((s) =>
+                                        s.title.toLowerCase().contains(q) ||
+                                        s.artist.toLowerCase().contains(q) ||
+                                        s.category.toLowerCase().contains(q))
+                                    .take(5)
+                                    .toList();
+                                final photoHits = _cachedPhotos
+                                    .where((p) =>
+                                        p.title.toLowerCase().contains(q) ||
+                                        p.category.toLowerCase().contains(q))
+                                    .take(6)
+                                    .toList();
+                                if (songHits.isEmpty && photoHits.isEmpty) return const SizedBox.shrink();
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (songHits.isNotEmpty) ...[
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                                        child: Text('Songs from Song Lab', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
+                                      ),
+                                      for (final s in songHits)
+                                        ListTile(
+                                          leading: ClipRRect(
+                                            borderRadius: BorderRadius.circular(10),
+                                            child: SizedBox(
+                                              width: 44,
+                                              height: 44,
+                                              child: EnnvoMediaImage(source: s.coverUrl, fit: BoxFit.cover),
+                                            ),
+                                          ),
+                                          title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 14, fontWeight: FontWeight.w600)),
+                                          subtitle: Text(s.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: muted, fontSize: 12)),
+                                          trailing: IconButton(
+                                            icon: const Icon(Icons.play_circle_fill_rounded, color: EnnvoColors.primaryBlue),
+                                            onPressed: () => EnnvoAudioPlaybackService.instance.playUrl(s.previewUrl, ownerId: 'search_song_${s.id}'),
+                                          ),
+                                          onTap: () => Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => SongLabScreen(
+                                                currentUser: widget.currentUser,
+                                                initialSongId: s.id,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                    if (photoHits.isNotEmpty) ...[
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                                        child: Text('Photo Lab Picks', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
+                                      ),
+                                      SizedBox(
+                                        height: 124,
+                                        child: ListView.separated(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                                          scrollDirection: Axis.horizontal,
+                                          itemCount: photoHits.length,
+                                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                          itemBuilder: (_, idx) {
+                                            final p = photoHits[idx];
+                                            return GestureDetector(
+                                              onTap: () => Navigator.of(context).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) => PhotoLabScreen(currentUser: widget.currentUser),
+                                                ),
+                                              ),
+                                              child: ClipRRect(
+                                                borderRadius: BorderRadius.circular(14),
+                                                child: SizedBox(
+                                                  width: 96,
+                                                  height: 124,
+                                                  child: Stack(
+                                                    fit: StackFit.expand,
+                                                    children: [
+                                                      EnnvoMediaImage(source: p.imageUrl, fit: BoxFit.cover),
+                                                      if (p.isVideo)
+                                                        const Align(
+                                                          alignment: Alignment.topRight,
+                                                          child: Padding(
+                                                            padding: EdgeInsets.all(5),
+                                                            child: Icon(Icons.play_circle_filled_rounded, color: Colors.white, size: 18),
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                );
+                              },
+                            ),
                           ],
                         ],
                       ),

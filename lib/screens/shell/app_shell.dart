@@ -481,6 +481,16 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       _showDemoCreateAccountPrompt(idx == 2 ? 'send messages and chat with friends' : 'view and manage your profile');
       return;
     }
+    if (idx == 0 && _tabIndex == 0) {
+      final now = DateTime.now();
+      if (_lastHomeTapAt != null && now.difference(_lastHomeTapAt!) < const Duration(milliseconds: 520)) {
+        _lastHomeTapAt = null;
+        setState(() => _reelsRefreshNonce++);
+        return;
+      }
+      _lastHomeTapAt = now;
+      return;
+    }
     if (idx != _tabIndex) {
       setState(() {
         _mountedTabs.add(idx);
@@ -725,6 +735,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                       currentUser: _user,
                       isScreenVisible: _tabIndex == 0 && !_coveringRouteOpen && !_appInBackground,
                       hasFloatingGlassNav: isGlass && !hideBottomNav,
+                      refreshNonce: _reelsRefreshNonce,
                       onOpenSearch: _openSearch,
                       onOpenProfile: _openUserProfile,
                       onOpenSettings: _openSettings,

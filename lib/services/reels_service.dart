@@ -325,6 +325,7 @@ class ReelsService {
     String? commentId,
     String? parentId,
     String content = '',
+    String? docId,
   }) async {
     if (actor.isDemo || actor.uid.isEmpty) return;
     if (postId != null && (postId.startsWith('showcase-') || postId.startsWith('demo-'))) return;
@@ -349,7 +350,8 @@ class ReelsService {
 
       if (targetOwner.isEmpty || targetOwner == actor.uid || targetOwner.startsWith('demo-')) return;
 
-      await _db.collection('notifications').doc(targetOwner).collection('items').add({
+      final notifCol = _db.collection('notifications').doc(targetOwner).collection('items');
+      final notifPayload = <String, dynamic>{
         'type': type,
         'targetType': resolvedTargetType,
         'actorId': actor.uid,
@@ -363,66 +365,128 @@ class ReelsService {
         if (parentId != null && parentId.isNotEmpty) 'parentId': parentId,
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (docId != null && docId.isNotEmpty) {
+        await notifCol.doc(docId).set(notifPayload);
+      } else {
+        await notifCol.add(notifPayload);
+      }
     } catch (_) {}
   }
 
+  Future<void> _deleteActivityNotification({
+    required String postId,
+    required String docId,
+  }) async {
+    try {
+      final pDoc = await _db.collection('posts').doc(postId).get();
+      final ownerId = (pDoc.data()?['authorId'] ?? '').toString();
+      if (ownerId.isEmpty || ownerId.startsWith('demo-')) return;
+      await _db
+          .collection('notifications')
+          .doc(ownerId)
+          .collection('items')
+          .doc(docId)
+          .delete();
+    } catch (_) {}
+  }
+
+  /// Atomic 1-account = 1-like transaction preventing double counts & cleaning up Activity on unlike.
   Future<void> toggleLike({
     required String postId,
     required EnnvoUser user,
     required bool currentlyLiked,
   }) async {
-    if (user.isDemo || postId.startsWith('showcase-')) return;
+    if (user.isDemo || postId.startsWith('showcase-') || postId.startsWith('curated_') || postId.startsWith('pl_post_')) return;
     final likeRef = _db.collection('posts').doc(postId).collection('likes').doc(user.uid);
     final postRef = _db.collection('posts').doc(postId);
+    final notifId = 'like_${postId}_${user.uid}';
+    bool changed = false;
+
+    await _db.runTransaction((tx) async {
+      final likeSnap = await tx.get(likeRef);
+      final postSnap = await tx.get(postRef);
+      if (!postSnap.exists) return;
+      final currentCount = ((postSnap.data()?['likesCount']) as num?)?.toInt() ?? 0;
+
+      if (currentlyLiked) {
+        if (likeSnap.exists) {
+          tx.delete(likeRef);
+          tx.update(postRef, {'likesCount': currentCount > 0 ? currentCount - 1 : 0});
+          changed = true;
+        }
+      } else {
+        if (!likeSnap.exists) {
+          tx.set(likeRef, {
+            'createdAt': FieldValue.serverTimestamp(),
+            'userId': user.uid,
+            'userName': user.name,
+            'userAvatar': user.avatar,
+          });
+          tx.update(postRef, {'likesCount': currentCount + 1});
+          changed = true;
+        }
+      }
+    });
+
+    if (!changed) return;
     if (currentlyLiked) {
-      await likeRef.delete();
-      try {
-        await postRef.update({'likesCount': FieldValue.increment(-1)});
-      } catch (_) {}
+      unawaited(_deleteActivityNotification(postId: postId, docId: notifId));
     } else {
-      await likeRef.set({
-        'createdAt': FieldValue.serverTimestamp(),
-        'userId': user.uid,
-        'userName': user.name,
-        'userAvatar': user.avatar,
-      });
-      try {
-        await postRef.update({'likesCount': FieldValue.increment(1)});
-      } catch (_) {}
       unawaited(
         _emitActivityNotification(
           actor: user,
           type: 'like',
           postId: postId,
+          docId: notifId,
         ),
       );
     }
   }
 
+  /// Atomic 1-account = 1-favorite transaction preventing double counts & cleaning up Activity on unsave.
   Future<void> toggleSave({
     required String postId,
     required EnnvoUser user,
     required bool currentlySaved,
   }) async {
-    if (user.isDemo || postId.startsWith('showcase-')) return;
+    if (user.isDemo || postId.startsWith('showcase-') || postId.startsWith('curated_') || postId.startsWith('pl_post_')) return;
     final favRef = _db.collection('users').doc(user.uid).collection('favorites').doc(postId);
     final postRef = _db.collection('posts').doc(postId);
+    final notifId = 'save_${postId}_${user.uid}';
+    bool changed = false;
+
+    await _db.runTransaction((tx) async {
+      final favSnap = await tx.get(favRef);
+      final postSnap = await tx.get(postRef);
+      if (!postSnap.exists) return;
+      final currentCount = ((postSnap.data()?['favoritesCount']) as num?)?.toInt() ?? 0;
+
+      if (currentlySaved) {
+        if (favSnap.exists) {
+          tx.delete(favRef);
+          tx.update(postRef, {'favoritesCount': currentCount > 0 ? currentCount - 1 : 0});
+          changed = true;
+        }
+      } else {
+        if (!favSnap.exists) {
+          tx.set(favRef, {'createdAt': FieldValue.serverTimestamp()});
+          tx.update(postRef, {'favoritesCount': currentCount + 1});
+          changed = true;
+        }
+      }
+    });
+
+    if (!changed) return;
     if (currentlySaved) {
-      await favRef.delete();
-      try {
-        await postRef.update({'favoritesCount': FieldValue.increment(-1)});
-      } catch (_) {}
+      unawaited(_deleteActivityNotification(postId: postId, docId: notifId));
     } else {
-      await favRef.set({'createdAt': FieldValue.serverTimestamp()});
-      try {
-        await postRef.update({'favoritesCount': FieldValue.increment(1)});
-      } catch (_) {}
       unawaited(
         _emitActivityNotification(
           actor: user,
           type: 'save',
           postId: postId,
+          docId: notifId,
         ),
       );
     }
@@ -627,6 +691,7 @@ class ReelsService {
           targetId: addedRef.id,
           commentId: addedRef.id,
           content: preview,
+          docId: 'comment_${postId}_${addedRef.id}',
         );
       }
 
@@ -703,6 +768,12 @@ class ReelsService {
     try {
       await _db.collection('posts').doc(postId).update({'commentsCount': FieldValue.increment(-1)});
     } catch (_) {}
+    unawaited(
+      _deleteActivityNotification(
+        postId: postId,
+        docId: 'comment_${postId}_$commentId',
+      ),
+    );
   }
 
   Future<void> reportComment({

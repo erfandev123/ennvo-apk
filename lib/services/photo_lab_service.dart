@@ -44,26 +44,30 @@ class PhotoLabService {
 
   /// Curated aesthetic Pinterest-style seed queries so For You never looks random.
   static const List<String> _aestheticHomeSeeds = [
-    'aesthetic photography portrait',
-    'soft aesthetic wallpaper',
-    'golden hour photography',
-    'minimalist aesthetic photography',
-    'cozy aesthetic interior',
-    'korean street fashion aesthetic',
-    'dreamy ocean sunset photography',
-    'film photography aesthetic',
-    'modern architecture minimal',
-    'pastel sky clouds aesthetic',
+    'anime aesthetic wallpaper',
+    'dreamy aesthetic photography',
+    'bangladesh dhaka aesthetic sunset',
+    'india aesthetic photography',
+    'phonk dark edit aesthetic',
+    'soft dreamy sky wallpaper',
+    'anime edit dark aesthetic',
+    'minimalist aesthetic wallpaper',
+    'cinematic golden hour edit',
+    'neon night aesthetic edit',
+    'kawaii pastel anime art',
+    'vintage film photography mood',
   ];
 
   /// Real HLS video seed queries verified to return playable videos on ennvo-api.
   static const List<String> _videoHomeSeeds = [
-    'aesthetic video',
-    'nature video',
-    'reel aesthetic',
-    'cinematic video',
     'anime edit video',
-    'cat video',
+    'phonk edit video',
+    'aesthetic reel video',
+    'dreamy sunset video',
+    'bangladesh nature video',
+    'india cinematic video',
+    'dark aesthetic edit video',
+    'wallpaper live aesthetic',
   ];
 
   static const List<String> curatedTopics = [

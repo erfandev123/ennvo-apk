@@ -81,6 +81,7 @@ class AdminAppConfig {
   final List<AdminNoticeItem> notices;
   final List<AdminCuratedMedia> curatedFeedPosts;
   final List<AdminCuratedMedia> curatedStories;
+  final List<Map<String, dynamic>> approvedApiSongs;
 
   const AdminAppConfig({
     this.maintenanceMode = false,
@@ -94,6 +95,7 @@ class AdminAppConfig {
     this.notices = const <AdminNoticeItem>[],
     this.curatedFeedPosts = const <AdminCuratedMedia>[],
     this.curatedStories = const <AdminCuratedMedia>[],
+    this.approvedApiSongs = const <Map<String, dynamic>>[],
   });
 
   AdminAppConfig copyWith({
@@ -108,6 +110,7 @@ class AdminAppConfig {
     List<AdminNoticeItem>? notices,
     List<AdminCuratedMedia>? curatedFeedPosts,
     List<AdminCuratedMedia>? curatedStories,
+    List<Map<String, dynamic>>? approvedApiSongs,
   }) {
     return AdminAppConfig(
       maintenanceMode: maintenanceMode ?? this.maintenanceMode,
@@ -121,6 +124,7 @@ class AdminAppConfig {
       notices: notices ?? this.notices,
       curatedFeedPosts: curatedFeedPosts ?? this.curatedFeedPosts,
       curatedStories: curatedStories ?? this.curatedStories,
+      approvedApiSongs: approvedApiSongs ?? this.approvedApiSongs,
     );
   }
 }
@@ -141,6 +145,7 @@ class AdminConfigService {
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _flagsSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _noticesSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _curatedSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _songLabSub;
 
   Future<void> startListening() async {
     if (_listening) return;
@@ -220,6 +225,23 @@ class AdminConfigService {
           curatedStories: stories,
         );
       }, onError: (_) {});
+      _songLabSub = db.collection('appConfig').doc('songLab').snapshots().listen((snap) {
+        final data = snap.data();
+        if (data == null) return;
+        final raw = data['approvedTracks'] ?? data['curatedTracks'] ?? data['tracks'];
+        final out = <Map<String, dynamic>>[];
+        if (raw is List) {
+          for (final item in raw) {
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              if (map['enabled'] != false && map['approved'] != false) {
+                out.add(map);
+              }
+            }
+          }
+        }
+        config.value = config.value.copyWith(approvedApiSongs: out);
+      }, onError: (_) {});
     } catch (e) {
       debugPrint('[AdminConfig] Listener error: $e');
     }
@@ -251,6 +273,7 @@ class AdminConfigService {
     _flagsSub?.cancel();
     _noticesSub?.cancel();
     _curatedSub?.cancel();
+    _songLabSub?.cancel();
     _listening = false;
   }
 }

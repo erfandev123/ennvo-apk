@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/song_track.dart';
+import '../../services/admin_config_service.dart';
 import '../../services/app_prefs_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
@@ -54,8 +55,6 @@ class _SongLabScreenState extends State<SongLabScreen> {
   StreamSubscription<Set<String>>? _followingSub;
 
   List<EnnvoSongTrack> _songs = const [];
-  List<EnnvoSongTrack> _apiSongs = const [];
-  Timer? _apiSearchDebounce;
   Set<String> _followingIds = {};
   final Set<String> _likedSongIds = {};
   final Map<String, int> _likeDelta = {};
@@ -93,22 +92,39 @@ class _SongLabScreenState extends State<SongLabScreen> {
   }
 
   List<EnnvoSongTrack> _filteredSongs() {
+    final privacySafe = _songs.where((s) {
+      final isMine = s.authorId == widget.currentUser.uid;
+      if (isMine) return true;
+      if (s.privacy == 'only_me') return false;
+      if (s.privacy == 'friends') return _followingIds.contains(s.authorId);
+      return true;
+    }).toList();
     final local = filterAndSortSongLabTracks(
-      tracks: _songs,
+      tracks: privacySafe,
       tab: _tab,
       viewerId: widget.currentUser.uid,
       followingIds: _followingIds,
       query: _query,
     );
-    if (_query.trim().length < 2 || _apiSongs.isEmpty) return local;
+    // Online API songs only appear when approved & ticked in Admin Panel (`appConfig/songLab`)
+    final approvedRaw = AdminConfigService.instance.config.value.approvedApiSongs;
+    final q = _query.trim().toLowerCase();
+    final approvedTracks = approvedRaw
+        .map((m) => EnnvoSongTrack.fromMap(m))
+        .where((t) => t.previewUrl.isNotEmpty)
+        .where((t) =>
+            q.isEmpty ||
+            t.title.toLowerCase().contains(q) ||
+            t.artist.toLowerCase().contains(q) ||
+            t.category.toLowerCase().contains(q))
+        .toList();
     final seen = local.map((e) => e.id).toSet();
-    final extra = _apiSongs.where((e) => seen.add(e.id)).toList();
+    final extra = approvedTracks.where((e) => seen.add(e.id)).toList();
     return [...local, ...extra];
   }
 
   void _handleSearchChanged(String v) {
     setState(() => _query = v);
-    _apiSearchDebounce?.cancel();
     final clean = v.trim();
     if (clean.length < 2) {
       setState(() => _apiSongs = const []);
@@ -203,14 +219,26 @@ class _SongLabScreenState extends State<SongLabScreen> {
     final audio = EnnvoAudioPlaybackService.instance;
     final isSameActive = _playingSong?.id == song.id && audio.activeUrl.value == url;
     if (autoOnly && isSameActive && audio.isPlaying.value) return;
-
+    // Instant stop/play toggle — never wait on network/mute before responding
+    if (isSameActive && !autoOnly) {
+      if (audio.isPlaying.value) {
+        unawaited(audio.pause());
+      } else {
+        unawaited(audio.resume());
+      }
+      return;
+    }
     setState(() => _playingSong = song);
-    await audio.setMuted(false);
-    await audio.playUrl(
-      url,
-      loop: _reelsMode,
-      toggleIfSame: !autoOnly,
-      ownerId: 'song_lab_${song.id}',
+    if (audio.isMuted.value) {
+      unawaited(audio.setMuted(false));
+    }
+    unawaited(
+      audio.playUrl(
+        url,
+        loop: _reelsMode,
+        toggleIfSame: false,
+        ownerId: 'song_lab_${song.id}',
+      ),
     );
   }
 
@@ -633,7 +661,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
                         ? IconButton(
                             onPressed: () {
                               _searchCtrl.clear();
-                              setState(() { _query = ''; _apiSongs = const []; });
+                              setState(() => _query = '');
                             },
                             icon: Icon(Icons.close_rounded, size: 18, color: muted),
                           )
@@ -2216,6 +2244,8 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
 
   String _category = 'Music';
   bool _allowRemix = true;
+  String _privacy = 'public';
+  bool _previewPlaying = false;
   String? _audioPath;
   String _audioName = '';
   String? _coverPath;
@@ -2346,6 +2376,7 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
         durationSeconds: _durationSeconds,
         durationLabel: _durationSeconds > 0 ? formatSongDuration(_durationSeconds) : '0:00',
         allowRemix: _allowRemix,
+        privacy: _privacy,
       );
       if (mounted) Navigator.of(context).pop(songId);
     } catch (e) {
@@ -2526,10 +2557,52 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
                         ],
                       ),
                     ),
-                    Icon(Icons.chevron_right_rounded, color: muted),
+                    if (_audioPath != null)
+                      IconButton(
+                        tooltip: 'Preview audio',
+                        onPressed: () async {
+                          final audio = EnnvoAudioPlaybackService.instance;
+                          if (_previewPlaying) {
+                            await audio.pause();
+                            if (mounted) setState(() => _previewPlaying = false);
+                          } else {
+                            await audio.playUrl(_audioPath!, ownerId: 'upload_preview', toggleIfSame: false);
+                            if (mounted) setState(() => _previewPlaying = true);
+                          }
+                        },
+                        icon: Icon(
+                          _previewPlaying
+                              ? Icons.pause_circle_filled_rounded
+                              : Icons.play_circle_filled_rounded,
+                          color: EnnvoColors.primaryBlue,
+                          size: 32,
+                        ),
+                      )
+                    else
+                      Icon(Icons.chevron_right_rounded, color: muted),
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text('Privacy:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: muted)),
+                const SizedBox(width: 10),
+                for (final opt in const [
+                  ('public', 'Public'),
+                  ('friends', 'Friends'),
+                  ('only_me', 'Only Me'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                      selected: _privacy == opt.$1,
+                      onSelected: (_) => setState(() => _privacy = opt.$1),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 10),
             Row(

@@ -1,3 +1,4 @@
+import 'ennvo_security_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -301,7 +302,17 @@ class FeedService {
       currentCategory: category,
     );
 
+    final deepMeta = EnnvoSecurityService.instance.autoCategorize(
+      title: songTitle ?? '',
+      caption: cleanText,
+      mediaType: type,
+    );
     final docRef = await _db.collection('posts').add({
+      'autoCategory': deepMeta.category,
+      'autoTags': deepMeta.tags,
+      'keywords': deepMeta.tags,
+      'mediaKind': type,
+      'analyzedAt': FieldValue.serverTimestamp(),
       'authorId': user.uid,
       'authorName': user.name,
       'authorUsername': user.username,

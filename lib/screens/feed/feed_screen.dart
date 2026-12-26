@@ -270,10 +270,22 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     HapticFeedback.lightImpact();
     if (mounted) setState(() => _refreshing = true);
     try {
-      final fresh = await FeedService.instance.refreshFeedPosts();
+      final results = await Future.wait<dynamic>([
+        FeedService.instance.refreshFeedPosts(),
+        PhotoLabService.instance.fetchHome(cursor: '0', limit: 16, refresh: true),
+      ]);
+      final fresh = results[0] as List<ReelPost>;
+      final picksRes = results[1] as PhotoLabPageResult;
       if (mounted) {
         setState(() {
-          _posts = fresh.where((p) => p.type != 'reel').toList();
+          final shuffledPosts = List<ReelPost>.from(fresh.where((p) => p.type != 'reel'))..shuffle();
+          final shuffledStories = List<StoryItem>.from(_stories)..shuffle();
+          final shuffledPicks = List<PhotoLabItem>.from(picksRes.items)..shuffle();
+          _posts = shuffledPosts;
+          _stories = shuffledStories;
+          if (shuffledPicks.isNotEmpty) {
+            _aestheticPicks = shuffledPicks;
+          }
           _visibleCount = 8;
           _refreshing = false;
         });
@@ -337,7 +349,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       if (mounted && cached.isNotEmpty) {
         setState(() => _aestheticPicks = cached.take(10).toList());
       }
-      final res = await PhotoLabService.instance.fetchHome(limit: 12);
+      final res = await PhotoLabService.instance.fetchHome(limit: 16, media: 'all', refresh: true);
       if (mounted && res.items.isNotEmpty) {
         setState(() => _aestheticPicks = res.items.take(12).toList());
       }
@@ -469,12 +481,20 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     }
     final baseVisible = _rankedPostsCache;
     final fallbackPosts = _buildFallbackFeedPosts(adminCfg);
-    final allVisible = <ReelPost>[...baseVisible];
-    if (baseVisible.length < 5 && fallbackPosts.isNotEmpty) {
-      final seenIds = allVisible.map((p) => p.id).toSet();
-      for (final fp in fallbackPosts) {
-        if (seenIds.add(fp.id)) allVisible.add(fp);
+    final allVisible = <ReelPost>[];
+    final seenIds = <String>{};
+    var pickIdx = 0;
+    for (var i = 0; i < baseVisible.length; i++) {
+      final post = baseVisible[i];
+      if (seenIds.add(post.id)) allVisible.add(post);
+      if ((i + 1) % 3 == 0 && pickIdx < fallbackPosts.length) {
+        final pick = fallbackPosts[pickIdx++];
+        if (seenIds.add(pick.id)) allVisible.add(pick);
       }
+    }
+    while (pickIdx < fallbackPosts.length) {
+      final pick = fallbackPosts[pickIdx++];
+      if (seenIds.add(pick.id)) allVisible.add(pick);
     }
     final visiblePosts = allVisible.take(_visibleCount).toList();
 

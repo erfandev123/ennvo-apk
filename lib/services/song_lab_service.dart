@@ -114,6 +114,7 @@ class SongLabService {
     String durationLabel = '0:00',
     int durationSeconds = 0,
     bool allowRemix = true,
+    String privacy = 'public',
   }) async {
     if (author.isDemo || audioUrl.trim().isEmpty) return null;
     final cleanTitle = title.trim().isEmpty ? 'Original Song' : title.trim();
@@ -141,6 +142,7 @@ class SongLabService {
       'category': resolvedCategory,
       'tags': autoCat.tags,
       'allowRemix': allowRemix,
+      'privacy': privacy,
       'likesCount': 0,
       'commentsCount': 0,
       'usesCount': 0,
@@ -502,5 +504,18 @@ class SongLabService {
     } catch (_) {
       return const [];
     }
+  }
+
+  Future<void> deleteSong(String songId) async {
+    if (songId.isEmpty || songId.startsWith('ennvo-song-') || songId.startsWith('api_')) return;
+    await _db.collection('songs').doc(songId).delete();
+  }
+
+  Future<void> updateSongPrivacy(String songId, String privacy) async {
+    if (songId.isEmpty || songId.startsWith('ennvo-song-') || songId.startsWith('api_')) return;
+    await _db.collection('songs').doc(songId).set({
+      'privacy': privacy,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 }

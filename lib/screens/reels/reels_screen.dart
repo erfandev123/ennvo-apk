@@ -46,6 +46,7 @@ class ReelsScreen extends StatefulWidget {
   final String? highlightCommentId;
   final String? highlightParentId;
   final bool openRepostSheetOnLaunch;
+  final int refreshNonce;
 
   const ReelsScreen({
     super.key,
@@ -65,6 +66,7 @@ class ReelsScreen extends StatefulWidget {
     this.highlightCommentId,
     this.highlightParentId,
     this.openRepostSheetOnLaunch = false,
+    this.refreshNonce = 0,
   });
 
   @override
@@ -1662,7 +1664,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           child: ColoredBox(
                             color: Colors.black,
                             child: Padding(
-                              padding: EdgeInsets.only(bottom: _commentsOpen ? 0.0 : 44.0),
+                              padding: EdgeInsets.only(bottom: _commentsOpen ? 0.0 : 68.0),
                               child: Transform(
                               alignment: Alignment.center,
                               transform: Matrix4.identity()
@@ -1879,8 +1881,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                 children: [
                                   if (AppPrefsService.instance.reelStyle == 'tiktok') ...[
                                     SizedBox(
-                                      width: 54,
-                                      height: 60,
+                                      width: 60,
+                                      height: 66,
                                       child: Stack(
                                         clipBehavior: Clip.none,
                                         alignment: Alignment.topCenter,
@@ -1888,52 +1890,86 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                           GestureDetector(
                                             onTap: _openCreatorProfile,
                                             child: Container(
-                                              padding: const EdgeInsets.all(2.4),
+                                              padding: const EdgeInsets.all(2.6),
                                               decoration: BoxDecoration(
                                                 shape: BoxShape.circle,
-                                                gradient: LinearGradient(
+                                                gradient: SweepGradient(
                                                   colors: [
                                                     reelLikeColor(widget.reel.id),
-                                                    Colors.white,
                                                     reelFavoriteColor(widget.reel.id),
+                                                    const Color(0xFFEC4899),
+                                                    const Color(0xFF38BDF8),
+                                                    reelLikeColor(widget.reel.id),
                                                   ],
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
                                                 ),
-                                                boxShadow: const [
-                                                  BoxShadow(color: Colors.black45, blurRadius: 8),
-                                                ],
                                               ),
-                                              child: EnnvoAvatar(
-                                                imageUrl: creatorAvatar,
-                                                fallbackName: creatorName,
-                                                radius: 21,
-                                                ringColor: Colors.black,
-                                                ringWidth: 1.5,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(2.5),
+                                                decoration: const BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: Colors.transparent,
+                                                ),
+                                                child: EnnvoAvatar(
+                                                  imageUrl: creatorAvatar,
+                                                  fallbackName: creatorName,
+                                                  radius: 23.5,
+                                                  ringColor: Colors.transparent,
+                                                  ringWidth: 0,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                          if (!isOwn && !_following)
+                                          if (!isOwn)
                                             Positioned(
-                                              bottom: 2,
+                                              bottom: 1,
                                               child: GestureDetector(
                                                 onTap: _toggleFollow,
-                                                child: Container(
-                                                  width: 22,
-                                                  height: 22,
-                                                  decoration: BoxDecoration(
-                                                    color: reelLikeColor(widget.reel.id),
-                                                    shape: BoxShape.circle,
-                                                    border: Border.all(color: Colors.white, width: 1.5),
+                                                child: AnimatedScale(
+                                                  scale: _following ? 0.92 : 1.0,
+                                                  duration: const Duration(milliseconds: 220),
+                                                  curve: Curves.easeOutBack,
+                                                  child: AnimatedContainer(
+                                                    duration: const Duration(milliseconds: 220),
+                                                    curve: Curves.easeOutCubic,
+                                                    width: 22,
+                                                    height: 22,
+                                                    decoration: BoxDecoration(
+                                                      color: _following
+                                                          ? const Color(0xFF10B981)
+                                                          : Colors.white,
+                                                      shape: BoxShape.circle,
+                                                      boxShadow: const [
+                                                        BoxShadow(
+                                                          color: Colors.black38,
+                                                          blurRadius: 6,
+                                                          offset: Offset(0, 2),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    child: AnimatedSwitcher(
+                                                      duration: const Duration(milliseconds: 180),
+                                                      child: _following
+                                                          ? const Icon(
+                                                              Icons.check_rounded,
+                                                              key: ValueKey('f_yes'),
+                                                              color: Colors.white,
+                                                              size: 14,
+                                                            )
+                                                          : const Icon(
+                                                              Icons.add_rounded,
+                                                              key: ValueKey('f_no'),
+                                                              color: Colors.black,
+                                                              size: 15,
+                                                            ),
+                                                    ),
                                                   ),
-                                                  child: const Icon(Icons.add_rounded, color: Colors.white, size: 14),
                                                 ),
                                               ),
                                             ),
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(height: 8),
+                                    const SizedBox(height: 6),
                                   ],
                                   _ReelRailButton(
                                     onTap: _toggleLike,
@@ -1949,13 +1985,13 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                     ),
                                     label: formatCompactCount(_likesCount),
                                   ),
-                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 15),
                                   _ReelRailButton(
                                     onTap: _openComments,
                                     icon: const EnnvoIonChatIcon(size: 36, color: Colors.white),
                                     label: formatCompactCount(_commentsCount),
                                   ),
-                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 15),
                                   _ReelRailButton(
                                     onTap: _toggleSave,
                                     icon: AnimatedScale(
@@ -1970,23 +2006,25 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                     ),
                                     label: formatCompactCount(_savesCount),
                                   ),
-                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
-                                  _ReelRailButton(
-                                    onTap: _openRepostPrompt,
-                                    icon: EnnvoRepostIcon(
-                                      size: 29,
-                                      active: _reposted,
-                                      color: _reposted ? EnnvoColors.skyAccent : Colors.white,
+                                  if (AppPrefsService.instance.reelStyle != 'tiktok') ...[
+                                    const SizedBox(height: 15),
+                                    _ReelRailButton(
+                                      onTap: _openRepostPrompt,
+                                      icon: EnnvoRepostIcon(
+                                        size: 29,
+                                        active: _reposted,
+                                        color: _reposted ? EnnvoColors.skyAccent : Colors.white,
+                                      ),
+                                      label: formatCompactCount(_repostsCount),
                                     ),
-                                    label: formatCompactCount(_repostsCount),
-                                  ),
-                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
+                                  ],
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 15),
                                   _ReelRailButton(
                                     onTap: _openShare,
                                     icon: const EnnvoIonShareIcon(size: 29, color: Colors.white),
                                     label: 'Share',
                                   ),
-                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 10 : 14),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 14),
                                   GestureDetector(
                                     onTap: _openAudioSheet,
                                     child: AnimatedBuilder(
