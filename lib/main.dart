@@ -16,7 +16,6 @@ import 'services/local_push_notification_service.dart';
 import 'services/push_gateway_service.dart';
 import 'theme/ennvo_theme.dart';
 import 'utils/discovery_logic.dart';
-import 'widgets/ennvo_icons.dart';
 
 const String _kWelcomeSeenKey = 'ennvo_welcome_seen_v1';
 const String _kLastTabIndexKey = 'ennvo_last_tab_index_v1';
