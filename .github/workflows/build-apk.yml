@@ -328,17 +328,13 @@ jobs:
             if (!manifest.includes("FLUTTER_NOTIFICATION_CLICK")) {
               manifest = manifest.replace(
                 "</activity>",
-                `            <intent-filter>
-                <action android:name="FLUTTER_NOTIFICATION_CLICK"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-            </intent-filter>
-        </activity>`
+                "            <intent-filter>\n                <action android:name=\"FLUTTER_NOTIFICATION_CLICK\"/>\n                <category android:name=\"android.intent.category.DEFAULT\"/>\n            </intent-filter>\n        </activity>"
               );
             }
-            if (!manifest.includes('android:launchMode="singleTop"') && manifest.includes(".MainActivity")) {
+            if (!manifest.includes("android:launchMode=") && manifest.includes(".MainActivity")) {
               manifest = manifest.replace(
                 /android:name="\.MainActivity"/,
-                'android:name=".MainActivity" android:launchMode="singleTop"'
+                "android:name=\".MainActivity\" android:launchMode=\"singleTop\""
               );
             }
             fs.writeFileSync(manifestPath, manifest);
