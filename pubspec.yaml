@@ -1,7 +1,7 @@
 name: ennvo_app
 description: "Ennvo - High-speed Android social app for Reels, Stories, Feed & Chat."
 publish_to: "none"
-version: 2.20.0+25
+version: 2.21.0+26
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

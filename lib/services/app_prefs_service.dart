@@ -22,6 +22,8 @@ class AppPrefsService {
   static const String prefLanguage = 'ennvo_language_v1';
   static const String prefReduceMotion = 'ennvo_reduce_motion_v1';
   static const String prefSensitiveFilter = 'ennvo_sensitive_filter_v1';
+  static const String prefReelStyle = 'ennvo_reel_style_v1';
+  static const String prefBackgroundSongPlay = 'ennvo_bg_song_play_v1';
 
   final ValueNotifier<int> version = ValueNotifier<int>(0);
 
@@ -40,6 +42,8 @@ class AppPrefsService {
   String language = 'English';
   bool reduceMotion = false;
   bool sensitiveFilter = true;
+  String reelStyle = 'classic'; // 'classic' | 'tiktok'
+  bool backgroundSongPlay = true;
 
   void _resetDefaults() {
     readReceipts = true;
@@ -56,6 +60,8 @@ class AppPrefsService {
     language = 'English';
     reduceMotion = false;
     sensitiveFilter = true;
+    reelStyle = 'classic';
+    backgroundSongPlay = true;
   }
 
   bool _prefsLoaded = false;
@@ -84,6 +90,8 @@ class AppPrefsService {
       language = prefs.getString(prefLanguage) ?? 'English';
       reduceMotion = prefs.getBool(prefReduceMotion) ?? false;
       sensitiveFilter = prefs.getBool(prefSensitiveFilter) ?? true;
+      reelStyle = prefs.getString(prefReelStyle) ?? 'classic';
+      backgroundSongPlay = prefs.getBool(prefBackgroundSongPlay) ?? true;
       _prefsLoaded = true;
     } catch (_) {}
   }
@@ -111,6 +119,8 @@ class AppPrefsService {
     language = prefs.getString(prefLanguage) ?? 'English';
     reduceMotion = prefs.getBool(prefReduceMotion) ?? false;
     sensitiveFilter = prefs.getBool(prefSensitiveFilter) ?? true;
+    reelStyle = prefs.getString(prefReelStyle) ?? 'classic';
+    backgroundSongPlay = prefs.getBool(prefBackgroundSongPlay) ?? true;
     version.value++;
 
     if (!user.isDemo) {
@@ -136,6 +146,8 @@ class AppPrefsService {
         if (m[prefLanguage] is String) language = m[prefLanguage] as String;
         if (m[prefReduceMotion] is bool) reduceMotion = m[prefReduceMotion] as bool;
         if (m[prefSensitiveFilter] is bool) sensitiveFilter = m[prefSensitiveFilter] as bool;
+        if (m[prefReelStyle] is String) reelStyle = m[prefReelStyle] as String;
+        if (m[prefBackgroundSongPlay] is bool) backgroundSongPlay = m[prefBackgroundSongPlay] as bool;
         version.value++;
       } catch (_) {}
     }
@@ -165,6 +177,8 @@ class AppPrefsService {
         reduceMotion = value;
       case prefSensitiveFilter:
         sensitiveFilter = value;
+      case prefBackgroundSongPlay:
+        backgroundSongPlay = value;
     }
     version.value++;
     final prefs = await SharedPreferences.getInstance();
@@ -187,6 +201,8 @@ class AppPrefsService {
         whoCanComment = value;
       case prefLanguage:
         language = value;
+      case prefReelStyle:
+        reelStyle = value;
     }
     version.value++;
     final prefs = await SharedPreferences.getInstance();

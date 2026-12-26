@@ -10,6 +10,7 @@ import '../../services/media_upload_service.dart';
 import '../../services/push_gateway_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import 'community_guidelines_screen.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_pickers.dart';
@@ -1433,6 +1434,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                   ),
+                  Divider(height: 1, color: divider),
+                  ValueListenableBuilder<int>(
+                    valueListenable: AppPrefsService.instance.version,
+                    builder: (_, __, ___) {
+                      final reelStyle = AppPrefsService.instance.reelStyle;
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.video_settings_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Main Reel Page Style', style: TextStyle(fontSize: 14.5, color: fg)),
+                                      Text('Classic layout or TikTok right-rail profile ring', style: TextStyle(fontSize: 12, color: muted)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            SegmentedButton<String>(
+                              segments: const [
+                                ButtonSegment(value: 'classic', label: Text('Classic', style: TextStyle(fontSize: 12))),
+                                ButtonSegment(value: 'tiktok', label: Text('TikTok Style', style: TextStyle(fontSize: 12))),
+                              ],
+                              selected: {reelStyle},
+                              showSelectedIcon: false,
+                              onSelectionChanged: (s) => AppPrefsService.instance.setString(
+                                AppPrefsService.prefReelStyle,
+                                s.first,
+                                uid: _user.uid,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  Divider(height: 1, color: divider),
+                  ValueListenableBuilder<int>(
+                    valueListenable: AppPrefsService.instance.version,
+                    builder: (_, __, ___) {
+                      return SwitchListTile(
+                        secondary: const Icon(Icons.headphones_rounded, color: EnnvoColors.primaryBlue, size: 21),
+                        title: Text('Background Song Play', style: TextStyle(fontSize: 14.5, color: fg)),
+                        subtitle: Text('Keep songs playing when leaving Song Lab (auto-pauses on videos)', style: TextStyle(fontSize: 12, color: muted)),
+                        value: AppPrefsService.instance.backgroundSongPlay,
+                        activeColor: EnnvoColors.primaryBlue,
+                        onChanged: (v) => AppPrefsService.instance.setBool(
+                          AppPrefsService.prefBackgroundSongPlay,
+                          v,
+                          uid: _user.uid,
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -1501,6 +1564,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   Divider(height: 1, color: divider),
                   ListTile(
+                    leading: const Icon(Icons.verified_user_outlined, color: EnnvoColors.primaryBlue, size: 21),
+                    title: Text('Community Guidelines', style: TextStyle(fontSize: 14.5, color: fg)),
+                    subtitle: Text('Safety, anti-bot & respectful community standards', style: TextStyle(fontSize: 12, color: muted)),
+                    trailing: Icon(Icons.chevron_right_rounded, color: muted),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const CommunityGuidelinesScreen()),
+                    ),
+                  ),
+                  Divider(height: 1, color: divider),
+                  ListTile(
                     leading: const Icon(Icons.privacy_tip_outlined, color: EnnvoColors.primaryBlue, size: 21),
                     title: Text('Privacy Policy', style: TextStyle(fontSize: 14.5, color: fg)),
                     trailing: Icon(Icons.chevron_right_rounded, color: muted),
@@ -1533,7 +1606,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text('App Version', style: TextStyle(fontSize: 14.5, color: fg)),
                     subtitle: Text('Ennvo Android Release Build', style: TextStyle(fontSize: 12.5, color: muted)),
                     trailing: Text(
-                      'v2.19.0 (Build 24)',
+                      'v2.21.0 (Build 26)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: muted),
                     ),
                   ),

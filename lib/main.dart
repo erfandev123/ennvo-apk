@@ -10,6 +10,8 @@ import 'models/ennvo_user.dart';
 import 'screens/auth/auth_screen.dart';
 import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
+import 'services/ennvo_security_service.dart';
+import 'services/photo_lab_service.dart';
 import 'services/local_push_notification_service.dart';
 import 'services/push_gateway_service.dart';
 import 'theme/ennvo_theme.dart';
@@ -23,6 +25,7 @@ final RouteObserver<PageRoute<dynamic>> ennvoRouteObserver = RouteObserver<PageR
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  EnnvoSecurityService.installCrashShield();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(ennvoSystemOverlayStyle(isDarkSurface: true));
 
@@ -46,6 +49,7 @@ Future<void> main() async {
   final cachedUser = await AuthService.instance.getCachedUser();
   if (cachedUser != null && !cachedUser.isDemo) {
     unawaited(AuthService.instance.ensureFirebaseAuthSession());
+    unawaited(PhotoLabService.instance.syncAffinityFromCloud(cachedUser.uid));
   }
   final isDark = prefs.getBool('ennvo_dark_mode') ?? false;
   final navStyle = prefs.getString('ennvo_nav_style') ?? 'classic';

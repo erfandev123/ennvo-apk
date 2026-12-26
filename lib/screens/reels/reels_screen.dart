@@ -8,6 +8,8 @@ import 'package:video_player/video_player.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../services/app_prefs_service.dart';
+import '../../services/audio_playback_service.dart';
+import '../../utils/reel_colors.dart';
 import '../../services/feed_service.dart';
 import '../../services/offline_media_cache_service.dart';
 import '../../services/reels_service.dart';
@@ -941,6 +943,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
         if (!allowAutoplay) _pausedByUser = true;
       });
       if (widget.isActive && !_pausedByUser && allowAutoplay) {
+        await EnnvoAudioPlaybackService.instance.pauseForVideoPlayback();
         await ctrl.play();
         _discController.repeat();
       }
@@ -1001,7 +1004,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
       }
       if (oldWidget.isActive != widget.isActive) {
         if (widget.isActive && !_pausedByUser && AppPrefsService.instance.autoplayMedia) {
-          ctrl.play();
+          unawaited(EnnvoAudioPlaybackService.instance.pauseForVideoPlayback());
+      ctrl.play();
           _discController.repeat();
         } else {
           ctrl.pause();
@@ -1866,13 +1870,71 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                         ignoring: _isSpeedBoost || _isPinchZooming,
                         child: Stack(
                           children: [
-                            // Right Action Rail (Heart, Comment, Bookmark, Repost, Share, Audio Disc — NO fullscreen)
+                            // Right Action Rail (supports Classic & TikTok Style + Multi-color Like/Favorite)
                             Positioned(
                               right: 10,
                               bottom: bottomClearance,
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (AppPrefsService.instance.reelStyle == 'tiktok') ...[
+                                    SizedBox(
+                                      width: 54,
+                                      height: 60,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        alignment: Alignment.topCenter,
+                                        children: [
+                                          GestureDetector(
+                                            onTap: _openCreatorProfile,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(2.4),
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    reelLikeColor(widget.reel.id),
+                                                    Colors.white,
+                                                    reelFavoriteColor(widget.reel.id),
+                                                  ],
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                ),
+                                                boxShadow: const [
+                                                  BoxShadow(color: Colors.black45, blurRadius: 8),
+                                                ],
+                                              ),
+                                              child: EnnvoAvatar(
+                                                imageUrl: creatorAvatar,
+                                                fallbackName: creatorName,
+                                                radius: 21,
+                                                ringColor: Colors.black,
+                                                ringWidth: 1.5,
+                                              ),
+                                            ),
+                                          ),
+                                          if (!isOwn && !_following)
+                                            Positioned(
+                                              bottom: 2,
+                                              child: GestureDetector(
+                                                onTap: _toggleFollow,
+                                                child: Container(
+                                                  width: 22,
+                                                  height: 22,
+                                                  decoration: BoxDecoration(
+                                                    color: reelLikeColor(widget.reel.id),
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(color: Colors.white, width: 1.5),
+                                                  ),
+                                                  child: const Icon(Icons.add_rounded, color: Colors.white, size: 14),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
                                   _ReelRailButton(
                                     onTap: _toggleLike,
                                     icon: AnimatedScale(
@@ -1882,18 +1944,18 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                       child: EnnvoHeartIcon(
                                         size: 31,
                                         filled: _liked,
-                                        color: _liked ? EnnvoColors.primaryBlue : Colors.white,
+                                        color: _liked ? reelLikeColor(widget.reel.id) : Colors.white,
                                       ),
                                     ),
                                     label: formatCompactCount(_likesCount),
                                   ),
-                                  const SizedBox(height: 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
                                   _ReelRailButton(
                                     onTap: _openComments,
-                                    icon: const EnnvoIonChatIcon(size: 37, color: Colors.white),
+                                    icon: const EnnvoIonChatIcon(size: 36, color: Colors.white),
                                     label: formatCompactCount(_commentsCount),
                                   ),
-                                  const SizedBox(height: 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
                                   _ReelRailButton(
                                     onTap: _toggleSave,
                                     icon: AnimatedScale(
@@ -1903,28 +1965,28 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                       child: EnnvoBookmarkIcon(
                                         size: 29,
                                         filled: _saved,
-                                        color: _saved ? EnnvoColors.goldBookmark : Colors.white,
+                                        color: _saved ? reelFavoriteColor(widget.reel.id) : Colors.white,
                                       ),
                                     ),
                                     label: formatCompactCount(_savesCount),
                                   ),
-                                  const SizedBox(height: 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
                                   _ReelRailButton(
                                     onTap: _openRepostPrompt,
                                     icon: EnnvoRepostIcon(
-                                      size: 29.5,
+                                      size: 29,
                                       active: _reposted,
                                       color: _reposted ? EnnvoColors.skyAccent : Colors.white,
                                     ),
                                     label: formatCompactCount(_repostsCount),
                                   ),
-                                  const SizedBox(height: 15),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 11 : 15),
                                   _ReelRailButton(
                                     onTap: _openShare,
-                                    icon: const EnnvoIonShareIcon(size: 29.5, color: Colors.white),
+                                    icon: const EnnvoIonShareIcon(size: 29, color: Colors.white),
                                     label: 'Share',
                                   ),
-                                  const SizedBox(height: 14),
+                                  SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 10 : 14),
                                   GestureDetector(
                                     onTap: _openAudioSheet,
                                     child: AnimatedBuilder(
@@ -2018,17 +2080,19 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   ],
                                   Row(
                                     children: [
-                                      GestureDetector(
-                                        onTap: _openCreatorProfile,
-                                        child: EnnvoAvatar(
-                                          imageUrl: creatorAvatar,
-                                          fallbackName: creatorName,
-                                          radius: 19,
-                                          ringColor: Colors.white.withValues(alpha: 0.8),
-                                          ringWidth: 1.5,
+                                      if (AppPrefsService.instance.reelStyle != 'tiktok') ...[
+                                        GestureDetector(
+                                          onTap: _openCreatorProfile,
+                                          child: EnnvoAvatar(
+                                            imageUrl: creatorAvatar,
+                                            fallbackName: creatorName,
+                                            radius: 19,
+                                            ringColor: Colors.white.withValues(alpha: 0.8),
+                                            ringWidth: 1.5,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 9),
+                                        const SizedBox(width: 9),
+                                      ],
                                       Flexible(
                                         child: GestureDetector(
                                           onTap: _openCreatorProfile,
@@ -2058,7 +2122,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                           ),
                                         ),
                                       ),
-                                      if (!isOwn) ...[
+                                      if (!isOwn && AppPrefsService.instance.reelStyle != 'tiktok') ...[
                                         const SizedBox(width: 9),
                                         GestureDetector(
                                           onTap: _toggleFollow,

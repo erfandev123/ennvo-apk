@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../models/chat_models.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/song_track.dart';
+import '../../services/app_prefs_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/media_upload_service.dart';
@@ -53,6 +54,8 @@ class _SongLabScreenState extends State<SongLabScreen> {
   StreamSubscription<Set<String>>? _followingSub;
 
   List<EnnvoSongTrack> _songs = const [];
+  List<EnnvoSongTrack> _apiSongs = const [];
+  Timer? _apiSearchDebounce;
   Set<String> _followingIds = {};
   final Set<String> _likedSongIds = {};
   final Map<String, int> _likeDelta = {};
@@ -67,9 +70,17 @@ class _SongLabScreenState extends State<SongLabScreen> {
   @override
   void initState() {
     super.initState();
+    SongLabService.instance.loadCachedSongs().then((cached) {
+      if (mounted && _songs.isEmpty && cached.isNotEmpty) {
+        setState(() => _songs = cached);
+      }
+    });
     _songsSub = SongLabService.instance.subscribeSongs().listen((list) {
       if (!mounted) return;
       setState(() => _songs = list);
+      if (list.isNotEmpty) {
+        unawaited(SongLabService.instance.saveCachedSongs(list));
+      }
       _hydrateLikes(list);
       _maybeHandleInitialTarget(list);
     }, onError: (_) {});
@@ -81,13 +92,34 @@ class _SongLabScreenState extends State<SongLabScreen> {
     }, onError: (_) {});
   }
 
-  List<EnnvoSongTrack> _filteredSongs() => filterAndSortSongLabTracks(
-        tracks: _songs,
-        tab: _tab,
-        viewerId: widget.currentUser.uid,
-        followingIds: _followingIds,
-        query: _query,
-      );
+  List<EnnvoSongTrack> _filteredSongs() {
+    final local = filterAndSortSongLabTracks(
+      tracks: _songs,
+      tab: _tab,
+      viewerId: widget.currentUser.uid,
+      followingIds: _followingIds,
+      query: _query,
+    );
+    if (_query.trim().length < 2 || _apiSongs.isEmpty) return local;
+    final seen = local.map((e) => e.id).toSet();
+    final extra = _apiSongs.where((e) => seen.add(e.id)).toList();
+    return [...local, ...extra];
+  }
+
+  void _handleSearchChanged(String v) {
+    setState(() => _query = v);
+    _apiSearchDebounce?.cancel();
+    final clean = v.trim();
+    if (clean.length < 2) {
+      setState(() => _apiSongs = const []);
+      return;
+    }
+    _apiSearchDebounce = Timer(const Duration(milliseconds: 350), () async {
+      final hits = await SongLabService.instance.searchExternalSongs(clean, limit: 15);
+      if (!mounted || _query.trim() != clean) return;
+      setState(() => _apiSongs = hits);
+    });
+  }
 
   Future<void> _hydrateLikes(List<EnnvoSongTrack> list) async {
     if (widget.currentUser.isDemo || widget.currentUser.uid.isEmpty) return;
@@ -140,7 +172,10 @@ class _SongLabScreenState extends State<SongLabScreen> {
 
   @override
   void dispose() {
-    EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('song_lab_');
+    _apiSearchDebounce?.cancel();
+    if (!AppPrefsService.instance.backgroundSongPlay) {
+      EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('song_lab_');
+    }
     _songsSub?.cancel();
     _followingSub?.cancel();
     _reelPageCtrl.dispose();
@@ -526,6 +561,47 @@ class _SongLabScreenState extends State<SongLabScreen> {
                       onSelect: (reels) => _switchMode(reels),
                     ),
                     const Spacer(),
+                    ValueListenableBuilder<int>(
+                      valueListenable: AppPrefsService.instance.version,
+                      builder: (_, __, ___) {
+                        final bgOn = AppPrefsService.instance.backgroundSongPlay;
+                        return GestureDetector(
+                          onTap: () async {
+                            await AppPrefsService.instance.setBool(
+                              AppPrefsService.prefBackgroundSongPlay,
+                              !bgOn,
+                              uid: widget.currentUser.uid,
+                            );
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(!bgOn
+                                    ? 'Background play ON (auto-pauses on videos)'
+                                    : 'Background play OFF'),
+                                duration: const Duration(seconds: 2),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            margin: const EdgeInsets.only(right: 8),
+                            decoration: BoxDecoration(
+                              color: bgOn
+                                  ? EnnvoColors.primaryBlue.withValues(alpha: 0.16)
+                                  : chipBg,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              bgOn ? Icons.headphones_rounded : Icons.headset_off_rounded,
+                              size: 19,
+                              color: bgOn ? EnnvoColors.primaryBlue : muted,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     GestureDetector(
                       onTap: _openPostSongSheet,
                       child: Container(
@@ -547,7 +623,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
                 child: TextField(
                   controller: _searchCtrl,
-                  onChanged: (v) => setState(() => _query = v),
+                  onChanged: _handleSearchChanged,
                   style: TextStyle(fontSize: 14, color: fg),
                   decoration: InputDecoration(
                     hintText: 'Search songs, artists, or moods...',
@@ -557,7 +633,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
                         ? IconButton(
                             onPressed: () {
                               _searchCtrl.clear();
-                              setState(() => _query = '');
+                              setState(() { _query = ''; _apiSongs = const []; });
                             },
                             icon: Icon(Icons.close_rounded, size: 18, color: muted),
                           )

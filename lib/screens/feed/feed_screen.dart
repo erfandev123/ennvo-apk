@@ -6,7 +6,10 @@ import '../../main.dart';
 import '../../models/ennvo_user.dart';
 import '../../models/reel_post.dart';
 import '../../models/story_item.dart';
+import '../../models/photo_lab_item.dart';
+import '../../services/admin_config_service.dart';
 import '../../services/app_prefs_service.dart';
+import '../../services/photo_lab_service.dart';
 import '../../services/audio_playback_service.dart';
 import '../../services/feed_service.dart';
 import '../../services/offline_media_cache_service.dart';
@@ -53,6 +56,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   StreamSubscription<List<ReelPost>>? _postsSub;
+  List<PhotoLabItem> _aestheticPicks = const [];
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<Set<String>>? _followingSub;
 
@@ -72,6 +76,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   @override
   void initState() {
     super.initState();
+    unawaited(_loadAestheticPicks());
     _scrollCtrl.addListener(_onScroll);
     _init();
   }
@@ -326,6 +331,95 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     );
   }
 
+  Future<void> _loadAestheticPicks() async {
+    try {
+      final cached = await PhotoLabService.instance.loadCachedHome();
+      if (mounted && cached.isNotEmpty) {
+        setState(() => _aestheticPicks = cached.take(10).toList());
+      }
+      final res = await PhotoLabService.instance.fetchHome(limit: 12);
+      if (mounted && res.items.isNotEmpty) {
+        setState(() => _aestheticPicks = res.items.take(12).toList());
+      }
+    } catch (_) {}
+  }
+
+  List<StoryItem> _buildFallbackStories(AdminAppConfig cfg) {
+    final curated = cfg.curatedStories;
+    if (curated.isNotEmpty) {
+      return curated
+          .take(8)
+          .map((c) => StoryItem(
+                id: 'curated_story_${c.id}',
+                authorId: 'ennvo_curated',
+                authorName: c.authorName,
+                authorAvatar: c.imageUrl,
+                mediaUrl: c.isVideo && c.videoUrl.isNotEmpty ? c.videoUrl : c.imageUrl,
+                mediaType: c.isVideo ? 'video' : 'image',
+                thumbnailUrl: c.imageUrl,
+                text: c.title,
+              ))
+          .toList();
+    }
+    return _aestheticPicks
+        .where((p) => p.imageUrl.isNotEmpty)
+        .take(6)
+        .map((p) => StoryItem(
+              id: 'pl_story_${p.id}',
+              authorId: 'ennvo_aesthetic',
+              authorName: p.title.isNotEmpty ? p.title.split(' ').take(2).join(' ') : 'Aesthetic',
+              authorAvatar: p.imageUrl,
+              mediaUrl: p.isVideo && p.videoUrl.isNotEmpty ? p.videoUrl : p.imageUrl,
+              mediaType: p.isVideo ? 'video' : 'image',
+              thumbnailUrl: p.imageUrl,
+              text: p.title,
+            ))
+        .toList();
+  }
+
+  List<ReelPost> _buildFallbackFeedPosts(AdminAppConfig cfg) {
+    final curated = cfg.curatedFeedPosts;
+    if (curated.isNotEmpty) {
+      return curated
+          .take(8)
+          .map((c) => ReelPost(
+                id: 'curated_post_${c.id}',
+                authorId: 'ennvo_curated',
+                authorName: c.authorName,
+                authorUsername: 'ennvo.picks',
+                authorAvatar: c.imageUrl,
+                authorVerified: true,
+                text: c.title,
+                media: <String>[c.isVideo && c.videoUrl.isNotEmpty ? c.videoUrl : c.imageUrl],
+                thumbnailUrl: c.imageUrl,
+                type: c.isVideo ? 'video' : 'photo',
+                category: c.category,
+                privacy: 'public',
+                createdAt: DateTime.now(),
+              ))
+          .toList();
+    }
+    return _aestheticPicks
+        .where((p) => p.imageUrl.isNotEmpty)
+        .take(6)
+        .map((p) => ReelPost(
+              id: 'pl_post_${p.id}',
+              authorId: 'ennvo_aesthetic',
+              authorName: 'Ennvo Aesthetic',
+              authorUsername: 'ennvo.aesthetic',
+              authorAvatar: p.imageUrl,
+              authorVerified: true,
+              text: p.title.isNotEmpty ? p.title : 'Aesthetic pick from Photo Lab',
+              media: <String>[p.isVideo && p.videoUrl.isNotEmpty ? p.videoUrl : p.imageUrl],
+              thumbnailUrl: p.imageUrl,
+              type: p.isVideo ? 'video' : 'photo',
+              category: p.category,
+              privacy: 'public',
+              createdAt: DateTime.now(),
+            ))
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -366,7 +460,22 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       );
       _rankedCacheSig = rankSig;
     }
-    final allVisible = _rankedPostsCache;
+    final adminCfg = AdminConfigService.instance.config.value;
+    if (visibleStories.length < 3) {
+      final existingStoryIds = visibleStories.map((s) => s.id).toSet();
+      for (final fs in _buildFallbackStories(adminCfg)) {
+        if (existingStoryIds.add(fs.id)) visibleStories.add(fs);
+      }
+    }
+    final baseVisible = _rankedPostsCache;
+    final fallbackPosts = _buildFallbackFeedPosts(adminCfg);
+    final allVisible = <ReelPost>[...baseVisible];
+    if (baseVisible.length < 5 && fallbackPosts.isNotEmpty) {
+      final seenIds = allVisible.map((p) => p.id).toSet();
+      for (final fp in fallbackPosts) {
+        if (seenIds.add(fp.id)) allVisible.add(fp);
+      }
+    }
     final visiblePosts = allVisible.take(_visibleCount).toList();
 
     return AnnotatedRegion<SystemUiOverlayStyle>(

@@ -276,6 +276,15 @@ class EnnvoAudioPlaybackService {
     await stop();
   }
 
+  /// Automatically pauses background Song Lab audio when a Reel or Feed video plays.
+  Future<void> pauseForVideoPlayback() async {
+    if (!isPlaying.value) return;
+    final owner = _activeOwnerId ?? '';
+    if (owner.startsWith('song_lab_') || owner.startsWith('chat_song_') || owner.startsWith('listen_together_')) {
+      await pause();
+    }
+  }
+
   Future<void> stopIfOwnerPrefix(String prefix) async {
     if (prefix.isEmpty || !(_activeOwnerId?.startsWith(prefix) ?? false)) return;
     await stop();

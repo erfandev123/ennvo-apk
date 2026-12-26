@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -32,6 +33,7 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/chat_song_picker_sheet.dart';
 import '../../widgets/ennvo_skeletons.dart';
 import '../../widgets/feed_post_full_screen.dart';
 import '../reels/reels_screen.dart';
@@ -79,6 +81,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   ChatMessage? _replyTo;
   bool _showAttachMenu = false;
+  String? _lastListenTrackUrl;
   bool _showStickerDrawer = false;
   String _stickerTab = 'live'; // 'live' | 'love' | 'fun' | 'reactions' | 'all' | 'saved'
   String _stickerQuery = '';
@@ -529,6 +532,142 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
     }
+  }
+
+  void _openChatSongPicker() {
+    setState(() => _showAttachMenu = false);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ChatSongPickerSheet(
+        conversationId: _conv.id,
+        currentUser: widget.currentUser,
+      ),
+    );
+  }
+
+  Widget _buildListenTogetherBanner({required bool isDark, required Color fg, required Color muted}) {
+    if (widget.currentUser.isDemo || _conv.id.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('conversations').doc(_conv.id).snapshots(),
+      builder: (context, snap) {
+        final data = snap.data?.data();
+        final raw = data?['listenSession'];
+        if (raw is! Map) return const SizedBox.shrink();
+        final session = Map<String, dynamic>.from(raw);
+        final audioUrl = (session['audioUrl'] ?? '').toString().trim();
+        final title = (session['title'] ?? 'Song').toString();
+        final artist = (session['artist'] ?? '').toString();
+        final hostUid = (session['hostUid'] ?? '').toString();
+        final hostName = (session['hostName'] ?? 'Friend').toString();
+        final isPlaying = session['isPlaying'] == true;
+        final acceptedRaw = session['acceptedBy'];
+        final accepted = acceptedRaw is List
+            ? acceptedRaw.map((e) => e.toString()).toSet()
+            : <String>{};
+        if (audioUrl.isEmpty || !isPlaying) return const SizedBox.shrink();
+
+        final myUid = widget.currentUser.uid;
+        final isHost = hostUid == myUid;
+        final hasAccepted = isHost || accepted.contains(myUid);
+
+        if (hasAccepted && !isHost && _lastListenTrackUrl != audioUrl) {
+          _lastListenTrackUrl = audioUrl;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            EnnvoAudioPlaybackService.instance.playUrl(
+              audioUrl,
+              ownerId: 'listen_together_${session['songId'] ?? 'live'}',
+              toggleIfSame: false,
+            );
+          });
+        }
+
+        return Container(
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E1B2E) : const Color(0xFFFDF2F8),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFEC4899).withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.graphic_eq_rounded, color: Color(0xFFEC4899), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      hasAccepted ? 'Listening together: $title' : '$hostName invited you to listen',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    if (artist.isNotEmpty)
+                      Text(
+                        hasAccepted ? artist : '$title • $artist',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: muted, fontSize: 11.2),
+                      ),
+                  ],
+                ),
+              ),
+              if (!hasAccepted) ...[
+                TextButton(
+                  onPressed: () {
+                    FirebaseFirestore.instance
+                        .collection('conversations')
+                        .doc(_conv.id)
+                        .set({
+                      'listenSession': {
+                        ...session,
+                        'status': 'active',
+                        'acceptedBy': FieldValue.arrayUnion(<String>[myUid]),
+                      },
+                    }, SetOptions(merge: true)).catchError((_) {});
+                    _lastListenTrackUrl = audioUrl;
+                    EnnvoAudioPlaybackService.instance.playUrl(
+                      audioUrl,
+                      ownerId: 'listen_together_${session['songId'] ?? 'live'}',
+                      toggleIfSame: false,
+                    );
+                  },
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFEC4899),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    minimumSize: Size.zero,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Join', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                ),
+              ],
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                onPressed: () {
+                  _lastListenTrackUrl = null;
+                  EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('listen_together_');
+                  FirebaseFirestore.instance
+                      .collection('conversations')
+                      .doc(_conv.id)
+                      .set({
+                    'listenSession': FieldValue.delete(),
+                  }, SetOptions(merge: true)).catchError((_) {});
+                },
+                icon: Icon(Icons.close_rounded, color: muted, size: 18),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _pickPhotosFromGallery() async {
@@ -1297,6 +1436,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
             Column(
               children: [
+                _buildListenTogetherBanner(isDark: isDark, fg: fg, muted: muted),
                 Expanded(
                   child: StreamBuilder<List<ChatMessage>>(
                     stream: _messagesStream,
@@ -2042,11 +2182,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                       onTap: _pickDocumentOrFile,
                                     ),
                                     _AttachTile(
-                                      icon: Icons.description_rounded,
-                                      color: const Color(0xFFF59E0B),
-                                      label: 'Document',
+                                      icon: Icons.music_note_rounded,
+                                      color: const Color(0xFFEC4899),
+                                      label: 'Song',
                                       fg: fg,
-                                      onTap: _pickDocumentOrFile,
+                                      onTap: _openChatSongPicker,
                                     ),
                                   ],
                                 ),

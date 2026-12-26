@@ -96,6 +96,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
       }
     });
     InAppNotificationService.instance.startForUser(_user);
+    unawaited(AdminConfigService.instance.startListening());
     LocalPushNotificationService.instance.tappedPayload.addListener(_onLocalNotificationTapped);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onLocalNotificationTapped());
   }
@@ -1052,6 +1053,7 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
                   },
                 ),
               ),
+              const Positioned.fill(child: AdminNoticeOverlay()),
             ],
           ),
           bottomNavigationBar: hideBottomNav

@@ -1,3 +1,4 @@
+import 'ennvo_security_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -204,6 +205,7 @@ class PhotoLabService {
     String rawText, {
     String category = '',
     double weight = 2.0,
+    String? userId,
   }) async {
     await ensureLocalLoaded();
     final combined = '$rawText $category'.toLowerCase();
@@ -228,6 +230,45 @@ class PhotoLabService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kAffinityKey, jsonEncode(_affinityScores));
+    } catch (_) {}
+    if (userId != null && userId.isNotEmpty && !userId.startsWith('demo-')) {
+      FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .collection('preferences')
+          .doc('algorithm')
+          .set({
+            'photoAffinity': _affinityScores,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true))
+          .catchError((_) {});
+    }
+  }
+
+  Future<void> syncAffinityFromCloud(String uid) async {
+    if (uid.isEmpty || uid.startsWith('demo-')) return;
+    await ensureLocalLoaded();
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('preferences')
+          .doc('algorithm')
+          .get()
+          .timeout(const Duration(seconds: 4));
+      final data = snap.data();
+      final remote = data?['photoAffinity'];
+      if (remote is Map) {
+        remote.forEach((k, v) {
+          if (v is num) {
+            final key = k.toString();
+            final cur = _affinityScores[key] ?? 0.0;
+            if (v.toDouble() > cur) _affinityScores[key] = v.toDouble();
+          }
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_kAffinityKey, jsonEncode(_affinityScores));
+      }
     } catch (_) {}
   }
 

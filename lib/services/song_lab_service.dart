@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'ennvo_security_service.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/ennvo_user.dart';
@@ -116,6 +120,12 @@ class SongLabService {
     final cleanArtist = artist.trim().isEmpty ? author.name : artist.trim();
     final resolvedCover = coverUrl.trim().isNotEmpty ? coverUrl.trim() : author.avatar;
 
+    final autoCat = EnnvoSecurityService.instance.autoCategorize(
+      title: cleanTitle,
+      caption: cleanArtist,
+      mediaType: 'song',
+    );
+    final resolvedCategory = category == 'Music' ? autoCat.category : category;
     final ref = await _db.collection('songs').add({
       'title': cleanTitle,
       'artist': cleanArtist,
@@ -128,7 +138,8 @@ class SongLabService {
       'authorUsername': author.username,
       'authorAvatar': author.avatar,
       'authorVerified': author.isVerified,
-      'category': category,
+      'category': resolvedCategory,
+      'tags': autoCat.tags,
       'allowRemix': allowRemix,
       'likesCount': 0,
       'commentsCount': 0,
@@ -397,6 +408,99 @@ class SongLabService {
       } catch (_) {
         return const [];
       }
+    }
+  }
+
+  static const String _kSongsCacheKey = 'ennvo_song_lab_cache_v1';
+
+  Future<List<EnnvoSongTrack>> loadCachedSongs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kSongsCacheKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((m) => EnnvoSongTrack.fromMap(Map<String, dynamic>.from(m)))
+            .where((t) => t.previewUrl.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> saveCachedSongs(List<EnnvoSongTrack> tracks) async {
+    if (tracks.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = tracks.take(40).map((t) => <String, dynamic>{
+            'id': t.id,
+            'title': t.title,
+            'artist': t.artist,
+            'coverUrl': t.coverUrl,
+            'previewUrl': t.previewUrl,
+            'durationLabel': t.durationLabel,
+            'durationSeconds': t.durationSeconds,
+            'authorId': t.authorId,
+            'authorName': t.authorName,
+            'authorUsername': t.authorUsername,
+            'authorAvatar': t.authorAvatar,
+            'authorVerified': t.authorVerified,
+            'category': t.category,
+            'likesCount': t.likesCount,
+            'commentsCount': t.commentsCount,
+            'usesCount': t.usesCount,
+            'allowRemix': t.allowRemix,
+          }).toList();
+      await prefs.setString(_kSongsCacheKey, jsonEncode(encoded));
+    } catch (_) {}
+  }
+
+  /// Searches live Song Lab API tracks to append after user-uploaded Ennvo songs.
+  Future<List<EnnvoSongTrack>> searchExternalSongs(String query, {int limit = 18}) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return const [];
+    try {
+      final uri = Uri.https('itunes.apple.com', '/search', {
+        'term': clean,
+        'media': 'music',
+        'entity': 'song',
+        'limit': '$limit',
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 7));
+      if (res.statusCode != 200) return const [];
+      final decoded = jsonDecode(res.body);
+      final results = (decoded is Map ? decoded['results'] : null);
+      if (results is! List) return const [];
+      final out = <EnnvoSongTrack>[];
+      for (final raw in results) {
+        if (raw is! Map) continue;
+        final preview = (raw['previewUrl'] ?? '').toString().trim();
+        if (preview.isEmpty) continue;
+        final trackId = (raw['trackId'] ?? preview.hashCode).toString();
+        final art = (raw['artworkUrl100'] ?? '')
+            .toString()
+            .replaceAll('100x100bb', '400x400bb');
+        final millis = (raw['trackTimeMillis'] as num?)?.toInt() ?? 0;
+        final secs = millis > 0 ? (millis ~/ 1000).clamp(1, 3600) : 30;
+        out.add(EnnvoSongTrack(
+          id: 'api_$trackId',
+          title: (raw['trackName'] ?? 'Song').toString(),
+          artist: (raw['artistName'] ?? 'Artist').toString(),
+          coverUrl: art,
+          previewUrl: preview,
+          durationSeconds: secs,
+          durationLabel: formatSongDuration(secs),
+          authorId: 'song_lab_api',
+          authorName: (raw['artistName'] ?? 'Song Lab').toString(),
+          authorAvatar: art,
+          category: (raw['primaryGenreName'] ?? 'API').toString(),
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
     }
   }
 }
