@@ -1874,7 +1874,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           children: [
                             // Right Action Rail (supports Classic & TikTok Style + Multi-color Like/Favorite)
                             Positioned(
-                              right: 10,
+                              right: AppPrefsService.instance.reelStyle == 'tiktok' ? 4 : 10,
                               bottom: bottomClearance,
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -1904,7 +1904,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                 ),
                                               ),
                                               child: Container(
-                                                padding: const EdgeInsets.all(2.5),
+                                                padding: const EdgeInsets.all(3.2),
                                                 decoration: const BoxDecoration(
                                                   shape: BoxShape.circle,
                                                   color: Colors.transparent,
@@ -1912,9 +1912,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                 child: EnnvoAvatar(
                                                   imageUrl: creatorAvatar,
                                                   fallbackName: creatorName,
-                                                  radius: 23.5,
-                                                  ringColor: Colors.transparent,
-                                                  ringWidth: 0,
+                                                  radius: 22.5,
                                                 ),
                                               ),
                                             ),
@@ -1938,11 +1936,14 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                           ? const Color(0xFF10B981)
                                                           : Colors.white,
                                                       shape: BoxShape.circle,
-                                                      boxShadow: const [
+                                                      boxShadow: [
                                                         BoxShadow(
-                                                          color: Colors.black38,
-                                                          blurRadius: 6,
-                                                          offset: Offset(0, 2),
+                                                          color: (_following
+                                                                  ? const Color(0xFF10B981)
+                                                                  : Colors.white)
+                                                              .withValues(alpha: 0.72),
+                                                          blurRadius: 10,
+                                                          spreadRadius: 1,
                                                         ),
                                                       ],
                                                     ),

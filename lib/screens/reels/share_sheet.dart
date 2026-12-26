@@ -2,16 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../models/ennvo_user.dart';
+import '../../models/photo_lab_item.dart';
 import '../../models/reel_post.dart';
 import '../../services/chat_service.dart';
 import '../../services/device_media_saver.dart';
 import '../../services/feed_service.dart';
+import '../../services/photo_lab_service.dart';
 import '../../services/search_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
+import '../../widgets/ennvo_media_image.dart';
+import '../photo_lab/photo_lab_screen.dart';
 
 class ReelShareSheet extends StatefulWidget {
   final ReelPost reel;
@@ -46,6 +50,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   final ScrollController _friendsScrollCtrl = ScrollController();
   final Set<String> _selectedFriendIds = {};
   List<EnnvoUser> _friends = [];
+  List<PhotoLabItem> _aestheticPicks = const [];
   int _visibleFriendLimit = 15;
   String _query = '';
   bool _sending = false;
@@ -66,6 +71,27 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
     );
     _friendsScrollCtrl.addListener(_onFriendsScroll);
     _refreshFriends();
+    _loadAestheticPicks();
+  }
+
+  Future<void> _loadAestheticPicks() async {
+    try {
+      final cached = await PhotoLabService.instance.loadCachedHome();
+      if (mounted && cached.isNotEmpty) {
+        setState(() {
+          _aestheticPicks = cached.where((p) => p.imageUrl.trim().isNotEmpty).take(14).toList();
+        });
+        return;
+      }
+      final res = await PhotoLabService.instance.fetchHome(limit: 12, media: 'all');
+      if (mounted && res.items.isNotEmpty) {
+        setState(() {
+          _aestheticPicks = res.items.where((p) => p.imageUrl.trim().isNotEmpty).take(14).toList();
+        });
+      }
+    } catch (_) {
+      // Optional visual strip; fail silently to keep share sheet lag-free.
+    }
   }
 
   void _onFriendsScroll() {
@@ -180,9 +206,12 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.84),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 10),
             Center(
@@ -437,9 +466,99 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              if (_aestheticPicks.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Photo Lab',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: muted,
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () {
+                          final rootNav = Navigator.of(context, rootNavigator: true);
+                          Navigator.of(context).pop();
+                          rootNav.push(
+                            MaterialPageRoute(
+                              builder: (_) => PhotoLabScreen(currentUser: widget.currentUser),
+                            ),
+                          );
+                        },
+                        child: Text(
+                          'Explore',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: EnnvoColors.primaryBlue,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 88,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: _aestheticPicks.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, idx) {
+                      final item = _aestheticPicks[idx];
+                      return GestureDetector(
+                        onTap: () {
+                          final rootNav = Navigator.of(context, rootNavigator: true);
+                          Navigator.of(context).pop();
+                          rootNav.push(
+                            MaterialPageRoute(
+                              builder: (_) => PhotoLabScreen(currentUser: widget.currentUser),
+                            ),
+                          );
+                        },
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: SizedBox(
+                            width: 66,
+                            height: 76,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                EnnvoMediaImage(
+                                  source: item.imageUrl,
+                                  fit: BoxFit.cover,
+                                  memCacheWidth: 160,
+                                ),
+                                if (item.isVideo)
+                                  const Positioned(
+                                    right: 4,
+                                    top: 4,
+                                    child: Icon(
+                                      Icons.play_circle_filled_rounded,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
             ],
           ],
+            ),
+          ),
         ),
       ),
     );

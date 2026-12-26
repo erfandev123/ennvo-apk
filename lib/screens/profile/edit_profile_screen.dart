@@ -6,6 +6,7 @@ import '../../models/ennvo_user.dart';
 import '../../services/media_upload_service.dart';
 import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
+import '../../widgets/ennvo_auto_loop_video.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
@@ -130,6 +131,63 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         _uploadingAvatar = false;
       }
     });
+  }
+
+  Future<void> _pickVideoMedia({required bool isBanner}) async {
+    final maxSec = isBanner ? 20 : 5;
+    final picked = await _picker.pickVideo(
+      source: ImageSource.gallery,
+      maxDuration: Duration(seconds: maxSec),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (isBanner) {
+        _uploadingBanner = true;
+      } else {
+        _uploadingAvatar = true;
+      }
+    });
+    try {
+      final uploadedUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
+        filePath: picked.path,
+        filename: '${isBanner ? 'banner_vid' : 'pfp_live'}_${DateTime.now().millisecondsSinceEpoch}.mp4',
+        pathPrefix: isBanner ? 'banners' : 'avatars',
+        mimeTypeHint: 'video/mp4',
+      );
+      if (!mounted) return;
+      setState(() {
+        if (isBanner) {
+          _banner = uploadedUrl;
+          _uploadingBanner = false;
+        } else {
+          _avatar = uploadedUrl;
+          _uploadingAvatar = false;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isBanner
+              ? 'Video banner uploaded (muted loop, max 20s)'
+              : 'Live video profile pic uploaded (max 5s)'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (isBanner) {
+          _uploadingBanner = false;
+        } else {
+          _uploadingAvatar = false;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Video upload failed: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _addHighlightPhoto() async {
@@ -305,11 +363,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       fit: StackFit.expand,
                       children: [
                         if (_banner.isNotEmpty)
-                          EnnvoMediaImage(
-                            source: _banner,
-                            fit: BoxFit.cover,
-                            memCacheWidth: 1400,
-                          ),
+                          (isEnnvoVideoMediaUrl(_banner)
+                              ? EnnvoAutoLoopVideo(url: _banner, fit: BoxFit.cover)
+                              : EnnvoMediaImage(
+                                  source: _banner,
+                                  fit: BoxFit.cover,
+                                  memCacheWidth: 1400,
+                                )),
                         Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -346,6 +406,28 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                 ),
                                 const SizedBox(width: 8),
                               ],
+                              GestureDetector(
+                                onTap: _uploadingBanner ? null : () => _pickVideoMedia(isBanner: true),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                  margin: const EdgeInsets.only(right: 8),
+                                  decoration: BoxDecoration(
+                                    color: EnnvoColors.primaryBlue.withValues(alpha: 0.85),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.videocam_rounded, color: Colors.white, size: 15),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Video 20s',
+                                        style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                                 decoration: BoxDecoration(
@@ -398,6 +480,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
                             ),
                           ),
+                        Positioned(
+                          left: -4,
+                          bottom: 0,
+                          child: GestureDetector(
+                            onTap: _uploadingAvatar ? null : () => _pickVideoMedia(isBanner: false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEC4899),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: const Text(
+                                '5s',
+                                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ),
                         Positioned(
                           right: 0,
                           bottom: 0,

@@ -57,6 +57,8 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   StreamSubscription<List<ReelPost>>? _postsSub;
   List<PhotoLabItem> _aestheticPicks = const [];
+  String _plCursor = '1';
+  bool _loadingMorePl = false;
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<Set<String>>? _followingSub;
 
@@ -147,6 +149,21 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     final pos = _scrollCtrl.position;
     if (pos.pixels >= pos.maxScrollExtent - 480) {
       final totalVisible = _posts.where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private').length;
+      if (_visibleCount >= totalVisible - 2 && !_loadingMorePl) {
+        _loadingMorePl = true;
+        PhotoLabService.instance.fetchHome(cursor: _plCursor, limit: 14, media: 'all').then((res) {
+          if (!mounted) return;
+          setState(() {
+            final existing = _aestheticPicks.map((e) => e.id).toSet();
+            final fresh = res.items.where((e) => existing.add(e.id)).toList();
+            _aestheticPicks = [..._aestheticPicks, ...fresh];
+            _plCursor = res.nextCursor ?? '${(int.tryParse(_plCursor) ?? 1) + 1}';
+            _loadingMorePl = false;
+          });
+        }).catchError((_) {
+          _loadingMorePl = false;
+        });
+      }
       if (_visibleCount < totalVisible) {
         setState(() {
           _visibleCount = (_visibleCount + 8).clamp(8, totalVisible);
@@ -279,13 +296,29 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
       if (mounted) {
         setState(() {
           final shuffledPosts = List<ReelPost>.from(fresh.where((p) => p.type != 'reel'))..shuffle();
-          final shuffledStories = List<StoryItem>.from(_stories)..shuffle();
           final shuffledPicks = List<PhotoLabItem>.from(picksRes.items)..shuffle();
+          final existingStoryIds = _stories.map((s) => s.id).toSet();
+          final newStoryAdditions = shuffledPicks
+              .where((p) => p.imageUrl.isNotEmpty && existingStoryIds.add('pl_story_${p.id}'))
+              .take(2)
+              .map((p) => StoryItem(
+                    id: 'pl_story_${p.id}',
+                    authorId: 'ennvo_aesthetic',
+                    authorName: p.title.isNotEmpty ? p.title.split(' ').take(2).join(' ') : 'Aesthetic',
+                    authorAvatar: p.imageUrl,
+                    mediaUrl: p.isVideo && p.videoUrl.isNotEmpty ? p.videoUrl : p.imageUrl,
+                    mediaType: p.isVideo ? 'video' : 'image',
+                    thumbnailUrl: p.imageUrl,
+                    text: p.title,
+                  ))
+              .toList();
           _posts = shuffledPosts;
-          _stories = shuffledStories;
+          _stories = [...newStoryAdditions, ..._stories];
           if (shuffledPicks.isNotEmpty) {
-            _aestheticPicks = shuffledPicks;
+            final seenP = _aestheticPicks.map((e) => e.id).toSet();
+            _aestheticPicks = [...shuffledPicks.where((p) => seenP.add(p.id)), ..._aestheticPicks];
           }
+          _plCursor = picksRes.nextCursor ?? '1';
           _visibleCount = 8;
           _refreshing = false;
         });
@@ -413,7 +446,6 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     }
     return _aestheticPicks
         .where((p) => p.imageUrl.isNotEmpty)
-        .take(6)
         .map((p) => ReelPost(
               id: 'pl_post_${p.id}',
               authorId: 'ennvo_aesthetic',

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme/ennvo_theme.dart';
+import 'ennvo_auto_loop_video.dart';
 import 'ennvo_media_image.dart';
 
 class EnnvoAvatar extends StatelessWidget {
@@ -48,19 +49,25 @@ class EnnvoAvatar extends StatelessWidget {
       height: diameter,
       child: ClipOval(
         child: imageUrl.trim().isNotEmpty
-            ? Transform.scale(
-                scale: 1.04,
-                child: EnnvoMediaImage(
-                  source: imageUrl,
-                  width: diameter,
-                  height: diameter,
-                  fit: BoxFit.cover,
-                  alignment: Alignment.center,
-                  memCacheWidth: cachePx,
-                  placeholder: fallbackWidget,
-                  errorWidget: fallbackWidget,
-                ),
-              )
+            ? (isEnnvoVideoMediaUrl(imageUrl)
+                ? EnnvoAutoLoopVideo(
+                    url: imageUrl,
+                    fit: BoxFit.cover,
+                    fallback: fallbackWidget(context),
+                  )
+                : Transform.scale(
+                    scale: 1.04,
+                    child: EnnvoMediaImage(
+                      source: imageUrl,
+                      width: diameter,
+                      height: diameter,
+                      fit: BoxFit.cover,
+                      alignment: Alignment.center,
+                      memCacheWidth: cachePx,
+                      placeholder: fallbackWidget,
+                      errorWidget: fallbackWidget,
+                    ),
+                  ))
             : fallbackWidget(context),
       ),
     );

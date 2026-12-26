@@ -16,6 +16,7 @@ import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../utils/discovery_logic.dart';
 import '../../utils/ennvo_formatters.dart';
+import '../../widgets/ennvo_auto_loop_video.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
@@ -1048,7 +1049,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           followsMe: _followsMe,
         );
 
-        final bannerHeight = 122 + topPad * 0.44;
+        final hasBanner = liveProfile.banner.trim().isNotEmpty;
+        final bannerHeight = hasBanner ? (136 + topPad * 0.44) : (topPad + 54);
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: ennvoSystemOverlayStyle(isDarkSurface: isDark),
           child: Scaffold(
@@ -1075,33 +1077,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: isDark
-                                          ? const [
-                                              Color(0xFF0E295E),
-                                              Color(0xFF0A1B3D),
-                                              Color(0xFF081226),
-                                              EnnvoColors.darkCanvas,
-                                            ]
-                                          : const [
-                                              Color(0xFFBFDBFE),
-                                              Color(0xFFDBEAFE),
-                                              Color(0xFFEFF6FF),
-                                              Colors.white,
-                                            ],
-                                    ),
-                                  ),
-                                ),
                                 if (liveProfile.banner.isNotEmpty)
-                                  EnnvoMediaImage(
-                                    source: liveProfile.banner,
-                                    fit: BoxFit.cover,
-                                  ),
-                                DecoratedBox(
+                                  (isEnnvoVideoMediaUrl(liveProfile.banner)
+                                      ? EnnvoAutoLoopVideo(
+                                          url: liveProfile.banner,
+                                          fit: BoxFit.cover,
+                                        )
+                                      : EnnvoMediaImage(
+                                          source: liveProfile.banner,
+                                          fit: BoxFit.cover,
+                                        )),
+                                if (liveProfile.banner.isNotEmpty) DecoratedBox(
                                   decoration: BoxDecoration(
                                     gradient: LinearGradient(
                                       begin: Alignment.topCenter,

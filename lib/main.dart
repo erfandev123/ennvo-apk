@@ -205,7 +205,7 @@ class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
     super.initState();
     _ctrl = AnimationController(
       vsync: this,
-      duration: Duration(milliseconds: widget.showWelcomeCaption ? 1150 : 480),
+      duration: const Duration(milliseconds: 680),
     );
     _screenFade = Tween<double>(begin: 1.0, end: 0.0).animate(
       CurvedAnimation(parent: _ctrl, curve: const Interval(0.66, 1.0, curve: Curves.easeOut)),
@@ -241,16 +241,26 @@ class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const EnnvoSymbolMark(size: 88, color: Colors.white),
+              const EnnvoSymbolMark(size: 84, color: Colors.white),
+              const SizedBox(height: 12),
+              const Text(
+                'Ennvo',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
+              ),
               if (widget.showWelcomeCaption) ...[
-                const SizedBox(height: 18),
+                const SizedBox(height: 6),
                 const Text(
                   'Welcome to Ennvo',
                   style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.6,
+                    color: Colors.white60,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0.4,
                   ),
                 ),
               ],

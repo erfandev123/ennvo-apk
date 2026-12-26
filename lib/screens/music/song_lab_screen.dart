@@ -2010,6 +2010,7 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
   final Set<String> _sentTo = {};
   final Set<String> _sendingTo = {};
   String _search = '';
+  late String _selectedPrivacy = widget.song.privacy;
 
   Future<void> _sendToFriend(ChatConversation conv) async {
     if (widget.currentUser.isDemo) {
@@ -2118,6 +2119,54 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
                 ],
               ),
             ),
+            if (widget.song.authorId == widget.currentUser.uid && !widget.song.id.startsWith('ennvo-song-'))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Row(
+                  children: [
+                    for (final opt in const [
+                      ('public', 'Public'),
+                      ('friends', 'Friends'),
+                      ('only_me', 'Only Me'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                          selected: _selectedPrivacy == opt.$1,
+                          onSelected: (_) async {
+                            final prev = _selectedPrivacy;
+                            setState(() => _selectedPrivacy = opt.$1);
+                            try {
+                              await SongLabService.instance.updateSongPrivacy(widget.song.id, opt.$1);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Song privacy set to ${opt.$2}'), behavior: SnackBarBehavior.floating),
+                                );
+                              }
+                            } catch (_) {
+                              if (mounted) setState(() => _selectedPrivacy = prev);
+                            }
+                          },
+                        ),
+                      ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Delete song',
+                      icon: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
+                      onPressed: () async {
+                        await SongLabService.instance.deleteSong(widget.song.id);
+                        if (context.mounted) {
+                          Navigator.of(context).pop();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Song deleted'), behavior: SnackBarBehavior.floating),
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: TextField(
