@@ -69,6 +69,8 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
   // Exact Web Ennvo mobile order:
   // 0: Home (Reels), 1: Feed, (Create button in center), 2: Inbox, 3: Profile
   late int _tabIndex;
+  int _reelsRefreshNonce = 0;
+  DateTime? _lastHomeTapAt;
   final Set<int> _mountedTabs = {};
   bool _coveringRouteOpen = false;
   bool _appInBackground = false;

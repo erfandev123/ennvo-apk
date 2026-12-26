@@ -123,19 +123,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
     return [...local, ...extra];
   }
 
-  void _handleSearchChanged(String v) {
-    setState(() => _query = v);
-    final clean = v.trim();
-    if (clean.length < 2) {
-      setState(() => _apiSongs = const []);
-      return;
-    }
-    _apiSearchDebounce = Timer(const Duration(milliseconds: 350), () async {
-      final hits = await SongLabService.instance.searchExternalSongs(clean, limit: 15);
-      if (!mounted || _query.trim() != clean) return;
-      setState(() => _apiSongs = hits);
-    });
-  }
+  void _handleSearchChanged(String v) => setState(() => _query = v);
 
   Future<void> _hydrateLikes(List<EnnvoSongTrack> list) async {
     if (widget.currentUser.isDemo || widget.currentUser.uid.isEmpty) return;
@@ -188,7 +176,6 @@ class _SongLabScreenState extends State<SongLabScreen> {
 
   @override
   void dispose() {
-    _apiSearchDebounce?.cancel();
     if (!AppPrefsService.instance.backgroundSongPlay) {
       EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('song_lab_');
     }
