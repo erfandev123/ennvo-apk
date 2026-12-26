@@ -294,19 +294,30 @@ class PhotoLabService {
     }
   }
 
+  int _homeRefreshOffset = 0;
+
+  void rotateHomeSeeds() {
+    _homeRefreshOffset = (_homeRefreshOffset + 1) % 1000;
+  }
+
   Future<PhotoLabPageResult> fetchHome({
     String cursor = '0',
     int limit = 28,
     String media = 'all',
+    bool refresh = false,
   }) async {
     await ensureLocalLoaded();
+    if (refresh) {
+      rotateHomeSeeds();
+    }
     final page = int.tryParse(cursor) ?? 0;
     final isFirstPage = page == 0;
+    final seedShift = page * 2 + _homeRefreshOffset;
 
     // Dedicated real-HLS video feed when Videos tab is active
     if (media == 'video') {
-      final seedA = _videoHomeSeeds[(page * 2) % _videoHomeSeeds.length];
-      final seedB = _videoHomeSeeds[(page * 2 + 1) % _videoHomeSeeds.length];
+      final seedA = _videoHomeSeeds[seedShift % _videoHomeSeeds.length];
+      final seedB = _videoHomeSeeds[(seedShift + 1) % _videoHomeSeeds.length];
       final top = getTopInterests(limit: 1);
       final videoQueries = <String>[
         if (isFirstPage && top.isNotEmpty) '${top.first} video',
@@ -342,8 +353,8 @@ class PhotoLabService {
 
     // Aesthetic Pinterest-style personalized For You / Photos feed
     final topInterests = getTopInterests(limit: 2);
-    final seedA = _aestheticHomeSeeds[(page * 2) % _aestheticHomeSeeds.length];
-    final seedB = _aestheticHomeSeeds[(page * 2 + 1) % _aestheticHomeSeeds.length];
+    final seedA = _aestheticHomeSeeds[seedShift % _aestheticHomeSeeds.length];
+    final seedB = _aestheticHomeSeeds[(seedShift + 1) % _aestheticHomeSeeds.length];
 
     final queries = <String>[
       if (topInterests.isNotEmpty)

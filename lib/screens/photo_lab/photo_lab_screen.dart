@@ -370,7 +370,7 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
 
   Future<void> _refresh() async {
     final res = _activeQuery.isEmpty
-        ? await PhotoLabService.instance.fetchHome(cursor: '0', media: _mediaFilter)
+        ? await PhotoLabService.instance.fetchHome(cursor: '0', media: _mediaFilter, refresh: true)
         : await PhotoLabService.instance.search(query: _activeQuery, media: _mediaFilter);
     if (!mounted) return;
     setState(() {

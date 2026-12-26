@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 /// App-wide singleton audio manager for Feed songs, Story songs,
 /// Studio song previews, Profile Saved Songs, Chat & Comment voice notes.
+/// Includes automatic local disk caching for ultra-fast & offline replay.
 class EnnvoAudioPlaybackService {
   EnnvoAudioPlaybackService._() {
     _player.onPlayerStateChanged.listen((state) {
@@ -26,6 +31,10 @@ class EnnvoAudioPlaybackService {
 
   static final EnnvoAudioPlaybackService instance = EnnvoAudioPlaybackService._();
 
+  static const int _maxCachedTracks = 25;
+  static const int _minValidAudioBytes = 4096;
+  static const Duration _downloadTimeout = Duration(seconds: 25);
+
   final AudioPlayer _player = AudioPlayer();
   final ValueNotifier<String?> activeUrl = ValueNotifier<String?>(null);
   final ValueNotifier<bool> isPlaying = ValueNotifier<bool>(false);
@@ -33,12 +42,133 @@ class EnnvoAudioPlaybackService {
   final ValueNotifier<Duration> position = ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<Duration> duration = ValueNotifier<Duration>(Duration.zero);
 
+  final Set<String> _inFlightDownloads = <String>{};
+  Directory? _cacheDir;
   String? _activeOwnerId;
   bool? _lastLoopMode;
   double? _lastVolume;
   int _playSeq = 0;
 
   String? get activeOwnerId => _activeOwnerId;
+
+  String _cacheFileName(String url) {
+    var hash = 0x811c9dc5;
+    for (final unit in url.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return 'trk_${hash.toRadixString(16)}_${url.length}.mp3';
+  }
+
+  Future<Directory?> _getCacheDir() async {
+    if (kIsWeb) return null;
+    final existing = _cacheDir;
+    if (existing != null) return existing;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory('${docs.path}/ennvo_song_cache');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      _cacheDir = dir;
+      return dir;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<File?> _getCachedFile(String url) async {
+    final dir = await _getCacheDir();
+    if (dir == null) return null;
+    try {
+      final file = File('${dir.path}/${_cacheFileName(url)}');
+      if (await file.exists()) {
+        final len = await file.length();
+        if (len >= _minValidAudioBytes) {
+          return file;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> isCached(String url) async {
+    final clean = url.trim();
+    if (clean.isEmpty || (!clean.startsWith('http://') && !clean.startsWith('https://'))) {
+      return false;
+    }
+    return (await _getCachedFile(clean)) != null;
+  }
+
+  void preloadUrl(String url) {
+    final clean = url.trim();
+    if (clean.isEmpty || (!clean.startsWith('http://') && !clean.startsWith('https://'))) {
+      return;
+    }
+    unawaited(_cacheInBackground(clean));
+  }
+
+  Future<void> _cacheInBackground(String url) async {
+    if (kIsWeb || _inFlightDownloads.contains(url)) return;
+    final dir = await _getCacheDir();
+    if (dir == null) return;
+    final target = File('${dir.path}/${_cacheFileName(url)}');
+    try {
+      if (await target.exists() && await target.length() >= _minValidAudioBytes) {
+        return;
+      }
+    } catch (_) {}
+
+    _inFlightDownloads.add(url);
+    File? tmpFile;
+    try {
+      final uri = Uri.tryParse(url);
+      if (uri == null) return;
+      final res = await http.get(uri).timeout(_downloadTimeout);
+      if (res.statusCode >= 200 && res.statusCode < 300 && res.bodyBytes.length >= _minValidAudioBytes) {
+        tmpFile = File('${target.path}.part');
+        await tmpFile.writeAsBytes(res.bodyBytes, flush: true);
+        if (await target.exists()) {
+          await target.delete();
+        }
+        await tmpFile.rename(target.path);
+        unawaited(_pruneCache(dir));
+      }
+    } catch (_) {
+      if (tmpFile != null) {
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+      }
+    } finally {
+      _inFlightDownloads.remove(url);
+    }
+  }
+
+  Future<void> _pruneCache(Directory dir) async {
+    try {
+      final entries = <File>[];
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.endsWith('.mp3')) {
+          entries.add(entity);
+        }
+      }
+      if (entries.length <= _maxCachedTracks) return;
+      final dated = <MapEntry<File, DateTime>>[];
+      for (final file in entries) {
+        try {
+          dated.add(MapEntry(file, await file.lastModified()));
+        } catch (_) {}
+      }
+      dated.sort((a, b) => a.value.compareTo(b.value));
+      final removeCount = dated.length - _maxCachedTracks;
+      for (var i = 0; i < removeCount; i++) {
+        try {
+          await dated[i].key.delete();
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
 
   Future<void> playUrl(
     String url, {
@@ -74,11 +204,20 @@ class EnnvoAudioPlaybackService {
         unawaited(_player.setVolume(targetVol));
       }
       if (seq != _playSeq) return;
+
       if (clean.startsWith('http://') || clean.startsWith('https://')) {
-        await _player.play(UrlSource(clean), mode: PlayerMode.mediaPlayer);
+        final cached = await _getCachedFile(clean);
+        if (seq != _playSeq) return;
+        if (cached != null) {
+          await _player.play(DeviceFileSource(cached.path), mode: PlayerMode.mediaPlayer);
+        } else {
+          await _player.play(UrlSource(clean), mode: PlayerMode.mediaPlayer);
+          unawaited(_cacheInBackground(clean));
+        }
       } else {
         await _player.play(DeviceFileSource(clean), mode: PlayerMode.mediaPlayer);
       }
+
       if (seq != _playSeq) {
         await _player.stop();
         return;
