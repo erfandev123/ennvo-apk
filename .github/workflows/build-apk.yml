@@ -324,6 +324,23 @@ jobs:
                 `        ${fcmMeta.join("\n        ")}\n    </application>`
               );
             }
+            // Ensure FLUTTER_NOTIFICATION_CLICK intent filter & singleTop on MainActivity for closed-app FCM taps
+            if (!manifest.includes("FLUTTER_NOTIFICATION_CLICK")) {
+              manifest = manifest.replace(
+                "</activity>",
+                `            <intent-filter>
+                <action android:name="FLUTTER_NOTIFICATION_CLICK"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>`
+              );
+            }
+            if (!manifest.includes('android:launchMode="singleTop"') && manifest.includes(".MainActivity")) {
+              manifest = manifest.replace(
+                /android:name="\.MainActivity"/,
+                'android:name=".MainActivity" android:launchMode="singleTop"'
+              );
+            }
             fs.writeFileSync(manifestPath, manifest);
 
             // 4. Write brand notification color resource

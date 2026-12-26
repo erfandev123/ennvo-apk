@@ -26,6 +26,7 @@ import '../../utils/ennvo_formatters.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_icons.dart';
 import '../../widgets/ennvo_media_image.dart';
+import '../../widgets/ennvo_photo_lab_picker_sheet.dart';
 import '../create/reel_story_studio_screen.dart';
 
 class SongLabScreen extends StatefulWidget {
@@ -57,6 +58,8 @@ class _SongLabScreenState extends State<SongLabScreen> {
   List<EnnvoSongTrack> _songs = const [];
   Set<String> _followingIds = {};
   final Set<String> _likedSongIds = {};
+  final Set<String> _deletedSongIds = {};
+  final Map<String, String> _privacyOverrides = {};
   final Map<String, int> _likeDelta = {};
 
   bool _reelsMode = true; // Default: full-screen vertical Reels-style scroll
@@ -95,10 +98,12 @@ class _SongLabScreenState extends State<SongLabScreen> {
 
   List<EnnvoSongTrack> _filteredSongs() {
     final privacySafe = _songs.where((s) {
-      final isMine = s.authorId == widget.currentUser.uid;
+      if (_deletedSongIds.contains(s.id)) return false;
+      final effPrivacy = _privacyOverrides[s.id] ?? s.privacy;
+      final isMine = s.authorId == widget.currentUser.uid || widget.currentUser.isCeo;
       if (isMine) return true;
-      if (s.privacy == 'only_me') return false;
-      if (s.privacy == 'friends') return _followingIds.contains(s.authorId);
+      if (effPrivacy == 'only_me') return false;
+      if (effPrivacy == 'friends') return _followingIds.contains(s.authorId);
       return true;
     }).toList();
     final local = filterAndSortSongLabTracks(
@@ -365,8 +370,23 @@ class _SongLabScreenState extends State<SongLabScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => _ShareSongSheet(
         song: song,
+        initialPrivacy: _privacyOverrides[song.id] ?? song.privacy,
         currentUser: widget.currentUser,
         onRequireAccount: () => _requireRealAccount('share songs to friends'),
+        onPrivacyChanged: (next) {
+          if (mounted) setState(() => _privacyOverrides[song.id] = next);
+        },
+        onDeleted: () {
+          if (!mounted) return;
+          setState(() {
+            _deletedSongIds.add(song.id);
+            _songs = _songs.where((e) => e.id != song.id).toList();
+          });
+          if (_playingSong?.id == song.id) {
+            EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('songlab_');
+            setState(() => _playingSong = null);
+          }
+        },
       ),
     );
   }
@@ -2014,13 +2034,19 @@ class _SongLabMiniPlayer extends StatelessWidget {
 
 class _ShareSongSheet extends StatefulWidget {
   final EnnvoSongTrack song;
+  final String? initialPrivacy;
   final EnnvoUser currentUser;
   final VoidCallback onRequireAccount;
+  final ValueChanged<String>? onPrivacyChanged;
+  final VoidCallback? onDeleted;
 
   const _ShareSongSheet({
     required this.song,
+    this.initialPrivacy,
     required this.currentUser,
     required this.onRequireAccount,
+    this.onPrivacyChanged,
+    this.onDeleted,
   });
 
   @override
@@ -2031,7 +2057,7 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
   final Set<String> _sentTo = {};
   final Set<String> _sendingTo = {};
   String _search = '';
-  late String _selectedPrivacy = widget.song.privacy;
+  late String _selectedPrivacy = widget.initialPrivacy ?? widget.song.privacy;
 
   Future<void> _sendToFriend(ChatConversation conv) async {
     if (widget.currentUser.isDemo) {
@@ -2140,7 +2166,9 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
                 ],
               ),
             ),
-            if (widget.song.authorId == widget.currentUser.uid && !widget.song.id.startsWith('ennvo-song-'))
+            if ((widget.song.authorId == widget.currentUser.uid || widget.currentUser.isCeo) &&
+                !widget.song.id.startsWith('ennvo-song-') &&
+                !widget.song.id.startsWith('api_'))
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: Row(
@@ -2160,13 +2188,19 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
                             setState(() => _selectedPrivacy = opt.$1);
                             try {
                               await SongLabService.instance.updateSongPrivacy(widget.song.id, opt.$1);
+                              widget.onPrivacyChanged?.call(opt.$1);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('Song privacy set to ${opt.$2}'), behavior: SnackBarBehavior.floating),
                                 );
                               }
-                            } catch (_) {
+                            } catch (e) {
                               if (mounted) setState(() => _selectedPrivacy = prev);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Could not update privacy: $e'), behavior: SnackBarBehavior.floating),
+                                );
+                              }
                             }
                           },
                         ),
@@ -2176,12 +2210,21 @@ class _ShareSongSheetState extends State<_ShareSongSheet> {
                       tooltip: 'Delete song',
                       icon: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger),
                       onPressed: () async {
-                        await SongLabService.instance.deleteSong(widget.song.id);
-                        if (context.mounted) {
-                          Navigator.of(context).pop();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Song deleted'), behavior: SnackBarBehavior.floating),
-                          );
+                        try {
+                          await SongLabService.instance.deleteSong(widget.song.id);
+                          widget.onDeleted?.call();
+                          if (context.mounted) {
+                            Navigator.of(context).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Song deleted'), behavior: SnackBarBehavior.floating),
+                            );
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not delete song: $e'), behavior: SnackBarBehavior.floating),
+                            );
+                          }
                         }
                       },
                     ),
@@ -2306,6 +2349,7 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
   String? _audioPath;
   String _audioName = '';
   String? _coverPath;
+  String? _coverRemoteUrl;
   bool _uploading = false;
   double _progress = 0;
 
@@ -2389,9 +2433,68 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
   }
 
   Future<void> _pickCover() async {
-    final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 88);
-    if (picked == null || !mounted) return;
-    setState(() => _coverPath = picked.path);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheetBg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: sheetBg,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Choose Song Cover', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: fg)),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1F0A84FF),
+                  child: Icon(Icons.photo_library_rounded, color: EnnvoColors.primaryBlue),
+                ),
+                title: Text('Photo from Device', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop('device'),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1F8B5CF6),
+                  child: Icon(Icons.auto_awesome_rounded, color: Color(0xFF8B5CF6)),
+                ),
+                title: Text('Choose from Photo Lab', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop('photolab'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'device') {
+      final picked = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 88);
+      if (picked == null || !mounted) return;
+      setState(() {
+        _coverPath = picked.path;
+        _coverRemoteUrl = null;
+      });
+    } else if (choice == 'photolab') {
+      final item = await showEnnvoPhotoLabPickerSheet(
+        context,
+        title: 'Pick Cover from Photo Lab',
+        mediaFilter: 'image',
+      );
+      if (item == null || item.imageUrl.isEmpty || !mounted) return;
+      setState(() {
+        _coverRemoteUrl = item.imageUrl;
+        _coverPath = null;
+      });
+    }
   }
 
   Future<void> _publish() async {
@@ -2413,8 +2516,8 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
         },
       );
 
-      var coverUrl = '';
-      if (_coverPath != null) {
+      var coverUrl = _coverRemoteUrl ?? '';
+      if (coverUrl.isEmpty && _coverPath != null) {
         coverUrl = await EnnvoMediaUploadService.instance.uploadFilePath(
           filePath: _coverPath!,
           filename: 'cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
@@ -2516,10 +2619,13 @@ class _PostSongFullScreenPageState extends State<_PostSongFullScreenPage> {
                       ),
                     ],
                   ),
-                  child: _coverPath != null
+                  child: (_coverPath != null || (_coverRemoteUrl?.isNotEmpty ?? false))
                       ? ClipRRect(
                           borderRadius: BorderRadius.circular(28),
-                          child: EnnvoMediaImage(source: _coverPath!, fit: BoxFit.cover),
+                          child: EnnvoMediaImage(
+                            source: _coverPath ?? _coverRemoteUrl!,
+                            fit: BoxFit.cover,
+                          ),
                         )
                       : Column(
                           mainAxisAlignment: MainAxisAlignment.center,

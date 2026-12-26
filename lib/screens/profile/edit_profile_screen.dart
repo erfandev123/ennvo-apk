@@ -9,6 +9,7 @@ import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_auto_loop_video.dart';
 import '../../widgets/ennvo_avatar.dart';
 import '../../widgets/ennvo_video_trim_sheet.dart';
+import '../../widgets/ennvo_photo_lab_picker_sheet.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
@@ -176,8 +177,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(isBanner
-              ? 'Video banner uploaded (muted loop, max 20s)'
-              : 'Live video profile pic uploaded (max 5s)'),
+              ? 'Video banner updated'
+              : 'Live profile photo updated'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -196,6 +197,97 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+    }
+  }
+
+  Future<void> _openMediaSourceSheet({required bool isBanner}) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final fg = isDark ? Colors.white : EnnvoColors.lightTextPrimary;
+    final muted = isDark ? EnnvoColors.darkTextMuted : EnnvoColors.lightTextMuted;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: muted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              Text(
+                isBanner ? 'Update Cover Banner' : 'Update Profile Picture',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: fg),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1F0A84FF),
+                  child: Icon(Icons.photo_library_rounded, color: EnnvoColors.primaryBlue),
+                ),
+                title: Text('Photo from Device', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop('photo'),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1FEC4899),
+                  child: Icon(Icons.videocam_rounded, color: Color(0xFFEC4899)),
+                ),
+                title: Text('Video from Device', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop('video'),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x1F8B5CF6),
+                  child: Icon(Icons.auto_awesome_rounded, color: Color(0xFF8B5CF6)),
+                ),
+                title: Text('Choose from Photo Lab', style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                onTap: () => Navigator.of(ctx).pop('photolab'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'photo') {
+      await _pickAndCrop(isBanner: isBanner);
+    } else if (choice == 'video') {
+      await _pickVideoMedia(isBanner: isBanner);
+    } else if (choice == 'photolab') {
+      final picked = await showEnnvoPhotoLabPickerSheet(
+        context,
+        title: isBanner ? 'Pick Banner from Photo Lab' : 'Pick Photo from Photo Lab',
+        mediaFilter: 'all',
+      );
+      if (picked == null || !mounted) return;
+      final url = (picked.isVideo && picked.videoUrl.isNotEmpty)
+          ? picked.videoUrl
+          : picked.imageUrl;
+      if (url.isEmpty) return;
+      setState(() {
+        if (isBanner) {
+          _banner = url;
+        } else {
+          _avatar = url;
+        }
+      });
     }
   }
 
@@ -350,184 +442,153 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               const SizedBox(height: 14),
             ],
 
-            // Banner & Avatar Editor Header
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                GestureDetector(
-                  onTap: _uploadingBanner ? null : () => _pickAndCrop(isBanner: true),
-                  child: Container(
+            // Banner & Avatar Editor Header (expanded height keeps avatar fully hit-testable)
+            SizedBox(
+              height: 198,
+              width: double.infinity,
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
                     height: 152,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [EnnvoColors.royalBlue, EnnvoColors.deepRoyalBlue, EnnvoColors.skyAccent],
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (_banner.isNotEmpty)
-                          (isEnnvoVideoMediaUrl(_banner)
-                              ? EnnvoAutoLoopVideo(url: _banner, fit: BoxFit.cover)
-                              : EnnvoMediaImage(
-                                  source: _banner,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 1400,
-                                )),
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                bg.withValues(alpha: 0.65),
-                              ],
-                            ),
+                    child: GestureDetector(
+                      onTap: _uploadingBanner ? null : () => _openMediaSourceSheet(isBanner: true),
+                      child: Container(
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [EnnvoColors.royalBlue, EnnvoColors.deepRoyalBlue, EnnvoColors.skyAccent],
                           ),
                         ),
-                        if (_uploadingBanner)
-                          const Center(
-                            child: CircularProgressIndicator(color: Colors.white),
-                          ),
-                        Positioned(
-                          right: 12,
-                          top: 12,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_banner.isNotEmpty) ...[
-                                GestureDetector(
-                                  onTap: () => setState(() => _banner = ''),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(7),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.56),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 16),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              GestureDetector(
-                                onTap: _uploadingBanner ? null : () => _pickVideoMedia(isBanner: true),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                  margin: const EdgeInsets.only(right: 8),
-                                  decoration: BoxDecoration(
-                                    color: EnnvoColors.primaryBlue.withValues(alpha: 0.85),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.videocam_rounded, color: Colors.white, size: 15),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'Video 20s',
-                                        style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.56),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.photo_camera_outlined, color: Colors.white, size: 15),
-                                    SizedBox(width: 5),
-                                    Text(
-                                      'Change Cover',
-                                      style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                                    ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_banner.isNotEmpty)
+                              (isEnnvoVideoMediaUrl(_banner)
+                                  ? EnnvoAutoLoopVideo(url: _banner, fit: BoxFit.cover)
+                                  : EnnvoMediaImage(
+                                      source: _banner,
+                                      fit: BoxFit.cover,
+                                      memCacheWidth: 1400,
+                                    )),
+                            Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    bg.withValues(alpha: 0.65),
                                   ],
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                            if (_uploadingBanner)
+                              const Center(
+                                child: CircularProgressIndicator(color: Colors.white),
+                              ),
+                            Positioned(
+                              right: 12,
+                              top: 12,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_banner.isNotEmpty) ...[
+                                    GestureDetector(
+                                      onTap: () => setState(() => _banner = ''),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(7),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.56),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 16),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.58),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.photo_camera_outlined, color: Colors.white, size: 15),
+                                        SizedBox(width: 5),
+                                        Text(
+                                          'Change Cover',
+                                          style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                Positioned(
-                  left: 18,
-                  bottom: -36,
-                  child: GestureDetector(
-                    onTap: _uploadingAvatar ? null : () => _pickAndCrop(isBanner: false),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        EnnvoAvatar(
-                          imageUrl: _avatar,
-                          fallbackName: _nameCtrl.text,
-                          radius: 42,
-                          ringColor: bg,
-                          ringWidth: 4,
-                        ),
-                        if (_uploadingAvatar)
-                          Container(
-                            width: 84,
-                            height: 84,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.45),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Center(
-                              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                            ),
+                  Positioned(
+                    left: 18,
+                    bottom: 0,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _uploadingAvatar ? null : () => _openMediaSourceSheet(isBanner: false),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          EnnvoAvatar(
+                            imageUrl: _avatar,
+                            fallbackName: _nameCtrl.text,
+                            radius: 44,
+                            ringColor: bg,
+                            ringWidth: 4,
                           ),
-                        Positioned(
-                          left: -4,
-                          bottom: 0,
-                          child: GestureDetector(
-                            onTap: _uploadingAvatar ? null : () => _pickVideoMedia(isBanner: false),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          if (_uploadingAvatar)
+                            Container(
+                              width: 88,
+                              height: 88,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFEC4899),
-                                borderRadius: BorderRadius.circular(99),
+                                color: Colors.black.withValues(alpha: 0.45),
+                                shape: BoxShape.circle,
                               ),
-                              child: const Text(
-                                '5s',
-                                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                              child: const Center(
+                                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
                               ),
                             ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: EnnvoColors.primaryBlue,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: bg, width: 2.5),
+                          Positioned(
+                            right: 0,
+                            bottom: 2,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: EnnvoColors.primaryBlue,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: bg, width: 2.5),
+                              ),
+                              child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 15),
                             ),
-                            child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 14),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 52),
+            const SizedBox(height: 14),
 
             _FieldCard(
               label: 'Display Name',

@@ -233,6 +233,29 @@ class ReelsService {
     } catch (_) {}
   }
 
+  Future<List<ReelPost>> fetchFreshReels({int pageSize = 50}) async {
+    try {
+      final snap = await _db
+          .collection('posts')
+          .where('type', isEqualTo: 'reel')
+          .limit(pageSize * 2)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 7));
+      final parsed = snap.docs.map(ReelPost.fromDoc).where((r) => r.videoUrl.isNotEmpty).toList();
+      if (parsed.isNotEmpty) {
+        unawaited(saveCachedReels(parsed));
+        return parsed;
+      }
+    } catch (_) {}
+    return fallbackShowcaseReels;
+  }
+
+  String? _extractPhotoLabId(String postId) {
+    if (postId.startsWith('pl_post_')) return postId.substring('pl_post_'.length);
+    if (postId.startsWith('curated_post_')) return postId.substring('curated_post_'.length);
+    return null;
+  }
+
   Stream<List<ReelPost>> subscribeReels({int pageSize = 40}) {
     return _db
         .collection('posts')
@@ -397,7 +420,24 @@ class ReelsService {
     required EnnvoUser user,
     required bool currentlyLiked,
   }) async {
-    if (user.isDemo || postId.startsWith('showcase-') || postId.startsWith('curated_') || postId.startsWith('pl_post_')) return;
+    if (user.isDemo || postId.startsWith('showcase-')) return;
+    final plId = _extractPhotoLabId(postId);
+    if (plId != null && plId.isNotEmpty) {
+      final statsRef = _db.collection('photoLabStats').doc(plId);
+      final plLikeRef = statsRef.collection('likes').doc(user.uid);
+      if (currentlyLiked) {
+        await plLikeRef.delete();
+        await statsRef.set({'likesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
+      } else {
+        await plLikeRef.set({
+          'uid': user.uid,
+          'name': user.name,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        await statsRef.set({'likesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      }
+      return;
+    }
     final likeRef = _db.collection('posts').doc(postId).collection('likes').doc(user.uid);
     final postRef = _db.collection('posts').doc(postId);
     final notifId = 'like_${postId}_${user.uid}';
@@ -450,7 +490,20 @@ class ReelsService {
     required EnnvoUser user,
     required bool currentlySaved,
   }) async {
-    if (user.isDemo || postId.startsWith('showcase-') || postId.startsWith('curated_') || postId.startsWith('pl_post_')) return;
+    if (user.isDemo || postId.startsWith('showcase-')) return;
+    final plId = _extractPhotoLabId(postId);
+    if (plId != null && plId.isNotEmpty) {
+      final favRef = _db.collection('users').doc(user.uid).collection('favorites').doc(postId);
+      final statsRef = _db.collection('photoLabStats').doc(plId);
+      if (currentlySaved) {
+        await favRef.delete();
+        await statsRef.set({'favoritesCount': FieldValue.increment(-1)}, SetOptions(merge: true));
+      } else {
+        await favRef.set({'createdAt': FieldValue.serverTimestamp()});
+        await statsRef.set({'favoritesCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      }
+      return;
+    }
     final favRef = _db.collection('users').doc(user.uid).collection('favorites').doc(postId);
     final postRef = _db.collection('posts').doc(postId);
     final notifId = 'save_${postId}_${user.uid}';
@@ -605,6 +658,17 @@ class ReelsService {
         ),
       ]);
     }
+    final plId = _extractPhotoLabId(postId);
+    if (plId != null && plId.isNotEmpty) {
+      return _db
+          .collection('photoLabStats')
+          .doc(plId)
+          .collection('comments')
+          .orderBy('createdAt', descending: true)
+          .limit(80)
+          .snapshots()
+          .map((snap) => snap.docs.map((d) => ReelComment.fromMap(d.data(), fallbackId: d.id)).toList());
+    }
     return _db
         .collection('posts')
         .doc(postId)
@@ -630,6 +694,27 @@ class ReelsService {
     if (user.isDemo || postId.startsWith('showcase-')) return;
     final clean = text.trim();
     if (clean.isEmpty && mediaUrl == null && bigEmoji == null) return;
+
+    final plId = _extractPhotoLabId(postId);
+    if (plId != null && plId.isNotEmpty) {
+      final statsRef = _db.collection('photoLabStats').doc(plId);
+      await statsRef.collection('comments').add({
+        'authorId': user.uid,
+        'authorName': user.name,
+        'authorAvatar': user.avatar,
+        'authorVerified': user.isVerified,
+        'text': clean,
+        'mediaType': mediaType,
+        if (mediaUrl != null) 'mediaUrl': mediaUrl,
+        if (bigEmoji != null) 'bigEmoji': bigEmoji,
+        'likesCount': 0,
+        'parentId': parentId,
+        if (replyToName != null) 'replyToName': replyToName,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await statsRef.set({'commentsCount': FieldValue.increment(1)}, SetOptions(merge: true));
+      return;
+    }
 
     final addedRef = await _db.collection('posts').doc(postId).collection('comments').add({
       'authorId': user.uid,

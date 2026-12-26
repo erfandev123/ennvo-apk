@@ -746,6 +746,14 @@ class PhotoLabService {
     return ref.id;
   }
 
+  Future<void> deleteUserPhoto(PhotoLabItem item, EnnvoUser currentUser) async {
+    if (!item.isUserUpload || currentUser.isDemo) return;
+    if (item.authorId != currentUser.uid && !currentUser.isCeo) {
+      throw StateError('Only the owner can delete this upload');
+    }
+    await _db.collection('photoLabPosts').doc(item.id).delete();
+  }
+
   DocumentReference<Map<String, dynamic>> _statsDoc(PhotoLabItem item) {
     return item.isUserUpload
         ? _db.collection('photoLabPosts').doc(item.id)

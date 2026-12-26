@@ -553,9 +553,9 @@ class SongLabService {
 
   Future<void> updateSongPrivacy(String songId, String privacy) async {
     if (songId.isEmpty || songId.startsWith('ennvo-song-') || songId.startsWith('api_')) return;
-    await _db.collection('songs').doc(songId).set({
+    await _db.collection('songs').doc(songId).update({
       'privacy': privacy,
       'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    });
   }
 }

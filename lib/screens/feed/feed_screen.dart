@@ -345,14 +345,16 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                     text: p.title,
                   ))
               .toList();
-          _posts = shuffledPosts;
+          final seenExistingIds = _posts.map((e) => e.id).toSet();
+          final brandNewPosts = shuffledPosts.where((p) => seenExistingIds.add(p.id)).toList();
+          _posts = [...brandNewPosts, ..._posts];
           _stories = [...newStoryAdditions, ..._stories];
           if (shuffledPicks.isNotEmpty) {
             final seenP = _aestheticPicks.map((e) => e.id).toSet();
             _aestheticPicks = [...shuffledPicks.where((p) => seenP.add(p.id)), ..._aestheticPicks];
           }
           _plCursor = picksRes.nextCursor ?? '1';
-          _visibleCount = 12;
+          _visibleCount = _visibleCount < 12 ? 12 : _visibleCount + 4;
           _refreshing = false;
         });
       }

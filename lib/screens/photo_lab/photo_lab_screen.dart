@@ -428,10 +428,10 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
     }
   }
 
-  void _openDetail(PhotoLabItem item) {
+  Future<void> _openDetail(PhotoLabItem item) async {
     unawaited(PhotoLabService.instance.recordInterest(item.title, category: item.category, weight: 2.4));
-    Navigator.of(context).push(
-      PageRouteBuilder<void>(
+    final res = await Navigator.of(context).push<String>(
+      PageRouteBuilder<String>(
         transitionDuration: const Duration(milliseconds: 180),
         pageBuilder: (_, __, ___) => PhotoLabDetailScreen(
           item: item,
@@ -444,6 +444,11 @@ class _PhotoLabScreenState extends State<PhotoLabScreen> {
         },
       ),
     );
+    if (res == 'deleted' && mounted) {
+      setState(() {
+        _items = _items.where((e) => e.id != item.id).toList();
+      });
+    }
   }
 
   @override
@@ -1149,6 +1154,48 @@ class _PhotoLabDetailScreenState extends State<PhotoLabDetailScreen> {
                             )
                           : Icon(Icons.download_rounded, color: fg),
                     ),
+                    if (item.isUserUpload &&
+                        (item.authorId == widget.currentUser.uid || widget.currentUser.isCeo))
+                      IconButton(
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Delete upload?'),
+                              content: const Text('This item will be permanently removed from Photo Lab.'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  style: TextButton.styleFrom(foregroundColor: EnnvoColors.danger),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok != true || !context.mounted) return;
+                          try {
+                            await PhotoLabService.instance.deleteUserPhoto(item, widget.currentUser);
+                            if (context.mounted) {
+                              Navigator.of(context).pop('deleted');
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Deleted from Photo Lab'), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Could not delete: $e'), behavior: SnackBarBehavior.floating),
+                              );
+                            }
+                          }
+                        },
+                        tooltip: 'Delete upload',
+                        icon: const Icon(Icons.delete_outline_rounded, color: EnnvoColors.danger, size: 22),
+                      ),
                     IconButton(
                       onPressed: _openShare,
                       tooltip: 'Share to Chat',

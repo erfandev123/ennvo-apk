@@ -165,6 +165,31 @@ class ChatService {
     } catch (_) {}
   }
 
+  /// Forces an immediate server fetch of conversations & preloads top threads
+  /// so new messages sent while the app was closed show up right away on open.
+  Future<void> refreshConversationsNow(String userId) async {
+    if (userId.isEmpty || userId.startsWith('demo-')) return;
+    try {
+      if (FirebaseAuth.instance.currentUser == null) {
+        await AuthService.instance.ensureFirebaseAuthSession();
+      }
+      final snap = await _db
+          .collection('conversations')
+          .where('participantIds', arrayContains: userId)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 6));
+      final list = snap.docs.map(ChatConversation.fromDoc).toList();
+      final nowFallback = DateTime.now();
+      list.sort((a, b) => (b.updatedAt ?? nowFallback).compareTo(a.updatedAt ?? nowFallback));
+      _recordRecentPeers(list, userId);
+      _reconcileClearedUnread(list, userId);
+      await _saveCachedConversations(userId, list);
+      preloadTopConversations(list);
+    } catch (_) {
+      // Offline / transient network — Firestore stream will emit when ready
+    }
+  }
+
   Stream<List<ChatConversation>> subscribeConversations(String userId) {
     if (userId.isEmpty || userId.startsWith('demo-')) {
       _recordRecentPeers(demoConversations, userId);

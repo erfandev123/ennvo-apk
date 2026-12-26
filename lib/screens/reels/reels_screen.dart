@@ -88,6 +88,8 @@ class _ReelsScreenState extends State<ReelsScreen> {
   Set<String> _suppressedCategories = {};
 
   bool _followingTab = false;
+  int _refreshSeed = 0;
+  bool _refreshing = false;
   late int _activeIndex;
   int _reelEnterMs = 0;
   bool _isMuted = false;
@@ -241,6 +243,43 @@ class _ReelsScreenState extends State<ReelsScreen> {
       }
       return true;
     }).toList();
+  }
+
+  Future<void> _refreshReels() async {
+    if (_refreshing) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _refreshing = true;
+      _refreshSeed += 1;
+    });
+    try {
+      final fetched = await ReelsService.instance.fetchFreshReels();
+      if (!mounted) return;
+      final source = fetched.isNotEmpty ? fetched : _rawReels;
+      final rng = math.Random(DateTime.now().millisecondsSinceEpoch ^ _refreshSeed);
+      final shuffled = List<ReelPost>.from(source)..shuffle(rng);
+      // Put unseen reels ahead of previously seen ones so fresh videos appear first!
+      final unseen = shuffled.where((r) => !_seenIds.contains(r.id)).toList();
+      final seen = shuffled.where((r) => _seenIds.contains(r.id)).toList();
+      final combined = unseen.isNotEmpty ? [...unseen, ...seen] : shuffled;
+      // Rotate away from whatever was previously at index 0 if possible
+      if (combined.length > 1 && _orderedReels.isNotEmpty && combined.first.id == _orderedReels.first.id) {
+        final first = combined.removeAt(0);
+        combined.add(first);
+      }
+      setState(() {
+        _rawReels = source;
+        _orderedReels = _filterAllowedReels(combined);
+        _activeIndex = 0;
+        _refreshing = false;
+      });
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(0);
+      }
+      _precacheAdjacentThumbnails(0, _orderedReels);
+    } catch (_) {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   @override
@@ -404,11 +443,17 @@ class _ReelsScreenState extends State<ReelsScreen> {
               ),
             )
           else
-            PageView.builder(
+            RefreshIndicator(
+              color: const Color(0xFFFF2D55),
+              backgroundColor: const Color(0xFF0F172A),
+              edgeOffset: topPad + 44,
+              notificationPredicate: (n) => _activeIndex == 0 && n.depth == 0,
+              onRefresh: _refreshReels,
+              child: PageView.builder(
               controller: _pageController,
               physics: _anyCommentsOpen
                   ? const NeverScrollableScrollPhysics()
-                  : const PageScrollPhysics(),
+                  : const AlwaysScrollableScrollPhysics(parent: PageScrollPhysics()),
               scrollDirection: Axis.vertical,
               allowImplicitScrolling: true,
               itemCount: reels.length,
@@ -481,7 +526,9 @@ class _ReelsScreenState extends State<ReelsScreen> {
                   ),
                 );
               },
+              ),
             ),
+
 
           // Top Compact "For You" & "Following" tabs + Search icon on Right (or Back button on left when opened from Search/Profile/Activity)
           Positioned(
@@ -832,6 +879,7 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
   late int _repostsCount;
   late int _commentsCount;
   bool _following = false;
+  bool _followBurst = false;
 
   List<ReelInteractionActor> _likeActors = [];
   List<ReelInteractionActor> _repostActors = [];
@@ -1422,8 +1470,15 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
 
   void _toggleFollow() {
     if (!_requireRealAccount('follow creators')) return;
+    HapticFeedback.lightImpact();
     final prev = _following;
-    setState(() => _following = !prev);
+    setState(() {
+      _following = !prev;
+      _followBurst = true;
+    });
+    Future.delayed(const Duration(milliseconds: 260), () {
+      if (mounted) setState(() => _followBurst = false);
+    });
     ReelsService.instance.toggleFollow(
       currentUser: widget.currentUser,
       targetUserId: widget.reel.authorId,
@@ -1893,21 +1948,22 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                               width: 58,
                                               height: 58,
                                               child: CustomPaint(
-                                                painter: _EnnvoHollowRingPainter(
-                                                  strokeWidth: 2.8,
+                                                painter: const _EnnvoHollowRingPainter(
+                                                  strokeWidth: 2.9,
                                                   colors: [
-                                                    const Color(0xFF38BDF8),
-                                                    reelLikeColor(widget.reel.id),
-                                                    const Color(0xFFEC4899),
-                                                    reelFavoriteColor(widget.reel.id),
-                                                    const Color(0xFF38BDF8),
+                                                    Color(0xFF00F2FE),
+                                                    Color(0xFF8B5CF6),
+                                                    Color(0xFFFF2D75),
+                                                    Color(0xFFFF7A18),
+                                                    Color(0xFFFDE047),
+                                                    Color(0xFF00F2FE),
                                                   ],
                                                 ),
                                                 child: Center(
                                                   child: EnnvoAvatar(
                                                     imageUrl: creatorAvatar,
                                                     fallbackName: creatorName,
-                                                    radius: 22.5,
+                                                    radius: 22.0,
                                                   ),
                                                 ),
                                               ),
@@ -1919,32 +1975,40 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                               child: GestureDetector(
                                                 onTap: _toggleFollow,
                                                 child: AnimatedScale(
-                                                  scale: _following ? 0.92 : 1.0,
+                                                  scale: _followBurst ? 1.32 : (_following ? 0.94 : 1.0),
                                                   duration: const Duration(milliseconds: 220),
                                                   curve: Curves.easeOutBack,
                                                   child: AnimatedContainer(
                                                     duration: const Duration(milliseconds: 220),
                                                     curve: Curves.easeOutCubic,
-                                                    width: 22,
-                                                    height: 22,
+                                                    width: 23,
+                                                    height: 23,
                                                     decoration: BoxDecoration(
-                                                      color: _following
-                                                          ? const Color(0xFF10B981)
-                                                          : Colors.white,
+                                                      gradient: _following
+                                                          ? const LinearGradient(
+                                                              colors: [Color(0xFF10B981), Color(0xFF059669)],
+                                                            )
+                                                          : const LinearGradient(
+                                                              begin: Alignment.topLeft,
+                                                              end: Alignment.bottomRight,
+                                                              colors: [Color(0xFFFF2D55), Color(0xFFFF006E)],
+                                                            ),
                                                       shape: BoxShape.circle,
                                                       boxShadow: [
                                                         BoxShadow(
                                                           color: (_following
                                                                   ? const Color(0xFF10B981)
-                                                                  : Colors.white)
-                                                              .withValues(alpha: 0.72),
-                                                          blurRadius: 10,
-                                                          spreadRadius: 1,
+                                                                  : const Color(0xFFFF2D55))
+                                                              .withValues(alpha: _followBurst ? 0.95 : 0.72),
+                                                          blurRadius: _followBurst ? 18 : 10,
+                                                          spreadRadius: _followBurst ? 3 : 0.8,
                                                         ),
                                                       ],
                                                     ),
                                                     child: AnimatedSwitcher(
-                                                      duration: const Duration(milliseconds: 180),
+                                                      duration: const Duration(milliseconds: 190),
+                                                      transitionBuilder: (child, anim) =>
+                                                          ScaleTransition(scale: anim, child: child),
                                                       child: _following
                                                           ? const Icon(
                                                               Icons.check_rounded,
@@ -1955,8 +2019,8 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                                           : const Icon(
                                                               Icons.add_rounded,
                                                               key: ValueKey('f_no'),
-                                                              color: Colors.black,
-                                                              size: 15,
+                                                              color: Colors.white,
+                                                              size: 16,
                                                             ),
                                                     ),
                                                   ),
@@ -2018,7 +2082,9 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                                   SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 15),
                                   _ReelRailButton(
                                     onTap: _openShare,
-                                    icon: const EnnvoIonShareIcon(size: 29, color: Colors.white),
+                                    icon: AppPrefsService.instance.reelStyle == 'tiktok'
+                                        ? const EnnvoNavMessageIcon(size: 26, color: Colors.white)
+                                        : const EnnvoIonShareIcon(size: 29, color: Colors.white),
                                     label: 'Share',
                                   ),
                                   SizedBox(height: AppPrefsService.instance.reelStyle == 'tiktok' ? 8 : 14),
@@ -3378,11 +3444,21 @@ class _EnnvoHollowRingPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = (size.shortestSide - strokeWidth) / 2;
     final rect = Rect.fromCircle(center: center, radius: radius);
+    final shader = SweepGradient(
+      colors: colors,
+      transform: const GradientRotation(-math.pi / 2),
+    ).createShader(rect);
+    final glowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth + 2.2
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0)
+      ..shader = shader;
+    canvas.drawCircle(center, radius, glowPaint);
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
-      ..shader = SweepGradient(colors: colors).createShader(rect);
+      ..shader = shader;
     canvas.drawCircle(center, radius, paint);
   }
 

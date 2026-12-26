@@ -1074,36 +1074,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           child: SizedBox(
                             height: bannerHeight,
                             width: double.infinity,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (liveProfile.banner.isNotEmpty)
-                                  (isEnnvoVideoMediaUrl(liveProfile.banner)
-                                      ? EnnvoAutoLoopVideo(
-                                          url: liveProfile.banner,
-                                          fit: BoxFit.cover,
-                                        )
-                                      : EnnvoMediaImage(
-                                          source: liveProfile.banner,
-                                          fit: BoxFit.cover,
-                                        )),
-                                if (liveProfile.banner.isNotEmpty) DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      stops: const [0.0, 0.36, 0.72, 0.94, 1.0],
-                                      colors: [
-                                        Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
-                                        Colors.transparent,
-                                        bg.withValues(alpha: isDark ? 0.56 : 0.64),
-                                        bg.withValues(alpha: isDark ? 0.95 : 0.97),
-                                        bg,
-                                      ],
+                            child: ColoredBox(
+                              color: bg,
+                              child: ClipRect(
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (liveProfile.banner.isNotEmpty)
+                                      Positioned(
+                                        top: 0,
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 2,
+                                        child: isEnnvoVideoMediaUrl(liveProfile.banner)
+                                            ? EnnvoAutoLoopVideo(
+                                                url: liveProfile.banner,
+                                                fit: BoxFit.cover,
+                                              )
+                                            : EnnvoMediaImage(
+                                                source: liveProfile.banner,
+                                                fit: BoxFit.cover,
+                                              ),
+                                      ),
+                                    if (liveProfile.banner.isNotEmpty)
+                                      Positioned.fill(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              stops: const [0.0, 0.32, 0.64, 0.84, 0.93, 1.0],
+                                              colors: [
+                                                Colors.black.withValues(alpha: isDark ? 0.22 : 0.06),
+                                                Colors.transparent,
+                                                bg.withValues(alpha: isDark ? 0.42 : 0.50),
+                                                bg.withValues(alpha: isDark ? 0.88 : 0.92),
+                                                bg,
+                                                bg,
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    // Opaque bottom feather strip hides any subpixel video surface seam
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      height: 10,
+                                      child: ColoredBox(color: bg),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ),

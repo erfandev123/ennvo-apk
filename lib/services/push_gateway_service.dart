@@ -208,7 +208,7 @@ class PushGatewayService {
     if (tok == null || tok.isEmpty) {
       return 'Local alert sent. FCM token is still unavailable — check internet/Play Services.';
     }
-    return 'Test notification sent! Note: closed-app pushes also require Firebase Cloud Functions deployed.';
+    return 'Test notification sent! Closed-app pushes are active via Ennvo Push Gateway.';
   }
 
   String? _buildPayloadFromRemoteData(Map<String, dynamic> data) {
@@ -333,44 +333,59 @@ class PushGatewayService {
   }) async {
     final target = recipientUid.trim();
     if (target.isEmpty || target.startsWith('demo-')) return;
-    final me = FirebaseAuth.instance.currentUser;
+    var me = FirebaseAuth.instance.currentUser;
+    if (me == null) {
+      await AuthService.instance.ensureFirebaseAuthSession();
+      me = FirebaseAuth.instance.currentUser;
+    }
     if (me == null || me.uid == target) return;
 
     final endpoint = _envPushUrl.trim().isNotEmpty
         ? _envPushUrl.trim()
         : resolveEnnvoApiEndpoint('', '/api/push');
-    try {
-      final idToken = await me.getIdToken();
-      if (idToken == null || idToken.isEmpty) return;
-      await http
-          .post(
-            Uri.parse(endpoint),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $idToken',
-            },
-            body: jsonEncode({
-              'recipientUid': target,
-              'targetUserId': target,
-              'type': type,
-              'title': title,
-              'body': body,
-              if (avatar.isNotEmpty) 'avatar': avatar,
-              if (convId.isNotEmpty) 'convId': convId,
-              if (callId.isNotEmpty) 'callId': callId,
-              if (callType.isNotEmpty) 'callType': callType,
-              if (postId.isNotEmpty) 'postId': postId,
-              if (songId.isNotEmpty) 'songId': songId,
-              if (commentId.isNotEmpty) 'commentId': commentId,
-              if (parentId.isNotEmpty) 'parentId': parentId,
-              if (activityType.isNotEmpty) 'activityType': activityType,
-              if (targetType.isNotEmpty) 'targetType': targetType,
-              if (postMedia.isNotEmpty) 'postMedia': postMedia,
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-    } catch (_) {
-      // Non-critical background push relay
+    final payload = jsonEncode({
+      'recipientUid': target,
+      'targetUserId': target,
+      'type': type,
+      'title': title,
+      'body': body,
+      if (avatar.isNotEmpty) 'avatar': avatar,
+      if (convId.isNotEmpty) 'convId': convId,
+      if (callId.isNotEmpty) 'callId': callId,
+      if (callType.isNotEmpty) 'callType': callType,
+      if (postId.isNotEmpty) 'postId': postId,
+      if (songId.isNotEmpty) 'songId': songId,
+      if (commentId.isNotEmpty) 'commentId': commentId,
+      if (parentId.isNotEmpty) 'parentId': parentId,
+      if (activityType.isNotEmpty) 'activityType': activityType,
+      if (targetType.isNotEmpty) 'targetType': targetType,
+      if (postMedia.isNotEmpty) 'postMedia': postMedia,
+    });
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final idToken = await me.getIdToken(attempt == 1);
+        if (idToken == null || idToken.isEmpty) return;
+        final res = await http
+            .post(
+              Uri.parse(endpoint),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $idToken',
+              },
+              body: payload,
+            )
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          return;
+        }
+        debugPrint('[Ennvo] dispatchRemotePush HTTP ${res.statusCode}: ${res.body}');
+        if (res.statusCode != 401 && res.statusCode < 500) return;
+      } catch (e) {
+        debugPrint('[Ennvo] dispatchRemotePush attempt ${attempt + 1} notice: $e');
+      }
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
     }
   }
 

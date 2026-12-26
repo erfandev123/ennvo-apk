@@ -11,6 +11,7 @@ import '../../models/ennvo_user.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/in_app_notification_service.dart';
+import '../../services/push_gateway_service.dart';
 import '../../services/local_push_notification_service.dart';
 import '../../services/reels_service.dart';
 import '../../services/user_service.dart';
@@ -369,6 +370,10 @@ class _EnnvoAppShellState extends State<EnnvoAppShell> with RouteAware, WidgetsB
     } else if (state == AppLifecycleState.resumed) {
       if (mounted && _appInBackground) {
         setState(() => _appInBackground = false);
+      }
+      if (!_user.isDemo && _user.uid.isNotEmpty) {
+        unawaited(ChatService.instance.refreshConversationsNow(_user.uid));
+        unawaited(PushGatewayService.instance.registerForUser(_user.uid));
       }
     }
   }
