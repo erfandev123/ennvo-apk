@@ -63,6 +63,8 @@ class _SongLabScreenState extends State<SongLabScreen> {
   int _activeReelIndex = 0;
   String _tab = 'trending'; // 'trending' | 'for_you' | 'following' | 'my_songs'
   String _query = '';
+  Timer? _searchDebounce;
+  List<EnnvoSongTrack> _liveApiSongs = const [];
   EnnvoSongTrack? _playingSong;
   bool _handledInitialTarget = false;
 
@@ -120,10 +122,28 @@ class _SongLabScreenState extends State<SongLabScreen> {
         .toList();
     final seen = local.map((e) => e.id).toSet();
     final extra = approvedTracks.where((e) => seen.add(e.id)).toList();
-    return [...local, ...extra];
+    final liveExtra = q.isNotEmpty
+        ? _liveApiSongs.where((e) => seen.add(e.id)).toList()
+        : const <EnnvoSongTrack>[];
+    return [...local, ...extra, ...liveExtra];
   }
 
-  void _handleSearchChanged(String v) => setState(() => _query = v);
+  void _handleSearchChanged(String v) {
+    setState(() => _query = v);
+    _searchDebounce?.cancel();
+    final trimmed = v.trim();
+    if (trimmed.length < 2) {
+      if (_liveApiSongs.isNotEmpty) {
+        setState(() => _liveApiSongs = const []);
+      }
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 340), () async {
+      final hits = await SongLabService.instance.searchExternalSongs(trimmed, limit: 20);
+      if (!mounted || _query.trim() != trimmed) return;
+      setState(() => _liveApiSongs = hits);
+    });
+  }
 
   Future<void> _hydrateLikes(List<EnnvoSongTrack> list) async {
     if (widget.currentUser.isDemo || widget.currentUser.uid.isEmpty) return;
@@ -179,6 +199,7 @@ class _SongLabScreenState extends State<SongLabScreen> {
     if (!AppPrefsService.instance.backgroundSongPlay) {
       EnnvoAudioPlaybackService.instance.stopIfOwnerPrefix('song_lab_');
     }
+    _searchDebounce?.cancel();
     _songsSub?.cancel();
     _followingSub?.cancel();
     _reelPageCtrl.dispose();

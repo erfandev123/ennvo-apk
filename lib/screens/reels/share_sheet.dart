@@ -51,6 +51,9 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   final Set<String> _selectedFriendIds = {};
   List<EnnvoUser> _friends = [];
   List<PhotoLabItem> _aestheticPicks = const [];
+  final ScrollController _plStripCtrl = ScrollController();
+  String _plStripCursor = '';
+  bool _plStripLoading = false;
   int _visibleFriendLimit = 15;
   String _query = '';
   bool _sending = false;
@@ -71,7 +74,37 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
     );
     _friendsScrollCtrl.addListener(_onFriendsScroll);
     _refreshFriends();
+    _plStripCtrl.addListener(_onPlStripScroll);
     _loadAestheticPicks();
+  }
+
+  void _onPlStripScroll() {
+    if (!_plStripCtrl.hasClients || _plStripLoading) return;
+    if (_plStripCtrl.position.extentAfter < 160) {
+      _loadMorePlStrip();
+    }
+  }
+
+  Future<void> _loadMorePlStrip() async {
+    if (_plStripLoading) return;
+    _plStripLoading = true;
+    try {
+      final res = await PhotoLabService.instance.fetchHome(
+        cursor: _plStripCursor.isEmpty ? '1' : _plStripCursor,
+        limit: 12,
+        media: 'all',
+      );
+      if (!mounted) return;
+      final seen = _aestheticPicks.map((e) => e.id).toSet();
+      final fresh = res.items.where((p) => p.imageUrl.trim().isNotEmpty && seen.add(p.id)).toList();
+      setState(() {
+        if (fresh.isNotEmpty) _aestheticPicks = [..._aestheticPicks, ...fresh];
+        _plStripCursor = res.nextCursor ?? '${(int.tryParse(_plStripCursor) ?? 1) + 1}';
+        _plStripLoading = false;
+      });
+    } catch (_) {
+      _plStripLoading = false;
+    }
   }
 
   Future<void> _loadAestheticPicks() async {
@@ -122,6 +155,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
   @override
   void dispose() {
     _friendsScrollCtrl.removeListener(_onFriendsScroll);
+    _plStripCtrl.dispose();
     _friendsScrollCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
@@ -505,6 +539,7 @@ class _ReelShareSheetState extends State<ReelShareSheet> {
                 SizedBox(
                   height: 88,
                   child: ListView.separated(
+                    controller: _plStripCtrl,
                     padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
                     scrollDirection: Axis.horizontal,
                     physics: const BouncingScrollPhysics(),

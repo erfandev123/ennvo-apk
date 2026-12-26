@@ -100,7 +100,6 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
   late ThemeMode _themeMode;
   late String _navStyle;
   late bool _dataSaver;
-  bool _showSplash = true;
 
   @override
   void initState() {
@@ -163,110 +162,8 @@ class _EnnvoAndroidAppState extends State<EnnvoAndroidApp> {
       themeMode: _themeMode,
       navigatorObservers: [ennvoRouteObserver],
       home: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: ennvoSystemOverlayStyle(isDarkSurface: _showSplash || _themeMode == ThemeMode.dark),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            mainContent,
-            if (_showSplash)
-              _EnnvoSymbolLaunchSplash(
-                showWelcomeCaption: widget.isFirstLaunch,
-                onCompleted: () {
-                  if (mounted) setState(() => _showSplash = false);
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EnnvoSymbolLaunchSplash extends StatefulWidget {
-  final bool showWelcomeCaption;
-  final VoidCallback onCompleted;
-
-  const _EnnvoSymbolLaunchSplash({
-    required this.showWelcomeCaption,
-    required this.onCompleted,
-  });
-
-  @override
-  State<_EnnvoSymbolLaunchSplash> createState() => _EnnvoSymbolLaunchSplashState();
-}
-
-class _EnnvoSymbolLaunchSplashState extends State<_EnnvoSymbolLaunchSplash>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _ctrl;
-  late Animation<double> _screenFade;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 680),
-    );
-    _screenFade = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _ctrl, curve: const Interval(0.66, 1.0, curve: Curves.easeOut)),
-    );
-
-    _ctrl.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        widget.onCompleted();
-      }
-    });
-    _ctrl.forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, child) {
-        return Opacity(
-          opacity: _screenFade.value,
-          child: child,
-        );
-      },
-      child: Material(
-        color: Colors.black,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const EnnvoSymbolMark(size: 84, color: Colors.white),
-              const SizedBox(height: 12),
-              const Text(
-                'Ennvo',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 26,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
-                ),
-              ),
-              if (widget.showWelcomeCaption) ...[
-                const SizedBox(height: 6),
-                const Text(
-                  'Welcome to Ennvo',
-                  style: TextStyle(
-                    color: Colors.white60,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w400,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        value: ennvoSystemOverlayStyle(isDarkSurface: _themeMode == ThemeMode.dark),
+        child: mainContent,
       ),
     );
   }

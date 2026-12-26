@@ -56,9 +56,16 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<String, GlobalKey> _cardKeys = <String, GlobalKey>{};
   StreamSubscription<List<ReelPost>>? _postsSub;
+  static const List<String> _endlessTopics = <String>[
+    'aesthetic', 'anime', 'wallpaper', 'dreamy', 'sunset', 'city night',
+    'nature', 'cute', 'minimal', 'vintage', 'music', 'coffee', 'sky',
+    'neon', 'art', 'edit',
+  ];
   List<PhotoLabItem> _aestheticPicks = const [];
   String _plCursor = '1';
+  int _plTopicIdx = 0;
   bool _loadingMorePl = false;
+  int _totalFeedRenderCount = 8;
   StreamSubscription<List<StoryItem>>? _storiesSub;
   StreamSubscription<Set<String>>? _followingSub;
 
@@ -144,30 +151,50 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   GlobalKey _keyForPost(String postId) =>
       _cardKeys.putIfAbsent(postId, () => GlobalKey());
 
+  Future<void> _fetchMoreEndlessPicks() async {
+    if (_loadingMorePl) return;
+    _loadingMorePl = true;
+    try {
+      final topic = _endlessTopics[_plTopicIdx % _endlessTopics.length];
+      final useHome = _plTopicIdx == 0;
+      final res = useHome
+          ? await PhotoLabService.instance.fetchHome(cursor: _plCursor, limit: 18, media: 'all')
+          : await PhotoLabService.instance.search(query: topic, cursor: _plCursor, limit: 18, media: 'all');
+      if (!mounted) return;
+      final existing = _aestheticPicks.map((e) => e.id).toSet();
+      final fresh = res.items.where((e) => e.imageUrl.trim().isNotEmpty && existing.add(e.id)).toList();
+      setState(() {
+        if (fresh.isNotEmpty) {
+          _aestheticPicks = [..._aestheticPicks, ...fresh];
+          _visibleCount += 10;
+        }
+        if (res.nextCursor != null && res.nextCursor!.isNotEmpty && fresh.length >= 4) {
+          _plCursor = res.nextCursor!;
+        } else {
+          // Rotate to next discovery topic so endless feed never stalls
+          _plTopicIdx += 1;
+          _plCursor = '';
+        }
+        _loadingMorePl = false;
+      });
+    } catch (_) {
+      _plTopicIdx += 1;
+      _plCursor = '';
+      _loadingMorePl = false;
+    }
+  }
+
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
-    if (pos.pixels >= pos.maxScrollExtent - 480) {
-      final totalVisible = _posts.where((p) => !_hiddenIds.contains(p.id) && p.privacy != 'private').length;
-      if (_visibleCount >= totalVisible - 2 && !_loadingMorePl) {
-        _loadingMorePl = true;
-        PhotoLabService.instance.fetchHome(cursor: _plCursor, limit: 14, media: 'all').then((res) {
-          if (!mounted) return;
-          setState(() {
-            final existing = _aestheticPicks.map((e) => e.id).toSet();
-            final fresh = res.items.where((e) => existing.add(e.id)).toList();
-            _aestheticPicks = [..._aestheticPicks, ...fresh];
-            _plCursor = res.nextCursor ?? '${(int.tryParse(_plCursor) ?? 1) + 1}';
-            _loadingMorePl = false;
-          });
-        }).catchError((_) {
-          _loadingMorePl = false;
+    if (pos.pixels >= pos.maxScrollExtent - 680) {
+      if (_visibleCount < _totalFeedRenderCount) {
+        setState(() {
+          _visibleCount = (_visibleCount + 10).clamp(10, _totalFeedRenderCount);
         });
       }
-      if (_visibleCount < totalVisible) {
-        setState(() {
-          _visibleCount = (_visibleCount + 8).clamp(8, totalVisible);
-        });
+      if (_visibleCount >= _totalFeedRenderCount - 6) {
+        unawaited(_fetchMoreEndlessPicks());
       }
     }
     _scheduleFocusEvaluation();
@@ -271,7 +298,11 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
 
     _storiesSub = FeedService.instance.subscribeStories().listen((items) {
       if (!mounted) return;
-      setState(() => _stories = items);
+      setState(() {
+        final existingPl = _stories.where((s) => s.id.startsWith('pl_story_')).toList();
+        final seen = items.map((s) => s.id).toSet();
+        _stories = [...items, ...existingPl.where((s) => seen.add(s.id))];
+      });
       _precacheStories(items);
     }, onError: (_) {});
 
@@ -287,9 +318,11 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     HapticFeedback.lightImpact();
     if (mounted) setState(() => _refreshing = true);
     try {
+      final nextTopic = _endlessTopics[(_plTopicIdx + 1) % _endlessTopics.length];
+      _plTopicIdx += 1;
       final results = await Future.wait<dynamic>([
         FeedService.instance.refreshFeedPosts(),
-        PhotoLabService.instance.fetchHome(cursor: '0', limit: 16, refresh: true),
+        PhotoLabService.instance.search(query: nextTopic, limit: 18, media: 'all'),
       ]);
       final fresh = results[0] as List<ReelPost>;
       final picksRes = results[1] as PhotoLabPageResult;
@@ -319,7 +352,7 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
             _aestheticPicks = [...shuffledPicks.where((p) => seenP.add(p.id)), ..._aestheticPicks];
           }
           _plCursor = picksRes.nextCursor ?? '1';
-          _visibleCount = 8;
+          _visibleCount = 12;
           _refreshing = false;
         });
       }
@@ -423,9 +456,10 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
   }
 
   List<ReelPost> _buildFallbackFeedPosts(AdminAppConfig cfg) {
+    final out = <ReelPost>[];
     final curated = cfg.curatedFeedPosts;
     if (curated.isNotEmpty) {
-      return curated
+      out.addAll(curated
           .take(8)
           .map((c) => ReelPost(
                 id: 'curated_post_${c.id}',
@@ -441,10 +475,10 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
                 category: c.category,
                 privacy: 'public',
                 createdAt: DateTime.now(),
-              ))
-          .toList();
+              )));
     }
-    return _aestheticPicks
+    final seenFallback = out.map((e) => e.id).toSet();
+    out.addAll(_aestheticPicks
         .where((p) => p.imageUrl.isNotEmpty)
         .map((p) => ReelPost(
               id: 'pl_post_${p.id}',
@@ -461,7 +495,8 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
               privacy: 'public',
               createdAt: DateTime.now(),
             ))
-        .toList();
+        .where((e) => seenFallback.add(e.id)));
+    return out;
   }
 
   @override
@@ -527,6 +562,10 @@ class _FeedScreenState extends State<FeedScreen> with RouteAware {
     while (pickIdx < fallbackPosts.length) {
       final pick = fallbackPosts[pickIdx++];
       if (seenIds.add(pick.id)) allVisible.add(pick);
+    }
+    _totalFeedRenderCount = allVisible.length;
+    if (_visibleCount < 10 && allVisible.length >= 10) {
+      _visibleCount = 10;
     }
     final visiblePosts = allVisible.take(_visibleCount).toList();
 

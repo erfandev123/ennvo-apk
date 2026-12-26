@@ -459,10 +459,50 @@ class SongLabService {
     } catch (_) {}
   }
 
-  /// Searches live Song Lab API tracks to append after user-uploaded Ennvo songs.
-  Future<List<EnnvoSongTrack>> searchExternalSongs(String query, {int limit = 18}) async {
+  /// Searches full-length songs via Ennvo's live Song Lab API proxy
+  /// (Audius, JioSaavn full 320kbps AAC, Deezer), with iTunes fallback.
+  Future<List<EnnvoSongTrack>> searchExternalSongs(String query, {int limit = 20}) async {
     final clean = query.trim();
     if (clean.isEmpty) return const [];
+    // 1. Primary: Ennvo server proxy returning full-length playable tracks
+    try {
+      final proxyUri = Uri.https('ennvo.vercel.app', '/api/song-lab/search', {
+        'q': clean,
+        'limit': '$limit',
+      });
+      final res = await http.get(proxyUri).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final items = decoded is Map ? decoded['items'] : null;
+        if (items is List && items.isNotEmpty) {
+          final out = <EnnvoSongTrack>[];
+          for (final raw in items) {
+            if (raw is! Map) continue;
+            final audioUrl = (raw['audioUrl'] ?? raw['previewUrl'] ?? '').toString().trim();
+            if (audioUrl.isEmpty) continue;
+            final trackId = (raw['id'] ?? audioUrl.hashCode).toString();
+            final art = (raw['coverUrl'] ?? '').toString().trim();
+            final secs = ((raw['duration'] as num?)?.toInt() ?? 180).clamp(1, 3600);
+            out.add(EnnvoSongTrack(
+              id: 'api_$trackId',
+              title: (raw['title'] ?? 'Song').toString(),
+              artist: (raw['artist'] ?? 'Artist').toString(),
+              coverUrl: art,
+              previewUrl: audioUrl,
+              durationSeconds: secs,
+              durationLabel: formatSongDuration(secs),
+              authorId: 'song_lab_api',
+              authorName: (raw['artist'] ?? 'Song Lab').toString(),
+              authorAvatar: art,
+              category: (raw['category'] ?? raw['genre'] ?? 'Full').toString(),
+            ));
+          }
+          if (out.isNotEmpty) return out;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: iTunes public search
     try {
       final uri = Uri.https('itunes.apple.com', '/search', {
         'term': clean,

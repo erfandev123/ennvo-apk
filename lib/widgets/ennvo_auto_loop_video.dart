@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 bool isEnnvoVideoMediaUrl(String url) {
-  final clean = url.trim().toLowerCase().split('?').first;
+  final clean = url.trim().toLowerCase().split('#').first.split('?').first;
   return clean.endsWith('.mp4') ||
       clean.endsWith('.mov') ||
       clean.endsWith('.webm') ||
@@ -10,8 +11,24 @@ bool isEnnvoVideoMediaUrl(String url) {
       clean.contains('/video/');
 }
 
+({String cleanUrl, int startMs, int? endMs}) parseEnnvoVideoTrim(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  final hashIdx = trimmed.indexOf('#t=');
+  if (hashIdx == -1) {
+    return (cleanUrl: trimmed, startMs: 0, endMs: null);
+  }
+  final cleanUrl = trimmed.substring(0, hashIdx);
+  final frag = trimmed.substring(hashIdx + 3).split('&').first;
+  final parts = frag.split(',');
+  final startSec = parts.isNotEmpty ? (double.tryParse(parts[0]) ?? 0.0) : 0.0;
+  final endSec = parts.length > 1 ? double.tryParse(parts[1]) : null;
+  final startMs = (startSec * 1000).round().clamp(0, 600000);
+  final endMs = (endSec != null && endSec > startSec) ? (endSec * 1000).round() : null;
+  return (cleanUrl: cleanUrl, startMs: startMs, endMs: endMs);
+}
+
 /// Lag-free, muted, auto-looping video surface used for Profile Video Banners (<=20s)
-/// and Live Video Profile Pictures (<=5s). Gracefully shows fallback while loading.
+/// and Live Video Profile Pictures (<=5s). Supports trimmed segments via `#t=start,end`.
 class EnnvoAutoLoopVideo extends StatefulWidget {
   final String url;
   final BoxFit fit;
@@ -30,7 +47,10 @@ class EnnvoAutoLoopVideo extends StatefulWidget {
 
 class _EnnvoAutoLoopVideoState extends State<EnnvoAutoLoopVideo> {
   VideoPlayerController? _controller;
+  Timer? _loopGuardTimer;
   bool _ready = false;
+  int _startMs = 0;
+  int? _endMs;
 
   @override
   void initState() {
@@ -48,10 +68,12 @@ class _EnnvoAutoLoopVideoState extends State<EnnvoAutoLoopVideo> {
   }
 
   Future<void> _initVideo(String rawUrl) async {
-    final clean = rawUrl.trim();
-    if (clean.isEmpty) return;
-    final uri = Uri.tryParse(clean);
+    final parsed = parseEnnvoVideoTrim(rawUrl);
+    if (parsed.cleanUrl.isEmpty) return;
+    final uri = Uri.tryParse(parsed.cleanUrl);
     if (uri == null) return;
+    _startMs = parsed.startMs;
+    _endMs = parsed.endMs;
     try {
       final ctrl = VideoPlayerController.networkUrl(
         uri,
@@ -64,8 +86,22 @@ class _EnnvoAutoLoopVideoState extends State<EnnvoAutoLoopVideo> {
         return;
       }
       await ctrl.setVolume(0);
-      await ctrl.setLooping(true);
+      await ctrl.setLooping(_endMs == null && _startMs == 0);
+      if (_startMs > 0) {
+        await ctrl.seekTo(Duration(milliseconds: _startMs));
+      }
       await ctrl.play();
+      if (_endMs != null || _startMs > 0) {
+        _loopGuardTimer = Timer.periodic(const Duration(milliseconds: 180), (_) {
+          final c = _controller;
+          if (c == null || !c.value.isInitialized) return;
+          final posMs = c.value.position.inMilliseconds;
+          final maxEnd = _endMs ?? c.value.duration.inMilliseconds;
+          if (maxEnd > _startMs && (posMs >= maxEnd || posMs + 120 < _startMs)) {
+            unawaited(c.seekTo(Duration(milliseconds: _startMs)));
+          }
+        });
+      }
       if (mounted) setState(() => _ready = true);
     } catch (_) {
       if (mounted) setState(() => _ready = false);
@@ -73,6 +109,8 @@ class _EnnvoAutoLoopVideoState extends State<EnnvoAutoLoopVideo> {
   }
 
   void _disposeController() {
+    _loopGuardTimer?.cancel();
+    _loopGuardTimer = null;
     final ctrl = _controller;
     _controller = null;
     _ready = false;

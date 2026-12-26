@@ -73,44 +73,44 @@ jobs:
             fi
           done
 
-          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/drawable-v21 android/app/src/main/res/drawable-nodpi android/app/src/main/res/values-v31
+          cp assets/images/ennvo_splash_android12_icon.png android/app/src/main/res/drawable-nodpi/ennvo_splash_android12_icon.png
+          cp assets/images/ennvo_splash_wordmark.png android/app/src/main/res/drawable-nodpi/ennvo_splash_wordmark.png
+          cp assets/images/ennvo_splash_combined.png android/app/src/main/res/drawable-nodpi/ennvo_splash_combined.png
           node -e '
             const fs = require("fs");
-            const splashIconXml = [
-              "<vector xmlns:android=\"http://schemas.android.com/apk/res/android\"",
-              "    android:width=\"88dp\"",
-              "    android:height=\"88dp\"",
-              "    android:viewportWidth=\"100\"",
-              "    android:viewportHeight=\"100\">",
-              "    <path",
-              "        android:pathData=\"M36,21.5 Q40,14.2 45.2,19.6\"",
-              "        android:strokeColor=\"#FFFFFF\"",
-              "        android:strokeWidth=\"5.4\"",
-              "        android:strokeLineCap=\"round\" />",
-              "    <path",
-              "        android:pathData=\"M57.2,17.8 Q62.2,11.4 67.2,17.4\"",
-              "        android:strokeColor=\"#FFFFFF\"",
-              "        android:strokeWidth=\"5.4\"",
-              "        android:strokeLineCap=\"round\" />",
-              "    <path",
-              "        android:fillColor=\"#FFFFFF\"",
-              "        android:pathData=\"M71.5,25 C78.2,25 81.2,30.2 79.4,36.2 C77.6,41.2 72.5,42.6 63,42.4 C48.5,42.2 39.2,46.2 34.4,56.5 C39,49 47,46.2 59.5,46.4 C70.5,46.6 75,50.2 74.2,55.8 C73.4,61.2 67.8,63 56.8,62.5 C47.2,62.1 43.2,64.4 44.2,69.2 C45.4,74.6 53,76.2 67.2,74.2 C78.5,72.6 85.4,75.8 84.5,82.8 C83.6,89.2 74,93.2 58.2,93.2 C33.2,93.2 20.5,78.8 20.5,57.5 C20.5,35.8 36.8,25 62,25 Z\" />",
-              "</vector>"
-            ].join("\n") + "\n";
             const launchBgXml = [
               "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
               "<layer-list xmlns:android=\"http://schemas.android.com/apk/res/android\">",
               "    <item android:drawable=\"@android:color/black\" />",
               "    <item",
-              "        android:drawable=\"@drawable/ic_ennvo_splash_mark\"",
+              "        android:drawable=\"@drawable/ennvo_splash_combined\"",
               "        android:gravity=\"center\"",
-              "        android:width=\"88dp\"",
-              "        android:height=\"88dp\" />",
+              "        android:width=\"228dp\"",
+              "        android:height=\"228dp\" />",
               "</layer-list>"
             ].join("\n") + "\n";
-            fs.writeFileSync("android/app/src/main/res/drawable/ic_ennvo_splash_mark.xml", splashIconXml);
             fs.writeFileSync("android/app/src/main/res/drawable/launch_background.xml", launchBgXml);
             fs.writeFileSync("android/app/src/main/res/drawable-v21/launch_background.xml", launchBgXml);
+
+            // Android 12+ (API 31-35) native splash screen with Ennvo symbol + bold Ennvo wordmark
+            const stylesV31 = [
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+              "<resources>",
+              "    <style name=\"LaunchTheme\" parent=\"@android:style/Theme.Black.NoTitleBar\">",
+              "        <item name=\"android:windowBackground\">@drawable/launch_background</item>",
+              "        <item name=\"android:windowSplashScreenBackground\">#000000</item>",
+              "        <item name=\"android:windowSplashScreenAnimatedIcon\">@drawable/ennvo_splash_android12_icon</item>",
+              "        <item name=\"android:windowSplashScreenBrandingImage\">@drawable/ennvo_splash_wordmark</item>",
+              "        <item name=\"android:windowSplashScreenIconBackgroundColor\">#000000</item>",
+              "        <item name=\"android:forceDarkAllowed\">false</item>",
+              "    </style>",
+              "    <style name=\"NormalTheme\" parent=\"@android:style/Theme.Black.NoTitleBar\">",
+              "        <item name=\"android:windowBackground\">?android:colorBackground</item>",
+              "    </style>",
+              "</resources>"
+            ].join("\n") + "\n";
+            fs.writeFileSync("android/app/src/main/res/values-v31/styles.xml", stylesV31);
           '
 
           node -e '

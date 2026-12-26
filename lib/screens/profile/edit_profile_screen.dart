@@ -8,6 +8,7 @@ import '../../services/user_service.dart';
 import '../../theme/ennvo_theme.dart';
 import '../../widgets/ennvo_auto_loop_video.dart';
 import '../../widgets/ennvo_avatar.dart';
+import '../../widgets/ennvo_video_trim_sheet.dart';
 import '../../widgets/ennvo_image_crop_editor.dart';
 import '../../widgets/ennvo_media_image.dart';
 import '../../widgets/ennvo_pickers.dart';
@@ -137,9 +138,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final maxSec = isBanner ? 20 : 5;
     final picked = await _picker.pickVideo(
       source: ImageSource.gallery,
-      maxDuration: Duration(seconds: maxSec),
     );
     if (picked == null || !mounted) return;
+    final trim = await showEnnvoVideoTrimSheet(
+      context,
+      filePath: picked.path,
+      maxSeconds: maxSec,
+      isCircle: !isBanner,
+      title: isBanner ? 'Cut Video Banner' : 'Cut Live Profile Pic',
+    );
+    if (trim == null || !mounted) return;
     setState(() {
       if (isBanner) {
         _uploadingBanner = true;
@@ -154,13 +162,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         pathPrefix: isBanner ? 'banners' : 'avatars',
         mimeTypeHint: 'video/mp4',
       );
+      final finalMediaUrl = '$uploadedUrl${trim.toMediaFragment()}';
       if (!mounted) return;
       setState(() {
         if (isBanner) {
-          _banner = uploadedUrl;
+          _banner = finalMediaUrl;
           _uploadingBanner = false;
         } else {
-          _avatar = uploadedUrl;
+          _avatar = finalMediaUrl;
           _uploadingAvatar = false;
         }
       });

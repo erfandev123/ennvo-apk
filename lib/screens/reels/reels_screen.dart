@@ -1874,45 +1874,41 @@ class _ReelPlayerCardState extends State<_ReelPlayerCard> with TickerProviderSta
                           children: [
                             // Right Action Rail (supports Classic & TikTok Style + Multi-color Like/Favorite)
                             Positioned(
-                              right: AppPrefsService.instance.reelStyle == 'tiktok' ? 4 : 10,
+                              right: AppPrefsService.instance.reelStyle == 'tiktok' ? 2 : 10,
                               bottom: bottomClearance,
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   if (AppPrefsService.instance.reelStyle == 'tiktok') ...[
                                     SizedBox(
-                                      width: 60,
-                                      height: 66,
+                                      width: 62,
+                                      height: 68,
                                       child: Stack(
                                         clipBehavior: Clip.none,
                                         alignment: Alignment.topCenter,
                                         children: [
                                           GestureDetector(
                                             onTap: _openCreatorProfile,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(2.6),
-                                              decoration: BoxDecoration(
-                                                shape: BoxShape.circle,
-                                                gradient: SweepGradient(
+                                            child: SizedBox(
+                                              width: 58,
+                                              height: 58,
+                                              child: CustomPaint(
+                                                painter: _EnnvoHollowRingPainter(
+                                                  strokeWidth: 2.8,
                                                   colors: [
-                                                    reelLikeColor(widget.reel.id),
-                                                    reelFavoriteColor(widget.reel.id),
-                                                    const Color(0xFFEC4899),
                                                     const Color(0xFF38BDF8),
                                                     reelLikeColor(widget.reel.id),
+                                                    const Color(0xFFEC4899),
+                                                    reelFavoriteColor(widget.reel.id),
+                                                    const Color(0xFF38BDF8),
                                                   ],
                                                 ),
-                                              ),
-                                              child: Container(
-                                                padding: const EdgeInsets.all(3.2),
-                                                decoration: const BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: Colors.transparent,
-                                                ),
-                                                child: EnnvoAvatar(
-                                                  imageUrl: creatorAvatar,
-                                                  fallbackName: creatorName,
-                                                  radius: 22.5,
+                                                child: Center(
+                                                  child: EnnvoAvatar(
+                                                    imageUrl: creatorAvatar,
+                                                    fallbackName: creatorName,
+                                                    radius: 22.5,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -3366,4 +3362,31 @@ class _MarqueeSongLabelState extends State<_MarqueeSongLabel> with SingleTickerP
       },
     );
   }
+}
+
+class _EnnvoHollowRingPainter extends CustomPainter {
+  final double strokeWidth;
+  final List<Color> colors;
+
+  const _EnnvoHollowRingPainter({
+    required this.strokeWidth,
+    required this.colors,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..shader = SweepGradient(colors: colors).createShader(rect);
+    canvas.drawCircle(center, radius, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _EnnvoHollowRingPainter oldDelegate) =>
+      oldDelegate.strokeWidth != strokeWidth || oldDelegate.colors != colors;
 }

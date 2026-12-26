@@ -66,7 +66,14 @@ class _SearchScreenState extends State<SearchScreen> {
   double? _radiusKm;
   bool _loading = true;
   List<EnnvoSongTrack> _cachedSongs = const [];
+  static const List<String> _discoverTopics = <String>[
+    'aesthetic', 'anime', 'wallpaper', 'dreamy', 'sunset', 'city night',
+    'nature', 'cute', 'minimal', 'vintage', 'music', 'art', 'neon', 'sky',
+  ];
   List<PhotoLabItem> _cachedPhotos = const [];
+  String _plCursor = '';
+  int _plTopicIdx = 0;
+  bool _loadingMoreDiscover = false;
   String? _focusedDiscoveryId;
   Timer? _focusEvalTimer;
 
@@ -74,7 +81,11 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     SongLabService.instance.loadCachedSongs().then((s) { if (mounted) setState(() => _cachedSongs = s); });
-    PhotoLabService.instance.loadCachedHome().then((p) { if (mounted) setState(() => _cachedPhotos = p); });
+    PhotoLabService.instance.loadCachedHome().then((p) {
+      if (!mounted) return;
+      setState(() => _cachedPhotos = p);
+      if (p.length < 10) unawaited(_loadMoreDiscoverPhotos());
+    });
     if (widget.initialQuery != null && widget.initialQuery!.trim().isNotEmpty) {
       _queryCtrl.text = widget.initialQuery!.trim();
     }
@@ -87,8 +98,53 @@ class _SearchScreenState extends State<SearchScreen> {
     if (warmUsers.isNotEmpty) {
       _users = warmUsers;
     }
-    _scrollCtrl.addListener(_scheduleFocusEval);
+    _scrollCtrl.addListener(_onDiscoverScroll);
     _load();
+  }
+
+  void _onDiscoverScroll() {
+    _scheduleFocusEval();
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 640 && !_loadingMoreDiscover) {
+      unawaited(_loadMoreDiscoverPhotos());
+    }
+  }
+
+  Future<void> _loadMoreDiscoverPhotos() async {
+    if (_loadingMoreDiscover) return;
+    _loadingMoreDiscover = true;
+    try {
+      final q = _queryCtrl.text.trim();
+      final topic = q.isNotEmpty
+          ? q
+          : _discoverTopics[_plTopicIdx % _discoverTopics.length];
+      final res = await PhotoLabService.instance.search(
+        query: topic,
+        cursor: _plCursor,
+        limit: 18,
+        media: 'all',
+      );
+      if (!mounted) return;
+      final seen = _cachedPhotos.map((e) => e.id).toSet();
+      final fresh = res.items.where((e) => e.imageUrl.trim().isNotEmpty && seen.add(e.id)).toList();
+      setState(() {
+        if (fresh.isNotEmpty) {
+          _cachedPhotos = [..._cachedPhotos, ...fresh];
+        }
+        if (res.nextCursor != null && res.nextCursor!.isNotEmpty && fresh.length >= 4) {
+          _plCursor = res.nextCursor!;
+        } else {
+          _plTopicIdx += 1;
+          _plCursor = '';
+        }
+        _loadingMoreDiscover = false;
+      });
+    } catch (_) {
+      _plTopicIdx += 1;
+      _plCursor = '';
+      _loadingMoreDiscover = false;
+    }
   }
 
   void _scheduleFocusEval() {
@@ -180,7 +236,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _focusEvalTimer?.cancel();
-    _scrollCtrl.removeListener(_scheduleFocusEval);
+    _scrollCtrl.removeListener(_onDiscoverScroll);
     _scrollCtrl.dispose();
     _followingSub?.cancel();
     _queryCtrl.dispose();
@@ -757,6 +813,58 @@ class _SearchScreenState extends State<SearchScreen> {
                                 );
                               },
                             ),
+                            if ((_selectedTab == 'All' || _selectedTab == 'Posts') && _cachedPhotos.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                                child: Text(
+                                  'More from Photo Lab',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                child: Builder(
+                                  builder: (_) {
+                                    final q = _queryCtrl.text.trim().toLowerCase();
+                                    final items = q.isEmpty
+                                        ? _cachedPhotos
+                                        : _cachedPhotos
+                                            .where((p) =>
+                                                p.title.toLowerCase().contains(q) ||
+                                                p.category.toLowerCase().contains(q))
+                                            .toList();
+                                    if (items.isEmpty) return const SizedBox.shrink();
+                                    return Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            children: [
+                                              for (var i = 0; i < items.length; i += 2)
+                                                _buildSearchPhotoTile(items[i], tall: i % 4 == 0),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            children: [
+                                              for (var i = 1; i < items.length; i += 2)
+                                                _buildSearchPhotoTile(items[i], tall: i % 4 == 1),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                              if (_loadingMoreDiscover)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 16),
+                                  child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+                                ),
+                            ],
                           ],
                         ],
                       ),
@@ -765,6 +873,39 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _buildSearchPhotoTile(PhotoLabItem p, {required bool tall}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GestureDetector(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhotoLabScreen(currentUser: widget.currentUser),
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: AspectRatio(
+            aspectRatio: tall ? 0.72 : 0.92,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                EnnvoMediaImage(source: p.imageUrl, fit: BoxFit.cover, memCacheWidth: 360),
+                if (p.isVideo)
+                  const Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: EdgeInsets.all(6),
+                      child: Icon(Icons.play_circle_filled_rounded, color: Colors.white, size: 20),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

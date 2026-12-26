@@ -483,11 +483,12 @@ export default async function handler(req, res) {
         );
         if (r.ok) return { ok: true, token };
         const errJson = await r.json().catch(() => ({}));
-        const status = (errJson && errJson.error && errJson.error.status) || '';
+        const errStatus = (errJson && errJson.error && errJson.error.status) || '';
+        const errDetails = JSON.stringify((errJson && errJson.error && errJson.error.details) || '');
         const dead =
-          status === 'NOT_FOUND' ||
-          status === 'UNREGISTERED' ||
-          status === 'INVALID_ARGUMENT';
+          errStatus === 'NOT_FOUND' ||
+          errStatus === 'UNREGISTERED' ||
+          errDetails.includes('UNREGISTERED');
         return { ok: false, token, dead };
       })
     );
